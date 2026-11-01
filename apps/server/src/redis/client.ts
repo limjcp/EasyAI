@@ -197,6 +197,7 @@ class InMemoryRedis implements RedisStore {
 
   async close(): Promise<void> {
     this.entries.clear();
+    this.streams.clear();
   }
 }
 

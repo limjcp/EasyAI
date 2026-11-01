@@ -6,35 +6,36 @@ import {
   appendTokenChunks,
   readTokenStream,
 } from '../src/jobs/tokenStream.js';
-import { JobError, type TokenChunk } from '../src/jobs/types.js';
+import type { TokenChunk } from '../src/jobs/types.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { tokensKey } from '../src/redis/keys.js';
 
 /**
  * Redis Streams token transport and `StreamTokenExecutor` tests. They use the
  * real Redis dev service (docker compose) exactly like the worker/scheduler
- * suites. Every stream is namespaced by a random job UUID and removed in
- * `afterEach`; token text is never logged by the implementation under test.
+ * suites. Streams are scoped per assignment and namespaced by a random UUID,
+ * removed in `afterEach`; token text is never logged by the implementation
+ * under test.
  */
-const jobIds = new Set<string>();
+const assignmentIds = new Set<string>();
 
-function newJobId(): string {
-  const jobId = randomUUID();
-  jobIds.add(jobId);
-  return jobId;
+function newAssignmentId(): string {
+  const assignmentId = randomUUID();
+  assignmentIds.add(assignmentId);
+  return assignmentId;
 }
 
-function executorFor(jobId: string): StreamTokenExecutor {
-  return new StreamTokenExecutor({
-    resolveJobId: async () => jobId,
-    readTimeoutMs: 100,
-  });
+function executorFor(readTimeoutMs = 100): StreamTokenExecutor {
+  return new StreamTokenExecutor({ readTimeoutMs });
 }
 
-async function collect(executor: StreamTokenExecutor): Promise<TokenChunk[]> {
+async function collect(
+  executor: StreamTokenExecutor,
+  assignmentId: string,
+): Promise<TokenChunk[]> {
   const chunks: TokenChunk[] = [];
   for await (const chunk of executor.streamTokens(
-    randomUUID(),
+    assignmentId,
     'redacted prompt',
   )) {
     chunks.push(chunk);
@@ -45,9 +46,11 @@ async function collect(executor: StreamTokenExecutor): Promise<TokenChunk[]> {
 afterEach(async () => {
   const redis = await getRedis();
   await Promise.all(
-    [...jobIds].map((jobId) => redis.del(tokensKey(jobId))),
+    [...assignmentIds].map((assignmentId) =>
+      redis.del(tokensKey(assignmentId)),
+    ),
   );
-  jobIds.clear();
+  assignmentIds.clear();
 });
 
 afterAll(async () => {
@@ -56,19 +59,19 @@ afterAll(async () => {
 
 describe('token stream transport', () => {
   it('appends three chunks and reads them back in order', async () => {
-    const jobId = newJobId();
+    const assignmentId = newAssignmentId();
     const chunks: TokenChunk[] = [
       { token: 'Hello', index: 0 },
       { token: 'from', index: 1 },
       { token: 'worker', index: 2 },
     ];
 
-    await appendTokenChunks(jobId, chunks);
+    await appendTokenChunks(assignmentId, chunks);
 
     const readBack: TokenChunk[] = [];
     let lastId = '0';
     for (const expected of chunks) {
-      const entry = await readTokenStream(jobId, lastId, 100);
+      const entry = await readTokenStream(assignmentId, lastId, 100);
       expect(entry).not.toBeNull();
       expect(entry?.id).toMatch(/^\d+-\d+$/);
       expect(entry?.chunk).toEqual(expected);
@@ -77,47 +80,75 @@ describe('token stream transport', () => {
     }
 
     expect(readBack).toEqual(chunks);
-    await expect(readTokenStream(jobId, lastId, 50)).resolves.toBeNull();
+    await expect(
+      readTokenStream(assignmentId, lastId, 50),
+    ).resolves.toBeNull();
+  });
+
+  it('scopes streams per assignment', async () => {
+    const firstAssignment = newAssignmentId();
+    const secondAssignment = newAssignmentId();
+    await appendTokenChunks(firstAssignment, [
+      { token: 'Hello', index: 0 },
+      { token: STREAM_EOF, index: 1 },
+    ]);
+    await appendTokenChunks(secondAssignment, [
+      { token: 'from', index: 0 },
+      { token: STREAM_EOF, index: 1 },
+    ]);
+
+    await expect(
+      collect(executorFor(), firstAssignment),
+    ).resolves.toEqual([{ token: 'Hello', index: 0 }]);
+    await expect(
+      collect(executorFor(), secondAssignment),
+    ).resolves.toEqual([{ token: 'from', index: 0 }]);
   });
 
   it('stops the executor at the EOF marker without yielding it', async () => {
-    const jobId = newJobId();
-    await appendTokenChunks(jobId, [
+    const assignmentId = newAssignmentId();
+    await appendTokenChunks(assignmentId, [
       { token: 'Hello', index: 0 },
       { token: 'from', index: 1 },
       { token: STREAM_EOF, index: 2 },
     ]);
 
-    await expect(collect(executorFor(jobId))).resolves.toEqual([
+    await expect(collect(executorFor(), assignmentId)).resolves.toEqual([
       { token: 'Hello', index: 0 },
       { token: 'from', index: 1 },
     ]);
   });
 
   it('throws INTERNAL when chunks arrive out of order', async () => {
-    const jobId = newJobId();
-    await appendTokenChunks(jobId, [
+    const assignmentId = newAssignmentId();
+    await appendTokenChunks(assignmentId, [
       { token: 'Hello', index: 0 },
       { token: 'worker', index: 2 },
     ]);
-    await appendTokenChunks(jobId, [{ token: 'from', index: 1 }]);
+    await appendTokenChunks(assignmentId, [{ token: 'from', index: 1 }]);
 
-    await expect(collect(executorFor(jobId))).rejects.toMatchObject({
+    await expect(
+      collect(executorFor(), assignmentId),
+    ).rejects.toMatchObject({
       name: 'JobError',
       code: 'INTERNAL',
       statusCode: 500,
     });
   });
 
-  it('maps an unknown assignment to ASSIGNMENT_NOT_FOUND', async () => {
-    const executor = new StreamTokenExecutor();
-    const iterator = executor
-      .streamTokens(randomUUID(), 'redacted prompt')
-      [Symbol.asyncIterator]();
+  it('throws INTERNAL when the EOF marker skips an index', async () => {
+    const assignmentId = newAssignmentId();
+    await appendTokenChunks(assignmentId, [
+      { token: 'Hello', index: 0 },
+      { token: STREAM_EOF, index: 2 },
+    ]);
 
-    const failure = await iterator.next().catch((error: unknown) => error);
-
-    expect(failure).toBeInstanceOf(JobError);
-    expect(failure).toMatchObject({ statusCode: 404, code: 'ASSIGNMENT_NOT_FOUND' });
+    await expect(
+      collect(executorFor(), assignmentId),
+    ).rejects.toMatchObject({
+      name: 'JobError',
+      code: 'INTERNAL',
+      statusCode: 500,
+    });
   });
 });

@@ -27,9 +27,10 @@ export function cancelKey(jobId: string): string {
 }
 
 /**
- * Redis Stream carrying worker-produced token chunks for a job. Entries are
- * execution payload (never logged); readers resume from the last seen id.
+ * Redis Stream carrying worker-produced token chunks for one assignment
+ * stage. Entries are execution payload (never logged); readers resume from
+ * the last seen id.
  */
-export function tokensKey(jobId: string): string {
-  return `job:tokens:${jobId}`;
+export function tokensKey(assignmentId: string): string {
+  return `job:tokens:${assignmentId}`;
 }

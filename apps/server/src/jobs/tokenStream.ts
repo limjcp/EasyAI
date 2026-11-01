@@ -1,16 +1,14 @@
 /**
  * Redis Streams transport for worker-produced tokens (worker-execution plan,
- * Task 1). A worker appends `{token, index}` chunks to `job:tokens:{jobId}`;
- * `StreamTokenExecutor` implements the unchanged `ExecutorPort` seam so
- * `executeJob` can consume a real worker exactly like the in-process mock.
+ * Task 1). A worker appends `{token, index}` chunks to
+ * `job:tokens:{assignmentId}`; `StreamTokenExecutor` implements the unchanged
+ * `ExecutorPort` seam so `executeJob` can consume a real worker exactly like
+ * the in-process mock.
  *
  * Privacy: chunk text is execution payload. This module never logs it and
  * never writes it to Postgres.
  */
 
-import { eq } from 'drizzle-orm';
-import { db } from '../db/client.js';
-import { jobAssignments } from '../db/schema.js';
 import { getRedis } from '../redis/client.js';
 import { tokensKey } from '../redis/keys.js';
 import {
@@ -22,14 +20,14 @@ import {
 export { tokensKey } from '../redis/keys.js';
 
 /**
- * Reserved token marking the end of a job's token stream. It is never yielded
- * to consumers; seeing it completes the async iteration.
+ * Reserved token marking the end of an assignment's token stream. It is never
+ * yielded to consumers; seeing it completes the async iteration.
  */
 export const STREAM_EOF = '\u0004<EOF>';
 
 /**
- * Per-job stream cap: a 4_096-token max-output job plus headroom. Older
- * entries are trimmed by `MAXLEN ~` on every `XADD`.
+ * Per-assignment stream cap: a 4_096-token max-output job plus headroom.
+ * Older entries are trimmed by `MAXLEN ~` on every `XADD`.
  */
 export const TOKEN_STREAM_MAX_LEN = 8_192;
 
@@ -46,44 +44,27 @@ export interface TokenStreamEntry {
 }
 
 export interface StreamTokenExecutorOptions {
-  /**
-   * Test seam for the assignment → job lookup. Production uses the
-   * `job_assignments` row (see `resolveJobIdFromAssignment`).
-   */
-  resolveJobId?: (assignmentId: string) => Promise<string>;
   /** `XREAD BLOCK` timeout in milliseconds (default 500). */
   readTimeoutMs?: number;
 }
 
-async function resolveJobIdFromAssignment(
-  assignmentId: string,
-): Promise<string> {
-  const rows = await db
-    .select({ jobId: jobAssignments.jobId })
-    .from(jobAssignments)
-    .where(eq(jobAssignments.id, assignmentId))
-    .limit(1);
-  const jobId = rows[0]?.jobId;
-  if (!jobId) {
-    throw new JobError(404, 'ASSIGNMENT_NOT_FOUND', 'assignment not found');
-  }
-  return jobId;
-}
-
 /**
- * Append worker chunks to the job's stream in the given order. The caller
- * (the tokens route, Task 2) is responsible for request-level caps and index
- * continuity; this transport only enforces the stream length cap.
+ * Append worker chunks to the assignment's stream in the given order. The
+ * caller (the tokens route, Task 2) is responsible for request-level caps and
+ * index continuity; this transport only enforces the stream length cap.
+ *
+ * Task 2 must append a `STREAM_EOF` chunk with the next contiguous index
+ * after the last token chunk so readers can validate the terminator too.
  */
 export async function appendTokenChunks(
-  jobId: string,
+  assignmentId: string,
   chunks: TokenChunk[],
 ): Promise<void> {
   if (chunks.length === 0) {
     return;
   }
   const redis = await getRedis();
-  const key = tokensKey(jobId);
+  const key = tokensKey(assignmentId);
   for (const chunk of chunks) {
     await redis.xAdd(
       key,
@@ -118,7 +99,7 @@ function parseChunk(entry: {
  * one entry per call is sufficient and keeps ordering in one place.
  */
 export async function readTokenStream(
-  jobId: string,
+  assignmentId: string,
   lastId: string,
   timeoutMs: number,
 ): Promise<TokenStreamEntry | null> {
@@ -126,7 +107,7 @@ export async function readTokenStream(
     throw new TypeError('timeoutMs must be a non-negative integer');
   }
   const redis = await getRedis();
-  const entries = await redis.xRead(tokensKey(jobId), lastId, timeoutMs);
+  const entries = await redis.xRead(tokensKey(assignmentId), lastId, timeoutMs);
   if (!entries || entries.length === 0) {
     return null;
   }
@@ -134,20 +115,24 @@ export async function readTokenStream(
 }
 
 /**
- * `ExecutorPort` backed by a worker's Redis Stream.
+ * `ExecutorPort` backed by a worker's per-assignment Redis Stream.
  *
- * The assignment id is resolved to its job id from `job_assignments`; the
- * prompt is intentionally ignored (worker output is produced out of process).
+ * `assignmentId` is used directly as the stream scope; the prompt is
+ * intentionally ignored (worker output is produced out of process). An
+ * unknown assignment has an empty stream, so iteration simply blocks until
+ * the caller's stage deadline or cancellation aborts it — the accept endpoint
+ * (Task 2) is responsible for rejecting unknown assignment ids.
+ *
  * Chunks must arrive with contiguous indices starting at 0; a gap or reorder
  * raises `JobError(500, 'INTERNAL')` instead of silently reordering, because
- * malformed streams indicate a broken worker.
+ * malformed streams indicate a broken worker. The EOF terminator must carry
+ * the next contiguous index (Task 2 appends it that way) and is validated
+ * before iteration ends.
  */
 export class StreamTokenExecutor implements ExecutorPort {
-  private readonly resolveJobId: (assignmentId: string) => Promise<string>;
   private readonly readTimeoutMs: number;
 
   constructor(options: StreamTokenExecutorOptions = {}) {
-    this.resolveJobId = options.resolveJobId ?? resolveJobIdFromAssignment;
     this.readTimeoutMs =
       options.readTimeoutMs ?? TOKEN_STREAM_READ_TIMEOUT_MS;
     if (!Number.isInteger(this.readTimeoutMs) || this.readTimeoutMs <= 0) {
@@ -159,24 +144,27 @@ export class StreamTokenExecutor implements ExecutorPort {
     assignmentId: string,
     _prompt: string,
   ): AsyncIterable<TokenChunk> {
-    const jobId = await this.resolveJobId(assignmentId);
     let lastId = '0';
     let expectedIndex = 0;
     while (true) {
-      const entry = await readTokenStream(jobId, lastId, this.readTimeoutMs);
+      const entry = await readTokenStream(
+        assignmentId,
+        lastId,
+        this.readTimeoutMs,
+      );
       if (!entry) {
         continue;
       }
       lastId = entry.id;
-      if (entry.chunk.token === STREAM_EOF) {
-        return;
-      }
       if (entry.chunk.index !== expectedIndex) {
         throw new JobError(
           500,
           'INTERNAL',
           'token chunk index gap or reorder',
         );
+      }
+      if (entry.chunk.token === STREAM_EOF) {
+        return;
       }
       expectedIndex += 1;
       yield entry.chunk;
