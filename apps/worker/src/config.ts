@@ -8,7 +8,7 @@ import path from 'node:path';
  * are read once at startup and deliberately never logged.
  */
 
-export type BackendKind = 'canned' | 'subprocess';
+export type BackendKind = 'canned' | 'subprocess' | 'ollama';
 
 export interface WorkerConfig {
   /** Control-plane origin, e.g. `http://localhost:3000` (no trailing slash). */
@@ -17,10 +17,14 @@ export interface WorkerConfig {
   enrollToken: string;
   /** JSON file holding this device's Ed25519 keypair. */
   deviceKeyPath: string;
-  /** `canned` (deterministic fixture) or `subprocess` (real-model seam). */
+  /** `canned` (deterministic fixture), `subprocess` (real-model seam), or `ollama` (local Ollama). */
   backend: BackendKind;
   /** Command the subprocess backend spawns; required for `subprocess`. */
   backendCmd?: string;
+  /** Ollama origin; used only for `ollama` (defaults to http://localhost:11434). */
+  ollamaHost?: string;
+  /** Ollama model tag; required for `ollama` (e.g. `lfm3:latest`). */
+  ollamaModel?: string;
   /**
    * Model keys this worker serves. Advertised as
    * `backendCapabilities.models`, which the scheduler's capability filter
@@ -41,7 +45,7 @@ export const DEFAULT_DEVICE_KEY_PATH = path.join(
   'device-key.json',
 );
 
-const BACKENDS: readonly BackendKind[] = ['canned', 'subprocess'];
+const BACKENDS: readonly BackendKind[] = ['canned', 'subprocess', 'ollama'];
 
 /** Reads a comma-separated model inventory, de-duplicated and trimmed. */
 function readModelKeys(env: NodeJS.ProcessEnv): string[] {
@@ -102,6 +106,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
     throw new Error('BACKEND_CMD is required when BACKEND=subprocess');
   }
 
+  const ollamaModel = env.OLLAMA_MODEL?.trim() || undefined;
+  if (backend === 'ollama' && !ollamaModel) {
+    throw new Error('OLLAMA_MODEL is required when BACKEND=ollama');
+  }
+  const ollamaHost = env.OLLAMA_HOST?.trim() || undefined;
+
   const deviceKeyPath = path.resolve(
     env.DEVICE_KEY_PATH?.trim() || DEFAULT_DEVICE_KEY_PATH,
   );
@@ -112,6 +122,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
     deviceKeyPath,
     backend,
     ...(backendCmd === undefined ? {} : { backendCmd }),
+    ...(ollamaHost === undefined ? {} : { ollamaHost }),
+    ...(ollamaModel === undefined ? {} : { ollamaModel }),
     modelKeys: readModelKeys(env),
     vramMb: readVramMb(env),
   };

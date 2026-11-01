@@ -286,3 +286,166 @@ export class SubprocessBackend implements InferenceBackend {
     });
   }
 }
+
+export interface OllamaBackendOptions {
+  /** Ollama origin, e.g. `http://localhost:11434` (no trailing slash). */
+  host: string;
+  /** Model tag to generate with, e.g. `lfm3:latest`. */
+  model: string;
+}
+
+export const DEFAULT_OLLAMA_HOST = 'http://localhost:11434';
+
+/** Parses one Ollama `/api/generate` NDJSON line; returns `null` for keep-alives. */
+function parseOllamaLine(line: string): { text: string; done: boolean } | null {
+  const trimmed = line.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    // The line may contain token text: report the position only.
+    throw new Error('ollama emitted invalid NDJSON');
+  }
+  if (parsed === null || typeof parsed !== 'object') {
+    throw new Error('ollama emitted an invalid response chunk');
+  }
+  const { response, thinking, done } = parsed as {
+    response?: unknown;
+    thinking?: unknown;
+    done?: unknown;
+  };
+  // LFM3 (and other thinking models) stream reasoning in `thinking`
+  // separately from `response`; both arrive in chronological order.
+  const text =
+    (typeof thinking === 'string' ? thinking : '') +
+    (typeof response === 'string' ? response : '');
+  if (typeof done !== 'boolean') {
+    throw new Error('ollama emitted an invalid response chunk');
+  }
+  return { text, done };
+}
+
+/**
+ * Streams tokens from a locally running Ollama (`/api/generate`). Response
+ * text is split into whitespace-separated word chunks with contiguous indices
+ * so the worker loop can batch them like any other backend. Prompt and token
+ * text are never logged; only counts and error shapes leave this class.
+ */
+export class OllamaBackend implements InferenceBackend {
+  private readonly host: string;
+  private readonly model: string;
+
+  constructor(options: OllamaBackendOptions) {
+    const host = options.host.trim().replace(/\/+$/, '');
+    if (host.length === 0) {
+      throw new TypeError('OllamaBackend requires a host');
+    }
+    if (options.model.trim().length === 0) {
+      throw new TypeError('OllamaBackend requires a model');
+    }
+    this.host = host;
+    this.model = options.model.trim();
+  }
+
+  async generate(
+    prompt: string,
+    { maxTokens, signal }: GenerateOptions,
+    onToken: TokenSink,
+  ): Promise<void> {
+    if (signal.aborted) {
+      throw abortError();
+    }
+    const requested = Number.isFinite(maxTokens)
+      ? Math.max(0, Math.trunc(maxTokens))
+      : 0;
+
+    const controller = new AbortController();
+    const onAbort = (): void => controller.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      let response: Response;
+      try {
+        response = await fetch(`${this.host}/api/generate`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: this.model,
+            prompt,
+            stream: true,
+            options: { num_predict: requested },
+          }),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (signal.aborted || controller.signal.aborted) {
+          throw abortError();
+        }
+        throw new Error(
+          `ollama request failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+      if (!response.ok || !response.body) {
+        throw new Error(`ollama responded with status ${response.status}`);
+      }
+
+      let emitted = 0;
+      let pending = '';
+      let finished = false;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let lineBuffer = '';
+      try {
+        for (;;) {
+          if (signal.aborted) {
+            throw abortError();
+          }
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          lineBuffer += decoder.decode(value, { stream: true });
+          let newline = lineBuffer.indexOf('\n');
+          while (newline !== -1) {
+            const parsed = parseOllamaLine(
+              lineBuffer.slice(0, newline),
+            );
+            lineBuffer = lineBuffer.slice(newline + 1);
+            newline = lineBuffer.indexOf('\n');
+            if (parsed === null) {
+              continue;
+            }
+            pending += parsed.text;
+            let boundary = pending.search(/\s/);
+            while (boundary !== -1 && emitted < requested) {
+              const word = pending.slice(0, boundary);
+              pending = pending.slice(boundary + 1).replace(/^\s+/, '');
+              if (word.length > 0) {
+                onToken({ token: word, index: emitted });
+                emitted += 1;
+              }
+              boundary = pending.search(/\s/);
+            }
+            if (emitted >= requested || parsed.done) {
+              finished = true;
+              break;
+            }
+          }
+          if (finished) {
+            break;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const tail = pending.trim();
+      if (tail.length > 0 && emitted < requested) {
+        onToken({ token: tail, index: emitted });
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}

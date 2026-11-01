@@ -3,6 +3,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   CannedBackend,
+  DEFAULT_OLLAMA_HOST,
+  OllamaBackend,
   SubprocessBackend,
   isAbortError,
   type InferenceBackend,
@@ -34,10 +36,13 @@ import { loadConfig, type WorkerConfig } from './config.js';
 export {
   CANNED_TOKENS,
   CannedBackend,
+  DEFAULT_OLLAMA_HOST,
+  OllamaBackend,
   SubprocessBackend,
   isAbortError,
   type GenerateOptions,
   type InferenceBackend,
+  type OllamaBackendOptions,
   type TokenChunk,
   type TokenSink,
 } from './backend.js';
@@ -141,6 +146,15 @@ export function createBackend(config: WorkerConfig): InferenceBackend {
       throw new Error('BACKEND_CMD is required when BACKEND=subprocess');
     }
     return new SubprocessBackend(config.backendCmd);
+  }
+  if (config.backend === 'ollama') {
+    if (!config.ollamaModel) {
+      throw new Error('OLLAMA_MODEL is required when BACKEND=ollama');
+    }
+    return new OllamaBackend({
+      host: config.ollamaHost ?? DEFAULT_OLLAMA_HOST,
+      model: config.ollamaModel,
+    });
   }
   return new CannedBackend();
 }
