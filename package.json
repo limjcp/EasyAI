@@ -9,6 +9,8 @@
   },
   "scripts": {
     "test": "pnpm --filter ./apps/server test",
-    "typecheck": "pnpm --filter ./apps/server typecheck"
+    "typecheck": "pnpm --filter ./apps/server typecheck",
+    "db:migrate": "pnpm --filter ./apps/server db:migrate",
+    "db:seed": "pnpm --filter ./apps/server db:seed"
   }
 }
