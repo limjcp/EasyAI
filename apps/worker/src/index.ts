@@ -31,6 +31,11 @@ import {
   loadConfig,
   type WorkerConfig,
 } from './config.js';
+import {
+  SIDECAR_CONTROL_ENV,
+  installStdinControl,
+} from './control.js';
+import { assertOllamaReachable } from './preflight.js';
 import { collectProfile } from './profile.js';
 import {
   isAssignmentWithinPolicy,
@@ -91,6 +96,16 @@ export {
   type WorkerConfig,
   type WorkerRole,
 } from './config.js';
+export {
+  SIDECAR_CONTROL_ENV,
+  SHUTDOWN_LINE,
+  installStdinControl,
+} from './control.js';
+export {
+  PrerequisiteError,
+  assertOllamaReachable,
+  ollamaPrerequisiteMessage,
+} from './preflight.js';
 export {
   collectProfile,
   type GpuProfile,
@@ -173,6 +188,12 @@ export interface RunWorkerOptions {
    * sidecar status server; tests inject a recorder. Absent means no-op.
    */
   status?: { report(status: SidecarStatus): void };
+  /**
+   * Listens on stdin for the desktop core's `shutdown` line (Task 4). Off by
+   * default so a CLI run is unaffected; `main` enables it when the core sets
+   * `SIDECAR_CONTROL_STDIN=1`.
+   */
+  controlStdin?: boolean;
 }
 
 const defaultLogger: WorkerLogger = {
@@ -385,6 +406,13 @@ export async function runWorker(
   const detachSignals = ownController
     ? installSignalHandlers(ownController, logger)
     : () => {};
+  // Desktop-core pause/kill (Task 4): a stdin line aborts the same way a
+  // signal does, after in-flight token posts settle. Only meaningful when this
+  // loop owns its controller (a caller-supplied signal cannot be aborted here).
+  const detachControl =
+    options.controlStdin === true && ownController !== null
+      ? installStdinControl(ownController, logger)
+      : () => {};
 
   // Sidecar status (native worker app, Task 3). The loop owns the counters and
   // the IDLE/EXECUTING transition; every change is pushed to the status server
@@ -852,6 +880,7 @@ export async function runWorker(
       }
     }
   } finally {
+    detachControl();
     detachSignals();
   }
 }
@@ -873,6 +902,20 @@ async function rejectSafely(
 
 async function main(): Promise<void> {
   const config = loadConfig();
+
+  // Ollama is an installable prerequisite, not a code bug: report it as one
+  // actionable line and exit 2 before any polling loop can produce a stack
+  // trace (Task 4, Step 4).
+  if (config.backend === 'ollama') {
+    try {
+      await assertOllamaReachable(config.ollamaHost ?? DEFAULT_OLLAMA_HOST);
+    } catch (error) {
+      console.error(`[worker] prerequisite missing: ${describeError(error)}`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+
   const backend = createBackend(config);
   const client = new WorkerClient(config);
 
@@ -888,14 +931,19 @@ async function main(): Promise<void> {
     process.stdout.write(`EASYAI_STATUS_PORT=${status.port}\n`);
   }
 
+  const controlStdin = process.env[SIDECAR_CONTROL_ENV] === '1';
+
   try {
-    await runWorker(
-      config,
-      backend,
-      client,
-      status === undefined ? {} : { status },
-    );
+    await runWorker(config, backend, client, {
+      ...(status === undefined ? {} : { status }),
+      ...(controlStdin ? { controlStdin: true } : {}),
+    });
   } finally {
+    // The stdin control channel is a live handle on Windows; after a graceful
+    // stop it must be released or the process can linger past the core's grace.
+    if (controlStdin) {
+      process.stdin.destroy();
+    }
     await status?.close();
   }
 }

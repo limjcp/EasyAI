@@ -1,0 +1,35 @@
+//! Headless lifecycle core for the EasyAI Worker desktop app (Task 4).
+//!
+//! The Tauri shell is intentionally thin: this crate owns data-dir layout,
+//! `policy.json`, the spawn gate, child-process spawn/kill, the
+//! `EASYAI_STATUS_PORT` handshake, bearer status polling, and the bounded
+//! restart loop. It has no Tauri dependency, so `cargo test -p
+//! easyai-worker-core` runs headless in CI (no window, no WebView2).
+//!
+//! Frozen public surface for Task 5:
+//! - `data_dir()` → `%APPDATA%/EasyAI`
+//! - `Supervisor::spawn`, `kill(grace_ms)`, `status()`
+//! - `policy::Policy` with the frozen camelCase field names
+//! - `StatusView` with uppercase states (`DOWN`, `STARTING`, `PAUSED`,
+//!   `ERROR`, or the Task 3 sidecar state).
+
+pub mod backoff;
+pub mod http;
+pub mod paths;
+pub mod platform;
+pub mod policy;
+pub mod status;
+pub mod supervisor;
+
+pub use paths::{
+    data_dir, data_dir_from, device_key_path, ensure_layout, log_path, logs_dir, model_cache_dir,
+    policy_path, read_policy, write_policy, DATA_DIR_NAME,
+};
+pub use policy::{
+    gate, ActiveHours, ActiveHoursWindow, GateDecision, LocalMoment, Policy, PolicyError,
+};
+pub use status::{SidecarStatus, StatusView};
+pub use supervisor::{
+    build_child_env, parse_status_port_line, ControlStatus, IdleSource, SpawnError, Supervisor,
+    SupervisorOptions,
+};

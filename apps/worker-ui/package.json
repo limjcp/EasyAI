@@ -1,0 +1,25 @@
+{
+  "name": "@easyai/worker-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "EasyAI Worker desktop app (Tauri 2 shell + supervised Node sidecar)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "tauri": "tauri",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml -p easyai-worker-core",
+    "test:app": "cargo build --manifest-path src-tauri/Cargo.toml"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.9.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.9.0",
+    "@types/node": "^22.19.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.0"
+  }
+}

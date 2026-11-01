@@ -1,0 +1,363 @@
+//! Tauri shell for the EasyAI Worker app (native worker app, Task 4).
+//!
+//! This file is deliberately thin: window, tray, command registration, and
+//! dev-vs-bundled sidecar resolution. Lifecycle logic lives in
+//! `easyai-worker-core` and is tested headless with `cargo test -p
+//! easyai-worker-core`.
+//!
+//! Command names are the frozen Task 5 contract: `spawnSidecar`,
+//! `killSidecar`, `sidecarStatus`, plus pause/resume for the tray and the
+//! policy/data-dir helpers the screens need.
+
+use easyai_worker_core::{
+    data_dir, ensure_layout, read_policy, write_policy, ControlStatus, Policy, PolicyError,
+    SpawnError, StatusView, Supervisor, SupervisorOptions,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, State};
+
+/// Default graceful-stop budget for pause/quit. Mirrors design §5.2.
+const DEFAULT_GRACE_MS: u64 = 5_000;
+
+#[derive(Default)]
+struct AppState {
+    supervisors: Mutex<HashMap<String, Arc<Supervisor>>>,
+    last_handle: Mutex<Option<String>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Serialized command error: `{ code, message }`.
+#[derive(Debug, Serialize)]
+struct CoreError {
+    code: String,
+    message: String,
+}
+
+impl CoreError {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.into(),
+        }
+    }
+}
+
+impl From<SpawnError> for CoreError {
+    fn from(error: SpawnError) -> Self {
+        Self::new(error.code(), error.to_string())
+    }
+}
+
+impl From<PolicyError> for CoreError {
+    fn from(error: PolicyError) -> Self {
+        Self::new("POLICY_INVALID", error.to_string())
+    }
+}
+
+fn resolve_handle(state: &AppState, handle: Option<String>) -> Option<String> {
+    handle.or_else(|| lock(&state.last_handle).clone())
+}
+
+fn supervisor_for(state: &AppState, handle: Option<String>) -> Option<Arc<Supervisor>> {
+    let handle = resolve_handle(state, handle)?;
+    lock(&state.supervisors).get(&handle).cloned()
+}
+
+/// `spawnSidecar(env)` → opaque handle. Replaces any previous supervisor so a
+/// single app instance never runs two sidecars by accident (policy edits use
+/// kill + spawn, per design §5.2).
+#[allow(non_snake_case)]
+#[tauri::command]
+fn spawnSidecar(
+    state: State<'_, AppState>,
+    env: BTreeMap<String, String>,
+) -> Result<String, CoreError> {
+    let data_dir = data_dir();
+    ensure_layout(&data_dir)
+        .map_err(|error| CoreError::new("DATA_DIR", format!("cannot create data dir: {error}")))?;
+    let policy = read_policy(&data_dir)?;
+    let (program, args, cwd) = resolve_launch()?;
+
+    {
+        // Stop and drop any previous supervisors: one app instance must never
+        // leave an orphan sidecar behind when the operator re-spawns.
+        let previous = {
+            let mut supervisors = lock(&state.supervisors);
+            supervisors.drain().map(|(_, supervisor)| supervisor).collect::<Vec<_>>()
+        };
+        for supervisor in previous {
+            supervisor.kill(DEFAULT_GRACE_MS);
+        }
+    }
+
+    let mut options = SupervisorOptions::new(program, data_dir);
+    options.args = args;
+    options.cwd = cwd;
+    options.env = env;
+    options.policy = policy;
+
+    let supervisor = Supervisor::spawn(options)?;
+    let handle = supervisor.id().to_string();
+    lock(&state.supervisors).insert(handle.clone(), supervisor);
+    *lock(&state.last_handle) = Some(handle.clone());
+    Ok(handle)
+}
+
+/// `killSidecar(handle, graceMs = 5000)` → graceful stop with hard fallback.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn killSidecar(
+    state: State<'_, AppState>,
+    handle: Option<String>,
+    grace_ms: Option<u64>,
+) -> Result<(), CoreError> {
+    if let Some(supervisor) = supervisor_for(&state, handle) {
+        supervisor.kill(grace_ms.unwrap_or(DEFAULT_GRACE_MS));
+    }
+    Ok(())
+}
+
+/// `sidecarStatus(handle)` → Task 3 snapshot or a supervisor state
+/// (`DOWN`, `STARTING`, `PAUSED`, `ERROR`). Missing handle = last one; no
+/// supervisor at all = `DOWN`.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn sidecarStatus(
+    state: State<'_, AppState>,
+    handle: Option<String>,
+) -> Result<StatusView, CoreError> {
+    match supervisor_for(&state, handle) {
+        Some(supervisor) => Ok(supervisor.status()),
+        None => Ok(StatusView::down(0, None)),
+    }
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn pauseSidecar(
+    state: State<'_, AppState>,
+    handle: Option<String>,
+    grace_ms: Option<u64>,
+) -> Result<(), CoreError> {
+    if let Some(supervisor) = supervisor_for(&state, handle) {
+        supervisor.pause(grace_ms.unwrap_or(DEFAULT_GRACE_MS));
+    }
+    Ok(())
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn resumeSidecar(state: State<'_, AppState>, handle: Option<String>) -> Result<(), CoreError> {
+    if let Some(supervisor) = supervisor_for(&state, handle) {
+        supervisor.resume()?;
+    }
+    Ok(())
+}
+
+/// Diagnostics/detail view: restart counter, pid, log path.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn coreStatus(
+    state: State<'_, AppState>,
+    handle: Option<String>,
+) -> Result<Option<ControlStatus>, CoreError> {
+    Ok(supervisor_for(&state, handle).map(|supervisor| supervisor.control_status()))
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn dataDir() -> String {
+    data_dir().display().to_string()
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn loadPolicy() -> Result<Option<Policy>, CoreError> {
+    Ok(read_policy(&data_dir())?)
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn savePolicy(policy: Policy) -> Result<String, CoreError> {
+    let path = write_policy(&data_dir(), &policy)?;
+    Ok(path.display().to_string())
+}
+
+#[cfg(debug_assertions)]
+fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError> {
+    let worker = find_worker_dir().ok_or_else(|| {
+        CoreError::new(
+            "SIDECAR_NOT_FOUND",
+            "cannot locate apps/worker from the current directory; run `pnpm tauri dev` from apps/worker-ui",
+        )
+    })?;
+    // `--import tsx` resolves from the sidecar package, so the dev sidecar runs
+    // the same TypeScript entrypoint as `pnpm --filter @easyai/worker start`.
+    Ok((
+        PathBuf::from("node"),
+        vec![
+            "--import".to_string(),
+            "tsx".to_string(),
+            "src/index.ts".to_string(),
+        ],
+        Some(worker),
+    ))
+}
+
+#[cfg(not(debug_assertions))]
+fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError> {
+    let exe = std::env::current_exe()
+        .map_err(|error| CoreError::new("SIDECAR_NOT_FOUND", format!("cannot locate app exe: {error}")))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| CoreError::new("SIDECAR_NOT_FOUND", "app exe has no directory"))?
+        .to_path_buf();
+    for name in [
+        "easyai-worker-x86_64-pc-windows-msvc.exe",
+        "easyai-worker.exe",
+    ] {
+        let candidate = dir.join(name);
+        if candidate.exists() {
+            return Ok((candidate, Vec::new(), None));
+        }
+    }
+    Err(CoreError::new(
+        "SIDECAR_NOT_FOUND",
+        format!("bundled sidecar missing next to {}", dir.display()),
+    ))
+}
+
+/// Dev/test override wins over the build-mode default.
+fn resolve_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError> {
+    if let Ok(binary) = std::env::var("EASYAI_SIDECAR_BIN") {
+        let binary = binary.trim();
+        if !binary.is_empty() {
+            return Ok((PathBuf::from(binary), Vec::new(), None));
+        }
+    }
+    default_launch()
+}
+
+#[cfg(debug_assertions)]
+fn find_worker_dir() -> Option<PathBuf> {
+    let mut dir = std::env::current_dir().ok()?;
+    loop {
+        let candidate = dir.join("apps").join("worker");
+        if candidate.join("src").join("index.ts").is_file() {
+            return Some(candidate);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn with_last_supervisor(app: &AppHandle, action: impl FnOnce(&Arc<Supervisor>)) {
+    let state = app.state::<AppState>();
+    if let Some(supervisor) = supervisor_for(&state, None) {
+        action(&supervisor);
+    }
+}
+
+fn handle_menu_event(app: &AppHandle, id: &str) {
+    match id {
+        "show" => show_main_window(app),
+        "pause" => with_last_supervisor(app, |supervisor| supervisor.pause(DEFAULT_GRACE_MS)),
+        "resume" => with_last_supervisor(app, |supervisor| {
+            let _ = supervisor.resume();
+        }),
+        "quit" => {
+            with_last_supervisor(app, |supervisor| supervisor.kill(DEFAULT_GRACE_MS));
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "Pause", true, None::<&str>)?;
+    let resume = MenuItem::with_id(app, "resume", "Resume", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &pause, &resume, &quit])?;
+
+    let mut tray = TrayIconBuilder::with_id("easyai-worker")
+        .tooltip("EasyAI Worker")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()))
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            spawnSidecar,
+            killSidecar,
+            sidecarStatus,
+            pauseSidecar,
+            resumeSidecar,
+            coreStatus,
+            dataDir,
+            loadPolicy,
+            savePolicy
+        ])
+        .setup(|app| {
+            if let Err(error) = ensure_layout(&data_dir()) {
+                eprintln!("[easyai] cannot create data dir: {error}");
+            }
+            build_tray(app)?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building EasyAI Worker");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            // Never leave the inference process behind when the shell exits.
+            let state = app_handle.state::<AppState>();
+            let supervisors = lock(&state.supervisors)
+                .values()
+                .cloned()
+                .collect::<Vec<_>>();
+            for supervisor in supervisors {
+                supervisor.kill(DEFAULT_GRACE_MS);
+            }
+        }
+    });
+}
