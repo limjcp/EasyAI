@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { TokenChunk } from './backend.js';
-import type { WorkerConfig } from './config.js';
+import { advertisedBackend, type WorkerConfig } from './config.js';
 
 /**
  * Worker-side HTTP client for the control-plane protocol
@@ -46,7 +46,24 @@ export interface CapabilitiesReport {
   gpuJson?: Record<string, unknown>;
   ramTotalMb?: number;
   ramAvailableMb?: number;
-  backendCapabilities?: Record<string, unknown>;
+  backendCapabilities?: BackendCapabilities;
+}
+
+/**
+ * `backendCapabilities` is how the scheduler learns a worker's pipeline role,
+ * llama.cpp build, and dialable RPC address. All pipeline fields are optional
+ * on the wire; single-worker flow reports none of them and stays unchanged.
+ */
+export interface BackendCapabilities {
+  models?: string[];
+  backend?: string;
+  role?: string;
+  llamacppBuild?: string;
+  rpcListenAddr?: string;
+  protocolVersion?: string;
+  maxTokensPerBatch?: number;
+  processRssMb?: number;
+  [key: string]: unknown;
 }
 
 export interface AssignmentSummary {
@@ -63,18 +80,87 @@ export interface RegisteredWorker {
 }
 
 /**
+ * Pipeline accept block (pipeline-parallel plan, Task 2). The block is optional
+ * on the wire: absent means the existing single-worker flow. `front` carries
+ * the prompt plus the GGUF identity and RPC peers; `rpc` carries the shard
+ * range and NO prompt (an RPC worker never sees prompt or token text).
+ */
+export interface PipelineRpcPeer {
+  assignmentId: string;
+  address: string;
+}
+
+export interface PipelineFrontInfo {
+  role: 'front';
+  rpcPeers: PipelineRpcPeer[];
+  ggufSha256: string;
+  ggufSizeBytes: number;
+  llamacppBuild?: string;
+}
+
+export interface PipelineRpcInfo {
+  role: 'rpc';
+  shardKey: string;
+  firstLayer: number;
+  lastLayer: number;
+  llamacppBuild?: string;
+}
+
+export type PipelineInfo = PipelineFrontInfo | PipelineRpcInfo;
+
+export interface AcceptedSingleAssignment {
+  outcome: 'ACCEPTED';
+  assignmentId: string;
+  jobId: string;
+  prompt: string;
+  maxTokens: number;
+  pipeline?: undefined;
+}
+
+export interface AcceptedFrontAssignment {
+  outcome: 'ACCEPTED';
+  assignmentId: string;
+  jobId: string;
+  prompt: string;
+  maxTokens: number;
+  pipeline: PipelineFrontInfo;
+}
+
+export interface AcceptedRpcAssignment {
+  outcome: 'ACCEPTED';
+  assignmentId: string;
+  jobId: string;
+  pipeline: PipelineRpcInfo;
+}
+
+export type AcceptedAssignment =
+  | AcceptedSingleAssignment
+  | AcceptedFrontAssignment
+  | AcceptedRpcAssignment;
+
+/**
+ * Role guards. The server's `pipeline` block is optional, so role branching
+ * must fail closed to the single flow rather than guess.
+ */
+export function isRpcAssignment(
+  value: AcceptedAssignment,
+): value is AcceptedRpcAssignment {
+  return value.pipeline?.role === 'rpc';
+}
+
+export function isFrontAssignment(
+  value: AcceptedAssignment,
+): value is AcceptedFrontAssignment {
+  return value.pipeline?.role === 'front';
+}
+
+/**
  * `POST /assignments/:id/accept` result. A stale or superseded assignment
  * answers 409 (or 404 when it is not this worker's) instead of a prompt; the
  * loop must reject and move on rather than generate.
  */
 export type AcceptResult =
-  | {
-      outcome: 'ACCEPTED';
-      assignmentId: string;
-      jobId: string;
-      prompt: string;
-      maxTokens: number;
-    }
+  | AcceptedAssignment
   | {
       outcome: 'NOT_ACCEPTED';
       statusCode: number;
@@ -120,6 +206,113 @@ async function readErrorCode(response: Response): Promise<string> {
 
 function protocolError(message: string): Error {
   return new Error(`protocol violation: ${message}`);
+}
+
+function requireNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+  label: string,
+): string {
+  const value = record[key];
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw protocolError(`malformed accept ${label}`);
+  }
+  return value;
+}
+
+function optionalNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = record[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw protocolError('malformed accept pipeline block');
+  }
+  return value;
+}
+
+function requireLayer(record: Record<string, unknown>, key: string): number {
+  const value = record[key];
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw protocolError('malformed accept pipeline shard range');
+  }
+  return value;
+}
+
+/**
+ * Parses the optional `pipeline` block into a discriminated union. Absent
+ * means the existing single-worker response; any present-but-malformed block
+ * is a protocol violation (fail closed) so the loop never guesses a role.
+ */
+export function parsePipelineBlock(value: unknown): PipelineInfo | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const record = asRecord(value);
+  if (record === null) {
+    throw protocolError('malformed accept pipeline block');
+  }
+
+  if (record.role === 'front') {
+    if (!Array.isArray(record.rpcPeers)) {
+      throw protocolError('malformed accept pipeline peers');
+    }
+    const rpcPeers = record.rpcPeers.map((entry) => {
+      const peer = asRecord(entry);
+      if (peer === null) {
+        throw protocolError('malformed accept pipeline peer');
+      }
+      return {
+        assignmentId: requireNonEmptyString(peer, 'assignmentId', 'pipeline peer'),
+        address: requireNonEmptyString(peer, 'address', 'pipeline peer'),
+      };
+    });
+    const ggufSha256 = requireNonEmptyString(
+      record,
+      'ggufSha256',
+      'pipeline GGUF hash',
+    );
+    if (!/^[0-9a-f]{64}$/i.test(ggufSha256)) {
+      throw protocolError('malformed accept pipeline GGUF hash');
+    }
+    const size = record.ggufSizeBytes;
+    if (
+      typeof size !== 'number' ||
+      !Number.isSafeInteger(size) ||
+      size < 0
+    ) {
+      throw protocolError('malformed accept pipeline GGUF size');
+    }
+    const llamacppBuild = optionalNonEmptyString(record, 'llamacppBuild');
+    return {
+      role: 'front',
+      rpcPeers,
+      ggufSha256,
+      ggufSizeBytes: size,
+      ...(llamacppBuild === undefined ? {} : { llamacppBuild }),
+    };
+  }
+
+  if (record.role === 'rpc') {
+    const firstLayer = requireLayer(record, 'firstLayer');
+    const lastLayer = requireLayer(record, 'lastLayer');
+    if (lastLayer < firstLayer) {
+      throw protocolError('malformed accept pipeline shard range');
+    }
+    const llamacppBuild = optionalNonEmptyString(record, 'llamacppBuild');
+    return {
+      role: 'rpc',
+      shardKey: requireNonEmptyString(record, 'shardKey', 'pipeline shard key'),
+      firstLayer,
+      lastLayer,
+      ...(llamacppBuild === undefined ? {} : { llamacppBuild }),
+    };
+  }
+
+  throw protocolError('malformed accept pipeline role');
 }
 
 /**
@@ -253,9 +446,26 @@ export class WorkerClient {
   }
 
   async reportCapabilities(report: CapabilitiesReport): Promise<string> {
+    // Role/build/address are properties of this process, not of the caller's
+    // report; merging them here guarantees every capabilities post advertises
+    // what the pipeline scheduler matches on.
+    const backendCapabilities: BackendCapabilities = {
+      ...(report.backendCapabilities ?? {}),
+      role: this.config.role,
+      backend: advertisedBackend(this.config),
+      ...(this.config.llamacppBuild === undefined
+        ? {}
+        : { llamacppBuild: this.config.llamacppBuild }),
+      ...(this.config.rpcAdvertiseAddr === undefined
+        ? {}
+        : { rpcListenAddr: this.config.rpcAdvertiseAddr }),
+    };
     const result = await this.request<{ hardwareProfileId?: unknown }>(
       '/v1/worker/capabilities',
-      { method: 'POST', body: JSON.stringify(report) },
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...report, backendCapabilities }),
+      },
       { authenticated: true, allowRefresh: true },
     );
     if (typeof result?.hardwareProfileId !== 'string') {
@@ -305,6 +515,7 @@ export class WorkerClient {
         jobId?: unknown;
         prompt?: unknown;
         maxTokens?: unknown;
+        pipeline?: unknown;
       }>(
         `/v1/worker/assignments/${encoded}/accept`,
         { method: 'POST', body: '{}' },
@@ -312,19 +523,37 @@ export class WorkerClient {
       );
       if (
         typeof result?.assignmentId !== 'string' ||
-        typeof result.jobId !== 'string' ||
+        typeof result?.jobId !== 'string'
+      ) {
+        throw protocolError('malformed accept response');
+      }
+      const pipeline = parsePipelineBlock(result.pipeline);
+
+      if (pipeline?.role === 'rpc') {
+        // RPC rows carry no prompt by design; requiring one here would
+        // fail-close a correct accept.
+        return {
+          outcome: 'ACCEPTED',
+          assignmentId: result.assignmentId,
+          jobId: result.jobId,
+          pipeline,
+        };
+      }
+
+      if (
         typeof result.prompt !== 'string' ||
         typeof result.maxTokens !== 'number'
       ) {
         throw protocolError('malformed accept response');
       }
-      return {
-        outcome: 'ACCEPTED',
+      const base = {
+        outcome: 'ACCEPTED' as const,
         assignmentId: result.assignmentId,
         jobId: result.jobId,
         prompt: result.prompt,
         maxTokens: result.maxTokens,
       };
+      return pipeline === undefined ? base : { ...base, pipeline };
     } catch (error) {
       if (
         error instanceof WorkerHttpError &&

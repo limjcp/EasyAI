@@ -13,12 +13,21 @@ import {
   WorkerClient,
   WorkerHttpError,
   type AcceptResult,
+  type AcceptedFrontAssignment,
+  type AcceptedRpcAssignment,
   type AssignmentSummary,
   type CapabilitiesReport,
   type HardwareSample,
 } from '../src/client.js';
 import { loadConfig, type WorkerConfig } from '../src/config.js';
-import { runWorker, type WorkerLogger, type WorkerLoopClient } from '../src/index.js';
+import {
+  runWorker,
+  sampleCapabilities,
+  type FrontPipelineBackend,
+  type RpcPipelineHost,
+  type WorkerLogger,
+  type WorkerLoopClient,
+} from '../src/index.js';
 
 /**
  * Worker loop + protocol client tests (worker-execution plan, Task 4).
@@ -55,6 +64,7 @@ async function testConfig(
     enrollToken: 'seed-enroll-test',
     deviceKeyPath: path.join(dir, 'device-key.json'),
     backend: 'canned',
+    role: 'single',
     ...overrides,
   };
 }
@@ -90,42 +100,60 @@ class StubClient implements WorkerLoopClient {
   readonly batches: TokenChunk[][] = [];
   readonly rejectReasons: string[] = [];
   readonly posted: TokenChunk[] = [];
+  readonly capabilitiesReports: CapabilitiesReport[] = [];
 
   polls: AssignmentSummary[] = [];
+  pollResults: AssignmentSummary[][] = [];
   acceptResult: AcceptResult = acceptedResult;
   onComplete: (() => void) | null = null;
   onReject: (() => void) | null = null;
+  onCall: ((name: string) => void) | null = null;
+  onPollResult: ((result: AssignmentSummary[]) => void) | null = null;
 
   private posting = false;
   overlapDetected = false;
 
   async register(): Promise<{ workerId: string }> {
     this.calls.push('register');
+    this.onCall?.('register');
     return { workerId: 'worker-1' };
   }
 
-  async reportCapabilities(_report: CapabilitiesReport): Promise<unknown> {
+  async reportCapabilities(report: CapabilitiesReport): Promise<unknown> {
     this.calls.push('capabilities');
+    this.capabilitiesReports.push(report);
+    this.onCall?.('capabilities');
     return {};
   }
 
   async heartbeat(_sample: HardwareSample): Promise<unknown> {
     this.calls.push('heartbeat');
+    this.onCall?.('heartbeat');
     return {};
   }
 
   async pollAssignments(): Promise<AssignmentSummary[]> {
     this.calls.push('poll');
-    return this.polls.shift() ? [assignment] : [];
+    this.onCall?.('poll');
+    const result =
+      this.pollResults.length > 0
+        ? this.pollResults.shift()!
+        : this.polls.shift()
+          ? [assignment]
+          : [];
+    this.onPollResult?.(result);
+    return result;
   }
 
   async accept(_assignmentId: string): Promise<AcceptResult> {
     this.calls.push('accept');
+    this.onCall?.('accept');
     return this.acceptResult;
   }
 
   async reject(_assignmentId: string, reason: string): Promise<unknown> {
     this.calls.push('reject');
+    this.onCall?.('reject');
     this.rejectReasons.push(reason);
     this.onReject?.();
     return { assignmentId: ASSIGNMENT_ID, status: 'REJECTED' };
@@ -143,6 +171,7 @@ class StubClient implements WorkerLoopClient {
       // Yield so a second concurrent post would be observable.
       await Promise.resolve();
       this.calls.push('tokens');
+      this.onCall?.('tokens');
       this.batches.push([...chunks]);
       this.posted.push(...chunks);
       return { accepted: chunks.length };
@@ -153,6 +182,7 @@ class StubClient implements WorkerLoopClient {
 
   async complete(_assignmentId: string): Promise<unknown> {
     this.calls.push('complete');
+    this.onCall?.('complete');
     this.onComplete?.();
     return { ok: true };
   }
@@ -285,6 +315,303 @@ describe('runWorker loop', () => {
     expect(client.calls).toContain('accept');
     expect(client.calls).not.toContain('tokens');
     expect(client.calls).not.toContain('reject');
+    expect(client.calls).not.toContain('complete');
+  });
+});
+
+const GGUF_SHA = 'a'.repeat(64);
+
+const rpcAcceptResult: AcceptedRpcAssignment = {
+  outcome: 'ACCEPTED',
+  assignmentId: ASSIGNMENT_ID,
+  jobId: JOB_ID,
+  pipeline: {
+    role: 'rpc',
+    shardKey: 'astral-27b/shard-1',
+    firstLayer: 0,
+    lastLayer: 5,
+    llamacppBuild: 'b11960',
+  },
+};
+
+const frontAcceptResult: AcceptedFrontAssignment = {
+  outcome: 'ACCEPTED',
+  assignmentId: ASSIGNMENT_ID,
+  jobId: JOB_ID,
+  prompt: 'ignored prompt text',
+  maxTokens: 64,
+  pipeline: {
+    role: 'front',
+    rpcPeers: [
+      { assignmentId: 'rpc-row-1', address: '10.0.0.11:50052' },
+      { assignmentId: 'rpc-row-2', address: '10.0.0.12:50052' },
+    ],
+    ggufSha256: GGUF_SHA,
+    ggufSizeBytes: 2_000_000_000,
+    llamacppBuild: 'b11960',
+  },
+};
+
+class StubRpcHost implements RpcPipelineHost {
+  constructor(
+    readonly assignment: AcceptedRpcAssignment,
+    private readonly events: string[],
+    private readonly onStart: () => void,
+    private readonly onStop: () => void,
+  ) {}
+
+  async start(): Promise<void> {
+    this.onStart();
+    this.events.push('rpc.start');
+  }
+
+  async stop(): Promise<void> {
+    this.events.push('rpc.stop');
+    this.onStop();
+  }
+}
+
+class StubFrontBackend implements FrontPipelineBackend {
+  constructor(
+    private readonly events: string[],
+    private readonly failStart = false,
+  ) {}
+
+  async start(): Promise<void> {
+    if (this.failStart) {
+      throw new Error('GGUF SHA-256 mismatch');
+    }
+    this.events.push('front.start');
+  }
+
+  async generate(
+    _prompt: string,
+    _opts: { maxTokens: number; signal: AbortSignal },
+    onToken: (chunk: TokenChunk) => void,
+  ): Promise<void> {
+    this.events.push('front.generate');
+    onToken({ token: 'Hello', index: 0 });
+    onToken({ token: 'from', index: 1 });
+  }
+
+  async stop(): Promise<void> {
+    this.events.push('front.stop');
+  }
+}
+
+describe('runWorker pipeline roles', () => {
+  it('hosts an rpc assignment until it leaves the claimable list without posting tokens or completing', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const events: string[] = [];
+    let hosting = false;
+    let host: StubRpcHost | null = null;
+
+    // 1: main loop sees the row; 2-3: it is still claimable while hosting;
+    // 4: the server marked it terminal (COMPLETED/RELEASED).
+    client.pollResults = [[assignment], [assignment], [assignment], []];    client.acceptResult = rpcAcceptResult;
+    client.onPollResult = (result) => {
+      if (hosting) {
+        events.push(`poll:${result.length}`);
+      }
+    };
+
+    await runWorker(
+      await testConfig({ role: 'rpc', rpcAdvertiseAddr: '10.0.0.11:50052' }),
+      new CannedBackend(),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs: 5,
+        logger: silentLogger,
+        createRpcHost: (accepted) => {
+          host = new StubRpcHost(
+            accepted,
+            events,
+            () => {
+              hosting = true;
+            },
+            () => {
+              hosting = false;
+              controller.abort();
+            },
+          );
+          return host;
+        },
+      },
+    );
+
+    expect(host).not.toBeNull();
+    expect(host!.assignment).toBe(rpcAcceptResult);
+    expect(events).toEqual([
+      'rpc.start',
+      'poll:1',
+      'poll:1',
+      'poll:0',
+      'rpc.stop',
+    ]);
+    expect(client.calls).toEqual([
+      'register',
+      'capabilities',
+      'heartbeat',
+      'poll',
+      'accept',
+      'poll',
+      'poll',
+      'poll',
+    ]);
+    // The server owns RPC-row completion; the worker must never touch these.
+    expect(client.calls).not.toContain('tokens');
+    expect(client.calls).not.toContain('complete');
+    expect(client.calls).not.toContain('reject');
+    expect(client.capabilitiesReports[0]?.backendCapabilities).toMatchObject({
+      role: 'rpc',
+      backend: 'rpc',
+      rpcListenAddr: '10.0.0.11:50052',
+    });
+  });
+
+  it('tears down the rpc backend promptly when a cancelled job leaves the list', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const pollIntervalMs = 10;
+    let hosting = false;
+    let goneAt: number | null = null;
+    let stoppedAt: number | null = null;
+    let hostStops = 0;
+
+    client.pollResults = [[assignment], [assignment], []];
+    client.acceptResult = rpcAcceptResult;
+    client.onPollResult = (result) => {
+      if (hosting && result.length === 0) {
+        goneAt = Date.now();
+      }
+    };
+
+    await runWorker(
+      await testConfig({ role: 'rpc', rpcAdvertiseAddr: '10.0.0.11:50052' }),
+      new CannedBackend(),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs,
+        logger: silentLogger,
+        createRpcHost: () => ({
+          async start() {
+            hosting = true;
+          },
+          async stop() {
+            hostStops += 1;
+            stoppedAt = Date.now();
+            hosting = false;
+            controller.abort();
+          },
+        }),
+      },
+    );
+
+    expect(goneAt).not.toBeNull();
+    expect(stoppedAt).not.toBeNull();
+    // Same poll → same tick teardown: no wait for the next interval.
+    expect(stoppedAt! - goneAt!).toBeLessThanOrEqual(50);
+    expect(hostStops).toBe(1);
+    expect(client.calls).not.toContain('complete');
+    expect(client.calls).not.toContain('tokens');
+  });
+
+  it('runs the front flow: verify+spawn, generate, post tokens, complete, then stop', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const events: string[] = [];
+    let received: AcceptedFrontAssignment | null = null;
+    const backend = new StubFrontBackend(events);
+
+    client.polls = [assignment];
+    client.acceptResult = frontAcceptResult;
+    client.onCall = (name) => {
+      if (name === 'tokens' || name === 'complete') {
+        events.push(`client.${name}`);
+      }
+    };
+    client.onComplete = () => controller.abort();
+
+    await runWorker(
+      await testConfig({ role: 'front', backend: 'llamacpp' }),
+      new CannedBackend(),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs: 5,
+        logger: silentLogger,
+        createFrontBackend: (accepted) => {
+          received = accepted;
+          return backend;
+        },
+      },
+    );
+
+    // The accept block is the authority for weights and peers.
+    expect(received).toBe(frontAcceptResult);
+    expect(received!.pipeline.ggufSha256).toBe(GGUF_SHA);
+    expect(received!.pipeline.rpcPeers.map((peer) => peer.address)).toEqual([
+      '10.0.0.11:50052',
+      '10.0.0.12:50052',
+    ]);
+    expect(events).toEqual([
+      'front.start',
+      'front.generate',
+      'client.tokens',
+      'client.complete',
+      'front.stop',
+    ]);
+    expect(client.calls).toEqual([
+      'register',
+      'capabilities',
+      'heartbeat',
+      'poll',
+      'accept',
+      'tokens',
+      'complete',
+    ]);
+    expect(client.posted).toEqual([
+      { token: 'Hello', index: 0 },
+      { token: 'from', index: 1 },
+    ]);
+  });
+
+  it('rejects a front assignment whose backend fails to start (fail closed, no tokens)', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const events: string[] = [];
+    const backend = new StubFrontBackend(events, true);
+
+    client.polls = [assignment];
+    client.acceptResult = frontAcceptResult;
+    client.onReject = () => controller.abort();
+
+    await runWorker(
+      await testConfig({ role: 'front', backend: 'llamacpp' }),
+      new CannedBackend(),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs: 5,
+        logger: silentLogger,
+        createFrontBackend: () => backend,
+      },
+    );
+
+    expect(events).toEqual([]);
+    expect(client.calls).toEqual([
+      'register',
+      'capabilities',
+      'heartbeat',
+      'poll',
+      'accept',
+      'reject',
+    ]);
+    expect(client.rejectReasons[0]).toContain('front backend');
+    expect(client.calls).not.toContain('tokens');
     expect(client.calls).not.toContain('complete');
   });
 });
@@ -518,6 +845,160 @@ describe('WorkerClient', () => {
     expect(
       calls.filter((call) => call.url.endsWith('/session/refresh')),
     ).toHaveLength(1);
+  });
+
+  it('parses a front pipeline accept block into the rpc peers and GGUF identity', async () => {
+    const { fetch: fetchImpl } = fakeFetch((call) => {
+      if (call.url.endsWith('/register')) {
+        return jsonResponse(
+          {
+            workerId: 'worker-1',
+            sessionToken: 'session-1',
+            refreshToken: 'refresh-1',
+          },
+          201,
+        );
+      }
+      return jsonResponse({
+        assignmentId: ASSIGNMENT_ID,
+        jobId: JOB_ID,
+        prompt: 'ignored prompt text',
+        maxTokens: 128,
+        pipeline: {
+          role: 'front',
+          rpcPeers: [
+            { assignmentId: 'rpc-row-1', address: '10.0.0.11:50052' },
+            { assignmentId: 'rpc-row-2', address: '10.0.0.12:50052' },
+          ],
+          ggufSha256: GGUF_SHA,
+          ggufSizeBytes: 2_000_000_000,
+          llamacppBuild: 'b11960',
+        },
+      });
+    });
+
+    const client = await registeredClient(fetchImpl);
+    await client.register();
+
+    await expect(client.accept(ASSIGNMENT_ID)).resolves.toEqual({
+      outcome: 'ACCEPTED',
+      assignmentId: ASSIGNMENT_ID,
+      jobId: JOB_ID,
+      prompt: 'ignored prompt text',
+      maxTokens: 128,
+      pipeline: {
+        role: 'front',
+        rpcPeers: [
+          { assignmentId: 'rpc-row-1', address: '10.0.0.11:50052' },
+          { assignmentId: 'rpc-row-2', address: '10.0.0.12:50052' },
+        ],
+        ggufSha256: GGUF_SHA,
+        ggufSizeBytes: 2_000_000_000,
+        llamacppBuild: 'b11960',
+      },
+    });
+  });
+
+  it('parses an rpc pipeline accept block without demanding a prompt', async () => {
+    const { fetch: fetchImpl } = fakeFetch((call) => {
+      if (call.url.endsWith('/register')) {
+        return jsonResponse(
+          {
+            workerId: 'worker-1',
+            sessionToken: 'session-1',
+            refreshToken: 'refresh-1',
+          },
+          201,
+        );
+      }
+      return jsonResponse({
+        assignmentId: ASSIGNMENT_ID,
+        jobId: JOB_ID,
+        pipeline: {
+          role: 'rpc',
+          shardKey: 'astral-27b/shard-1',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+      });
+    });
+
+    const client = await registeredClient(fetchImpl);
+    await client.register();
+
+    const result = await client.accept(ASSIGNMENT_ID);
+    expect(result).toEqual({
+      outcome: 'ACCEPTED',
+      assignmentId: ASSIGNMENT_ID,
+      jobId: JOB_ID,
+      pipeline: {
+        role: 'rpc',
+        shardKey: 'astral-27b/shard-1',
+        firstLayer: 0,
+        lastLayer: 5,
+        llamacppBuild: 'b11960',
+      },
+    });
+    expect(result).not.toHaveProperty('prompt');
+  });
+
+  it('advertises role, build and rpc listen address in backendCapabilities', async () => {
+    const { fetch: fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/register')) {
+        return jsonResponse(
+          {
+            workerId: 'worker-1',
+            sessionToken: 'session-1',
+            refreshToken: 'refresh-1',
+          },
+          201,
+        );
+      }
+      return jsonResponse({ hardwareProfileId: 'hardware-1' });
+    });
+    const config = await testConfig({
+      role: 'rpc',
+      llamacppBuild: 'b11960',
+      rpcAdvertiseAddr: '10.0.0.11:50052',
+    });
+    const client = new WorkerClient(config, { fetch: fetchImpl });
+    await client.register();
+
+    await client.reportCapabilities({
+      backendCapabilities: { models: ['astral-27b'] },
+    });
+
+    const report = calls.at(-1)!.body as {
+      backendCapabilities: Record<string, unknown>;
+    };
+    expect(report.backendCapabilities).toMatchObject({
+      models: ['astral-27b'],
+      role: 'rpc',
+      backend: 'rpc',
+      llamacppBuild: 'b11960',
+      rpcListenAddr: '10.0.0.11:50052',
+    });
+  });
+});
+
+describe('sampleCapabilities', () => {
+  it('reports the pipeline role and front build', async () => {
+    const report = sampleCapabilities(
+      await testConfig({
+        role: 'front',
+        backend: 'llamacpp',
+        llamacppBuild: 'b11960',
+        modelKeys: ['astral-27b'],
+        vramMb: 16_384,
+      }),
+    );
+    expect(report.backendCapabilities).toMatchObject({
+      models: ['astral-27b'],
+      role: 'front',
+      backend: 'llamacpp',
+      llamacppBuild: 'b11960',
+    });
   });
 });
 
