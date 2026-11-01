@@ -9,6 +9,11 @@ import { config } from '../config.js';
 export interface RedisStore {
   get(key: string): Promise<string | null>;
   setWithTtl(key: string, value: string, ttlSeconds: number): Promise<void>;
+  /**
+   * Atomic `SET key value EX ttl NX`. Returns true only when this caller
+   * created the key; used by the scheduler to claim assignment leases.
+   */
+  setNxWithTtl(key: string, value: string, ttlSeconds: number): Promise<boolean>;
   del(key: string): Promise<void>;
   ttl(key: string): Promise<number>;
   ping(): Promise<string>;
@@ -54,6 +59,26 @@ class InMemoryRedis implements RedisStore {
     });
   }
 
+  async setNxWithTtl(
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+      throw new TypeError('ttlSeconds must be a positive finite number');
+    }
+    const existing = this.entries.get(key);
+    if (existing && existing.expiresAtMs > Date.now()) {
+      return false;
+    }
+    // Check-and-set happens without yielding, so it is atomic in this runtime.
+    this.entries.set(key, {
+      value,
+      expiresAtMs: Date.now() + ttlSeconds * 1000,
+    });
+    return true;
+  }
+
   async del(key: string): Promise<void> {
     this.entries.delete(key);
   }
@@ -93,6 +118,15 @@ class IoRedisStore implements RedisStore {
     ttlSeconds: number,
   ): Promise<void> {
     await this.client.set(key, value, 'EX', ttlSeconds);
+  }
+
+  async setNxWithTtl(
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    const result = await this.client.set(key, value, 'EX', ttlSeconds, 'NX');
+    return result === 'OK';
   }
 
   async del(key: string): Promise<void> {
