@@ -213,17 +213,20 @@ and contributions (not credits) counters. Diagnostics exports a redacted
 `{ profile, logTail, policy }` bundle; enroll tokens, bearer credentials, the
 device private key, and PEM material are stripped.
 
-**Uninstall/revoke.** Uninstall through Windows Settings → Apps (or
+**Revoke.** With the worker running, choose **Revoke** on the Status screen and
+confirm. The app first asks the server to remove this worker (the sidecar uses
+its in-memory session), then removes the local device credentials
+(`device-key.json`, `refresh-token`), and stops the sidecar. Downloaded models,
+logs, and `policy.json` stay on this PC. If the server call fails, nothing
+local is removed and the app shows the error, so you can retry. Uninstall removes local data from this PC but does not unenroll the worker — choose Revoke in the app while it is running to remove it from the network.
+
+**Uninstall.** Uninstall through Windows Settings → Apps (or
 `%LOCALAPPDATA%\EasyAI Worker\uninstall.exe`). The uninstaller **always removes
 the device credentials** (`device-key.json`, `refresh-token`) and
 `policy.json`; an interactive uninstall also asks whether to delete the
-downloaded model cache (silent uninstall keeps it). **Revoke is a known gap in
-this UI slice:** the server's `POST /v1/worker/revoke-self` route exists and
-requires the worker's session token, but no screen calls it, and uninstall does
-not mark the server-side worker row revoked. Until a Revoke button lands, an
-operator must revoke the device through the server (or a small authenticated
-call to that route); local uninstall alone removes the credentials, not the
-server row.
+downloaded model cache (silent uninstall keeps it). Uninstall cannot
+authenticate, so it never changes the server-side worker row — use Revoke in
+the app first.
 
 **Where data lives.** `%APPDATA%\EasyAI`:
 

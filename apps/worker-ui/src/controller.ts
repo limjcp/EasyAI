@@ -82,6 +82,8 @@ export interface Controller {
   stop(): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
+  /** Removes this computer from the network, then wipes local credentials. */
+  revoke(): Promise<void>;
   buildDiagnostics(): Promise<DiagnosticsBundle>;
 }
 
@@ -254,6 +256,21 @@ export class WorkerController implements Controller {
       }
       throw error;
     }
+  }
+
+  /**
+   * In-app Revoke (parked follow-ups, Task 3). The core performs the
+   * fail-safe order — server revoke, credential wipe, sidecar stop — so this
+   * action never deletes anything locally itself. A rejection propagates to
+   * the screen, which shows the error and leaves the credentials in place.
+   */
+  async revoke(): Promise<void> {
+    await api.revokeWorker();
+    await this.refreshStatus();
+    this.notify(
+      'success',
+      'Revoked. This computer was removed from the EasyAI network. Downloaded models are still on this PC.',
+    );
   }
 
   /**

@@ -419,6 +419,15 @@ export class WorkerClient {
     return this.workerId;
   }
 
+  /**
+   * Whether this client holds an in-memory session token. The sidecar's
+   * `POST /revoke` uses this to answer 503 without contacting the server when
+   * there is nothing to revoke yet.
+   */
+  get hasSession(): boolean {
+    return this.sessionToken !== null;
+  }
+
   async register(): Promise<RegisteredWorker> {
     const enrollToken = this.config.enrollToken?.trim();
     if (enrollToken === undefined || enrollToken.length === 0) {
@@ -452,6 +461,23 @@ export class WorkerClient {
     this.sessionToken = result.sessionToken;
     this.refreshToken = result.refreshToken;
     return result;
+  }
+
+  /**
+   * Retires this device on the control plane (`POST /v1/worker/revoke-self`,
+   * parked follow-ups Task 3). Uses the in-memory session token only; it adds
+   * no new persisted credential. A failure propagates so the desktop core
+   * keeps the local credentials and shows the error.
+   */
+  async revokeSelf(): Promise<void> {
+    const result = await this.request<{ status?: unknown }>(
+      '/v1/worker/revoke-self',
+      { method: 'POST', body: '{}' },
+      { authenticated: true, allowRefresh: true },
+    );
+    if (result?.status !== 'revoked') {
+      throw protocolError('malformed revoke response');
+    }
   }
 
   /**

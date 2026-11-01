@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 pub const DATA_DIR_NAME: &str = "EasyAI";
 pub const POLICY_FILE_NAME: &str = "policy.json";
 pub const DEVICE_KEY_FILE_NAME: &str = "device-key.json";
+/// Rotating device session written by the sidecar (`apps/worker/src/session.ts`).
+pub const REFRESH_TOKEN_FILE_NAME: &str = "refresh-token";
 pub const MODEL_CACHE_DIR_NAME: &str = "model-cache";
 pub const LOGS_DIR_NAME: &str = "logs";
 
@@ -60,6 +62,11 @@ pub fn device_key_path(data_dir: &Path) -> PathBuf {
 }
 
 #[must_use]
+pub fn refresh_token_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(REFRESH_TOKEN_FILE_NAME)
+}
+
+#[must_use]
 pub fn model_cache_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(MODEL_CACHE_DIR_NAME)
 }
@@ -67,6 +74,36 @@ pub fn model_cache_dir(data_dir: &Path) -> PathBuf {
 #[must_use]
 pub fn logs_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(LOGS_DIR_NAME)
+}
+
+/// Removes the two device credentials (`refresh-token` and `device-key.json`)
+/// after a confirmed server-side revocation. `policy.json`, logs, and the model
+/// cache are deliberately untouched: revoke ends the enrollment, not the
+/// operator's settings or downloaded weights. Missing files are not an error,
+/// so a repeated revoke is safe.
+pub fn wipe_credentials(data_dir: &Path) -> io::Result<()> {
+    let mut first_error = None;
+    for path in [
+        refresh_token_path(data_dir),
+        device_key_path(data_dir),
+    ] {
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(io::Error::new(
+                        error.kind(),
+                        format!("cannot remove {}: {error}", path.display()),
+                    ));
+                }
+            }
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Creates the data dir plus `model-cache/` and `logs/`. Idempotent.
@@ -296,6 +333,33 @@ mod tests {
         fs::write(&outside, "secret").expect("write outside");
         let error = read_log_tail(&data, &outside, 1024).expect_err("must refuse");
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn wipe_credentials_removes_only_the_device_credentials() {
+        let dir = TestDir::new("wipe-credentials");
+        let data = dir.0.join("EasyAI");
+        ensure_layout(&data).expect("layout");
+        fs::create_dir_all(model_cache_dir(&data).join("sha256")).expect("cache dir");
+        fs::write(refresh_token_path(&data), "refresh-token\n").expect("refresh token");
+        fs::write(device_key_path(&data), "{\"privateKeyPem\":\"secret\"}").expect("device key");
+        fs::write(policy_path(&data), "{}").expect("policy");
+        let weights = model_cache_dir(&data).join("sha256").join("weights.gguf");
+        fs::write(&weights, b"weights").expect("weights");
+        let log = log_path(&data, 1);
+        fs::write(&log, "log line").expect("log");
+
+        wipe_credentials(&data).expect("wipe");
+
+        assert!(!refresh_token_path(&data).exists());
+        assert!(!device_key_path(&data).exists());
+        // Everything that is not a credential survives: policy, logs, cache.
+        assert!(policy_path(&data).exists());
+        assert!(log.exists());
+        assert!(weights.exists());
+
+        // Idempotent: a second revoke with nothing left to remove is fine.
+        wipe_credentials(&data).expect("second wipe");
     }
 
     #[test]

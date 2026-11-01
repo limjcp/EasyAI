@@ -11,7 +11,7 @@
 
 use easyai_worker_core::{
     data_dir, ensure_layout, read_log_tail, read_policy, write_policy, ControlStatus, Policy,
-    PolicyError, SpawnError, StatusView, Supervisor, SupervisorOptions,
+    PolicyError, RevokeError, SpawnError, StatusView, Supervisor, SupervisorOptions,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -61,6 +61,12 @@ impl From<SpawnError> for CoreError {
 impl From<PolicyError> for CoreError {
     fn from(error: PolicyError) -> Self {
         Self::new("POLICY_INVALID", error.to_string())
+    }
+}
+
+impl From<RevokeError> for CoreError {
+    fn from(error: RevokeError) -> Self {
+        Self::new(error.code(), error.to_string())
     }
 }
 
@@ -152,6 +158,26 @@ fn pauseSidecar(
     if let Some(supervisor) = supervisor_for(&state, handle) {
         supervisor.pause(grace_ms.unwrap_or(DEFAULT_GRACE_MS));
     }
+    Ok(())
+}
+
+/// `revokeWorker(handle, graceMs = 5000)` → ask the sidecar to revoke this
+/// device on the server, wipe the local credentials, then stop it. A failure
+/// before the server confirms keeps every credential (fail-safe order).
+#[allow(non_snake_case)]
+#[tauri::command]
+fn revokeWorker(
+    state: State<'_, AppState>,
+    handle: Option<String>,
+    grace_ms: Option<u64>,
+) -> Result<(), CoreError> {
+    let supervisor = supervisor_for(&state, handle).ok_or_else(|| {
+        CoreError::new(
+            "REVOKE_NO_SESSION",
+            "The worker is not running, so it cannot revoke itself. Start it, wait for Status to show it is ready, then choose Revoke again.",
+        )
+    })?;
+    supervisor.revoke(grace_ms.unwrap_or(DEFAULT_GRACE_MS))?;
     Ok(())
 }
 
@@ -346,6 +372,7 @@ pub fn run() {
             sidecarStatus,
             pauseSidecar,
             resumeSidecar,
+            revokeWorker,
             coreStatus,
             dataDir,
             loadPolicy,

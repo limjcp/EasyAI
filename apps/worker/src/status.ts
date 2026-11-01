@@ -12,7 +12,10 @@ import { createServer } from 'node:http';
  * Status server rules:
  * - binds `127.0.0.1` only and takes an ephemeral port (never exposed to the
  *   LAN; the launch token is the only credential);
- * - a single `GET /status` route serving the latest `report()` payload;
+ * - `GET /status` serves the latest `report()` payload;
+ * - `POST /revoke` asks the worker client to retire this device
+ *   (`/v1/worker/revoke-self`) and answers 503 without calling the server when
+ *   no session exists yet;
  * - the bearer token is compared in constant time to the launch token;
  * - no token means 401 and no data; every other path/method is refused;
  * - no persistence: the payload is process memory and dies with the process.
@@ -47,6 +50,21 @@ export interface StatusServer {
   report(status: SidecarStatus): void;
   /** Stops listening and drops every open connection (idempotent). */
   close(): Promise<void>;
+}
+
+/**
+ * The sidecar's revoke capability. `WorkerClient` satisfies it structurally;
+ * tests inject a stub. `hasSession` is a plain flag so the route can answer
+ * 503 without ever touching the control plane.
+ */
+export interface RevokeHandler {
+  readonly hasSession: boolean;
+  revokeSelf(): Promise<void>;
+}
+
+export interface StatusServerOptions {
+  /** Absent on a bare CLI run; `POST /revoke` then answers 503. */
+  revoke?: RevokeHandler;
 }
 
 const INITIAL_STATUS: SidecarStatus = {
@@ -92,7 +110,10 @@ function snapshot(status: SidecarStatus): SidecarStatus {
  * Starts the loopback status server. Rejects when the listener cannot bind or
  * the token is empty: a status endpoint with no credential is never served.
  */
-export async function startStatusServer(token: string): Promise<StatusServer> {
+export async function startStatusServer(
+  token: string,
+  options: StatusServerOptions = {},
+): Promise<StatusServer> {
   if (token.length === 0) {
     throw new Error('status server token must not be empty');
   }
@@ -106,15 +127,24 @@ export async function startStatusServer(token: string): Promise<StatusServer> {
       `http://${LOOPBACK_ADDRESS}`,
     ).pathname;
 
-    if (pathname !== '/status') {
+    if (pathname !== '/status' && pathname !== '/revoke') {
       response.writeHead(404, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: { code: 'NOT_FOUND' } }));
       return;
     }
-    if (request.method !== 'GET') {
+
+    if (pathname === '/status' && request.method !== 'GET') {
       response.writeHead(405, {
         'content-type': 'application/json',
         allow: 'GET',
+      });
+      response.end(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED' } }));
+      return;
+    }
+    if (pathname === '/revoke' && request.method !== 'POST') {
+      response.writeHead(405, {
+        'content-type': 'application/json',
+        allow: 'POST',
       });
       response.end(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED' } }));
       return;
@@ -125,11 +155,37 @@ export async function startStatusServer(token: string): Promise<StatusServer> {
       return;
     }
 
-    response.writeHead(200, {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-    });
-    response.end(JSON.stringify(latest));
+    if (pathname === '/status') {
+      response.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      response.end(JSON.stringify(latest));
+      return;
+    }
+
+    const revoke = options.revoke;
+    if (revoke === undefined || !revoke.hasSession) {
+      // No session means there is nothing the control plane could revoke yet;
+      // answer locally and make no server call.
+      response.writeHead(503, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { code: 'NO_SESSION' } }));
+      return;
+    }
+
+    void revoke.revokeSelf().then(
+      () => {
+        response.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        });
+        response.end(JSON.stringify({ ok: true }));
+      },
+      () => {
+        response.writeHead(502, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { code: 'REVOKE_FAILED' } }));
+      },
+    );
   });
 
   await new Promise<void>((resolve, reject) => {

@@ -32,6 +32,9 @@ export function mountStatus(controller: Controller): void {
   const pause = element<HTMLButtonElement>(document, '#status-pause');
   const resume = element<HTMLButtonElement>(document, '#status-resume');
   const stop = element<HTMLButtonElement>(document, '#status-stop');
+  const revoke = element<HTMLButtonElement>(document, '#status-revoke');
+  const revokeDialog = element<HTMLDialogElement>(document, '#revoke-dialog');
+  const revokeConfirm = element<HTMLButtonElement>(document, '#revoke-confirm');
 
   const render = ({ status, control, error }: StatusSnapshot): void => {
     const stateValue = status?.state ?? 'DOWN';
@@ -97,6 +100,13 @@ export function mountStatus(controller: Controller): void {
   });
   stop.addEventListener('click', () => {
     run(stop, () => controller.stop());
+  });
+  revoke.addEventListener('click', () => {
+    revokeDialog.showModal();
+  });
+  revokeConfirm.addEventListener('click', () => {
+    revokeDialog.close();
+    run(revoke, () => controller.revoke());
   });
 
   controller.subscribe(render);

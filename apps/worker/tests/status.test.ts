@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   type InferenceBackend,
   type TokenChunk,
@@ -265,6 +265,162 @@ describe('startStatusServer', () => {
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe('POST /revoke', () => {
+  const REVOKE_PATH = '/revoke';
+
+  async function revokeServer(
+    handler: {
+      readonly hasSession: boolean;
+      revokeSelf(): Promise<void>;
+    },
+  ): Promise<{ port: number; close(): Promise<void> }> {
+    return startStatusServer('tok', { revoke: handler });
+  }
+
+  it('revokes through the sidecar when the launch token is valid', async () => {
+    const revoked: string[] = [];
+    const srv = await revokeServer({
+      hasSession: true,
+      async revokeSelf() {
+        revoked.push('revoke-self');
+      },
+    });
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${srv.port}${REVOKE_PATH}`,
+        {
+          method: 'POST',
+          headers: { authorization: 'Bearer tok' },
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+      expect(revoked).toEqual(['revoke-self']);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('refuses a non-POST /revoke', async () => {
+    const revokeSelf = vi.fn(async () => {});
+    const srv = await revokeServer({ hasSession: true, revokeSelf });
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${srv.port}${REVOKE_PATH}`,
+        { headers: { authorization: 'Bearer tok' } },
+      );
+      expect(response.status).toBe(405);
+      expect(response.headers.get('allow')).toBe('POST');
+      expect(revokeSelf).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('refuses a bad token with 401 and never calls the server', async () => {
+    const revokeSelf = vi.fn(async () => {});
+    const srv = await revokeServer({ hasSession: true, revokeSelf });
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${srv.port}${REVOKE_PATH}`,
+        {
+          method: 'POST',
+          headers: { authorization: 'Bearer nope' },
+        },
+      );
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({
+        error: { code: 'UNAUTHORIZED' },
+      });
+      expect(revokeSelf).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('answers 503 with no session and calls nothing server-side', async () => {
+    const revokeSelf = vi.fn(async () => {});
+    const srv = await revokeServer({ hasSession: false, revokeSelf });
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${srv.port}${REVOKE_PATH}`,
+        {
+          method: 'POST',
+          headers: { authorization: 'Bearer tok' },
+        },
+      );
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: { code: 'NO_SESSION' },
+      });
+      expect(revokeSelf).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe('WorkerClient.revokeSelf', () => {
+  it('posts to revoke-self with the in-memory session token', async () => {
+    const calls: Array<{
+      url: string;
+      method: string | undefined;
+      authorization: string | undefined;
+    }> = [];
+
+    const fetchImpl = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith('/v1/worker/session/refresh')) {
+        return jsonResponse({
+          sessionToken: 'session-1',
+          refreshToken: 'refresh-1',
+        });
+      }
+      calls.push({
+        url,
+        method: init?.method,
+        authorization: (init?.headers as Record<string, string> | undefined)
+          ?.authorization,
+      });
+      return jsonResponse({
+        workerId: 'worker-1',
+        status: 'revoked',
+        revokedAt: '2026-11-01T00:00:00.000Z',
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new WorkerClient(testConfig(), {
+      fetch: fetchImpl,
+      requestTimeoutMs: 1_000,
+    });
+    await client.resumeSession('refresh-1');
+    await client.revokeSelf();
+
+    expect(calls).toEqual([
+      {
+        url: 'http://127.0.0.1:1/v1/worker/revoke-self',
+        method: 'POST',
+        authorization: 'Bearer session-1',
+      },
+    ]);
+  });
+
+  it('refuses to call the server without a session', async () => {
+    const fetchImpl = vi.fn();
+    const client = new WorkerClient(testConfig(), {
+      fetch: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(client.revokeSelf()).rejects.toThrow(
+      'worker is not registered',
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 

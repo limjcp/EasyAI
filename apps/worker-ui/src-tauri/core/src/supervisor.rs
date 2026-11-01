@@ -18,6 +18,7 @@ use crate::http;
 use crate::paths;
 use crate::platform;
 use crate::policy::{self, GateDecision, LocalMoment, Policy};
+use crate::revoke::{self, RevokeError};
 use crate::status::{SidecarStatus, StatusView};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -375,6 +376,35 @@ impl Supervisor {
             inner.state = RuntimeState::Paused;
         }
         self.changed.notify_all();
+    }
+
+    /// In-app Revoke (parked follow-ups, Task 3): the sidecar calls
+    /// `POST /v1/worker/revoke-self` with its in-memory session, then this
+    /// supervisor's credentials are wiped, and only then is the child stopped.
+    /// A sidecar that is not running (or has not completed the status
+    /// handshake) has no session to revoke, so it fails before touching disk.
+    pub fn revoke(&self, grace_ms: u64) -> Result<(), RevokeError> {
+        let (port, token) = {
+            let inner = self.lock();
+            (inner.status_port, inner.token.clone())
+        };
+        let (port, token) = match (port, token) {
+            (Some(port), Some(token)) if port > 0 && !token.is_empty() => (port, token),
+            _ => {
+                return Err(RevokeError::NoSession(
+                    "The worker is not running, so it cannot revoke itself. Start it, wait for Status to show it is ready, then choose Revoke again."
+                        .to_string(),
+                ))
+            }
+        };
+
+        revoke::revoke_worker(
+            &self.config.data_dir,
+            port,
+            &token,
+            Duration::from_millis(revoke::REVOKE_TIMEOUT_MS),
+            || self.kill(grace_ms),
+        )
     }
 
     /// Spawns again after pause/stop/error and clears the backoff budget. The

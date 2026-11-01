@@ -18,13 +18,16 @@ pub mod http;
 pub mod paths;
 pub mod platform;
 pub mod policy;
+pub mod revoke;
 pub mod status;
 pub mod supervisor;
 
 pub use paths::{
     data_dir, data_dir_from, device_key_path, ensure_layout, log_path, logs_dir, model_cache_dir,
-    policy_path, read_log_tail, read_policy, write_policy, DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
+    policy_path, read_log_tail, read_policy, refresh_token_path, wipe_credentials, write_policy,
+    DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
 };
+pub use revoke::{revoke_worker, RevokeError, REVOKE_TIMEOUT_MS};
 pub use policy::{
     gate, ActiveHours, ActiveHoursWindow, GateDecision, LocalMoment, Policy, PolicyError,
 };

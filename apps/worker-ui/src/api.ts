@@ -105,6 +105,13 @@ export const api = {
   resumeSidecar(handle?: string): Promise<void> {
     return invoke<void>('resumeSidecar', { handle });
   },
+  /**
+   * Server-revoke first, credential wipe second, sidecar stop last. The core
+   * owns that order; a rejection means the worker was not half-revoked.
+   */
+  revokeWorker(handle?: string, graceMs?: number): Promise<void> {
+    return invoke<void>('revokeWorker', { handle, graceMs });
+  },
   coreStatus(handle?: string): Promise<ControlStatus | null> {
     return invoke<ControlStatus | null>('coreStatus', { handle });
   },

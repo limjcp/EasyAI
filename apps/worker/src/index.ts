@@ -972,7 +972,7 @@ export async function main(): Promise<void> {
   const status =
     statusToken === undefined || statusToken.length === 0
       ? undefined
-      : await startStatusServer(statusToken);
+      : await startStatusServer(statusToken, { revoke: client });
   if (status !== undefined) {
     process.stdout.write(`EASYAI_STATUS_PORT=${status.port}\n`);
   }

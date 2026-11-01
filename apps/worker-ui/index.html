@@ -296,6 +296,7 @@
           <button id="status-pause" type="button">Pause</button>
           <button id="status-resume" type="button" class="primary">Resume</button>
           <button id="status-stop" type="button">Stop</button>
+          <button id="status-revoke" type="button">Revoke</button>
         </div>
       </section>
 
@@ -331,6 +332,28 @@
         <span id="data-dir" class="path">Loading…</span>
       </footer>
     </main>
+
+    <dialog id="revoke-dialog" aria-labelledby="revoke-question">
+      <form method="dialog" class="stack">
+        <h2 id="revoke-question">
+          Stop contributing and remove this worker from the network?
+        </h2>
+        <p class="hint">
+          Revoke asks the EasyAI server to remove this worker, then removes this
+          computer's saved credentials. Downloaded models and your saved limits
+          stay on this PC. The worker must be running.
+        </p>
+        <div class="actions">
+          <button id="revoke-cancel" type="submit" value="keep" autofocus>
+            Keep contributing
+          </button>
+          <button id="revoke-confirm" type="submit" value="revoke">
+            Revoke worker
+          </button>
+        </div>
+      </form>
+    </dialog>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
