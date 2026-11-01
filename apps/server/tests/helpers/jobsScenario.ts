@@ -179,7 +179,14 @@ export async function createJobsScenario(
   };
 
   const cleanup = async (): Promise<void> => {
-    const jobs = [...jobIds];
+    // Include every job owned by this scenario's user, not just explicitly
+    // tracked ids: an assertion that fails before `trackJob` must not leave
+    // assignments behind and mask the original error during FK cleanup.
+    const owned = await db
+      .select({ id: inferenceJobs.id })
+      .from(inferenceJobs)
+      .where(eq(inferenceJobs.userId, userId));
+    const jobs = [...new Set([...jobIds, ...owned.map((row) => row.id)])];
     if (jobs.length > 0) {
       const assignments = await db
         .select({ id: jobAssignments.id })
@@ -207,6 +214,11 @@ export async function createJobsScenario(
     );
 
     if (workerIds.length > 0) {
+      // Belt and braces: any assignment row left by an untracked job still
+      // references these workers and would block the worker delete below.
+      await db
+        .delete(jobAssignments)
+        .where(inArray(jobAssignments.workerId, workerIds));
       await db
         .delete(hardwareProfiles)
         .where(inArray(hardwareProfiles.workerId, workerIds));

@@ -92,6 +92,7 @@ export interface JobOutcome {
   status: 'completed';
   output: string;
   tokens: TokenChunk[];
+  inputTokens: number;
   outputTokens: number;
 }
 

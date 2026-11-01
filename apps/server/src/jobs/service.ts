@@ -116,6 +116,11 @@ export interface JobDeps {
    * inside the jobs service.
    */
   onToken?: (chunk: TokenChunk) => void | Promise<void>;
+  /**
+   * Called after `submitJob` succeeds and before the first token. Task 8 uses
+   * this to learn the job id early so a disconnected SSE client can cancel it.
+   */
+  onSubmitted?: (job: SubmittedJob) => void;
 }
 
 interface PlanStage {
@@ -1315,6 +1320,7 @@ export async function executeJob(
       status: 'completed',
       output,
       tokens,
+      inputTokens: submitted.inputTokens,
       outputTokens,
     };
   } catch (error) {
@@ -1352,6 +1358,20 @@ export async function runChatCompletion(
   deps: JobDeps = {},
 ): Promise<JobOutcome> {
   const submitted = await submitJob(input, deps);
+  return executeJob(submitted, deps);
+}
+
+/**
+ * Streaming convenience for the Task 8 gateway. The route consumes tokens via
+ * `deps.onToken`; accounting, cancellation, and failure handling remain inside
+ * `executeJob`, so the SSE transport is a pure view over the jobs service.
+ */
+export async function streamChatCompletion(
+  input: ChatCompletionInput,
+  deps: JobDeps = {},
+): Promise<JobOutcome> {
+  const submitted = await submitJob(input, deps);
+  deps.onSubmitted?.(submitted);
   return executeJob(submitted, deps);
 }
 
