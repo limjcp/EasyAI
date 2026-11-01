@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, pool } from '../src/db/client.js';
-import { apiKeys, jobAssignments, models, users } from '../src/db/schema.js';
+import {
+  apiKeys,
+  executionPlans,
+  jobAssignments,
+  models,
+  users,
+} from '../src/db/schema.js';
 
 /**
  * These are constraint-level integration tests: they require a migrated
@@ -90,6 +96,38 @@ describe('schema', () => {
       () => db.insert(models).values(row),
       /duplicate key value|unique constraint/i,
     );
+  });
+
+  it('execution_plans(model_id, plan_hash) is unique', async () => {
+    const planModelKey = `schema-plan-model-${runId}`;
+    const [model] = await db
+      .insert(models)
+      .values({
+        modelKey: planModelKey,
+        revision: 'r1',
+        architecture: 'dense-test',
+        status: 'active',
+      })
+      .returning({ id: models.id });
+
+    try {
+      const plan = {
+        modelId: model!.id,
+        modelRevision: 'r1',
+        planHash: `plan-hash-${runId}`,
+        planJson: { stages: [] },
+      };
+      await db.insert(executionPlans).values(plan);
+      await expectDatabaseError(
+        () => db.insert(executionPlans).values(plan),
+        /duplicate key value|unique constraint/i,
+      );
+    } finally {
+      await db
+        .delete(executionPlans)
+        .where(eq(executionPlans.modelId, model!.id));
+      await db.delete(models).where(eq(models.id, model!.id));
+    }
   });
 
   it('job_assignments enforces its foreign keys', async () => {

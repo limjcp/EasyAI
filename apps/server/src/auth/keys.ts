@@ -76,8 +76,9 @@ export async function mintApiKey(
 
 /**
  * Resolves an API key secret to its row, or `null` when the key does not exist,
- * has been revoked, or is past its expiry. `last_used_at` is refreshed on
- * successful verification.
+ * has been revoked, or is past its expiry. This is only the credential check;
+ * `last_used_at` is refreshed by `touchApiKeyLastUsed` after the owning user
+ * also passes the active-status check.
  */
 export async function verifyApiKey(secret: string): Promise<ApiKeyRow | null> {
   if (
@@ -103,13 +104,21 @@ export async function verifyApiKey(secret: string): Promise<ApiKeyRow | null> {
     return null;
   }
 
+  return row;
+}
+
+/**
+ * Marks a verified key as used. Callers invoke this only after the key's owner
+ * is confirmed active, so rejected (revoked/expired/suspended) auth attempts
+ * never refresh `last_used_at`.
+ */
+export async function touchApiKeyLastUsed(id: string): Promise<Date> {
   const lastUsedAt = new Date();
   await db
     .update(apiKeys)
     .set({ lastUsedAt })
-    .where(eq(apiKeys.id, row.id));
-
-  return { ...row, lastUsedAt };
+    .where(eq(apiKeys.id, id));
+  return lastUsedAt;
 }
 
 function scryptAsync(password: string, salt: Buffer): Promise<Buffer> {

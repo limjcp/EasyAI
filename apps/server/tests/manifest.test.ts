@@ -19,7 +19,11 @@ import {
   users,
 } from '../src/db/schema.js';
 import { canonicalJson, SEED_PLAN_HASH, SEED_PLAN_JSON } from '../src/db/seed.js';
-import { registerModel, verifyManifest } from '../src/models/registry.js';
+import {
+  ManifestError,
+  registerModel,
+  verifyManifest,
+} from '../src/models/registry.js';
 
 /**
  * Manifest verification is unit-level; registration and the admin route are
@@ -197,6 +201,21 @@ describe('manifest', () => {
     await expect(verifyManifest(tampered)).rejects.toThrow(
       /signature|hash/i,
     );
+  });
+
+  it('wraps an invalid execution plan as ManifestError', async () => {
+    const manifest = signManifest(
+      baseManifest({
+        plan: {
+          stages: [],
+        },
+      }),
+    );
+
+    await expect(verifyManifest(manifest)).rejects.toBeInstanceOf(
+      ManifestError,
+    );
+    await expect(verifyManifest(manifest)).rejects.toThrow(/signature|hash/i);
   });
 
   it('accepts an SPKI PEM trust anchor as well as raw base64', async () => {

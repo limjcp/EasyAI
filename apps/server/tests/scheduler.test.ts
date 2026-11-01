@@ -77,7 +77,8 @@ async function insertPlan(modelId: string): Promise<string> {
     id,
     modelId,
     modelRevision: 'r1',
-    planHash: 'a'.repeat(64),
+    // One plan hash per fixture: production enforces UNIQUE(model_id, plan_hash).
+    planHash: id.replaceAll('-', '').repeat(2),
     planJson: {
       modelKey: defaultModelKey,
       revision: 'r1',

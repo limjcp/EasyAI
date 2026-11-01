@@ -5,6 +5,7 @@ import {
   type KeyObject,
 } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
+import { ZodError } from 'zod';
 import {
   ManifestSchema,
   PlanSchema,
@@ -178,7 +179,17 @@ async function verifyAndParse(manifestJson: unknown): Promise<VerifiedManifest> 
   const { signature, ...payload } = parsed.data;
   const manifestHash = sha256Hex(canonicalize(payload));
 
-  const plan = PlanSchema.parse(parsed.data.plan ?? derivePlan(parsed.data));
+  let plan: Plan;
+  try {
+    plan = PlanSchema.parse(parsed.data.plan ?? derivePlan(parsed.data));
+  } catch (error) {
+    if (error instanceof ZodError) {
+      throw new ManifestError(
+        'manifest hash/plan verification failed: invalid execution plan',
+      );
+    }
+    throw error;
+  }
   const planHash = sha256Hex(canonicalize(plan));
 
   const signatureBytes = decodeBase64(signature);
@@ -328,6 +339,9 @@ export async function registerModel(
       return { modelId: model.id, planId: existingPlan.id };
     }
 
+    // A concurrent registration may have inserted the same (model_id,
+    // plan_hash) between the lookup above and this insert; the unique index
+    // makes the loser fall back to the winner's row instead of duplicating it.
     const [planRow] = await tx
       .insert(executionPlans)
       .values({
@@ -336,12 +350,29 @@ export async function registerModel(
         planHash,
         planJson: plan as Record<string, unknown>,
       })
+      .onConflictDoNothing({
+        target: [executionPlans.modelId, executionPlans.planHash],
+      })
       .returning({ id: executionPlans.id });
 
-    if (!planRow) {
+    if (planRow) {
+      return { modelId: model.id, planId: planRow.id };
+    }
+
+    const [racedPlan] = await tx
+      .select({ id: executionPlans.id })
+      .from(executionPlans)
+      .where(
+        and(
+          eq(executionPlans.modelId, model.id),
+          eq(executionPlans.planHash, planHash),
+        ),
+      )
+      .limit(1);
+    if (!racedPlan) {
       throw new Error('model registration failed to insert the plan row');
     }
 
-    return { modelId: model.id, planId: planRow.id };
+    return { modelId: model.id, planId: racedPlan.id };
   });
 }

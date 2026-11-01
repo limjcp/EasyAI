@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
+import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { mintApiKey, verifyApiKey, hashPassword, verifyPassword } from '../src/auth/keys.js';
@@ -122,6 +123,26 @@ describe('auth', () => {
     expect(payload.exp! - payload.iat!).toBe(300);
   });
 
+  it('rejects task-shaped tokens whose typ is not task', async () => {
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const sign = (typ?: string) =>
+      new SignJWT({
+        job_id: 'job1',
+        plan_id: 'plan1',
+        stage_index: 0,
+        ...(typ === undefined ? {} : { typ }),
+      })
+        .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+        .setIssuedAt(issuedAt)
+        .setExpirationTime(issuedAt + 60)
+        .sign(new TextEncoder().encode(config.WORKER_JWT_SECRET));
+
+    await expect(verifyTaskToken(await sign('worker_session'))).rejects.toThrow(
+      /invalid/i,
+    );
+    await expect(verifyTaskToken(await sign())).rejects.toThrow(/invalid/i);
+  });
+
   it('session token round-trips wid with a 15 minute TTL', async () => {
     const token = await mintSessionToken(workerId);
     const payload = await verifySessionToken(token);
@@ -157,6 +178,84 @@ describe('auth', () => {
     } finally {
       await app.close();
     }
+  });
+
+  it('touches last_used_at only after successful active-user auth', async () => {
+    const { secret } = await mintApiKey(userId, ['chat']);
+    expect((await keyRowBySecret(secret))?.lastUsedAt).toBeNull();
+
+    const app = buildAuthApp();
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/test/user',
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      expect(res.statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+
+    expect((await keyRowBySecret(secret))?.lastUsedAt).toBeInstanceOf(Date);
+  });
+
+  it('does not touch last_used_at when the owner is suspended', async () => {
+    const suspendedId = randomUUID();
+    await db.insert(users).values({
+      id: suspendedId,
+      email: `suspended-${runId}@example.test`,
+      status: 'suspended',
+    });
+    const { secret } = await mintApiKey(suspendedId, ['chat']);
+
+    try {
+      const app = buildAuthApp();
+      try {
+        const res = await app.inject({
+          method: 'GET',
+          url: '/test/user',
+          headers: { authorization: `Bearer ${secret}` },
+        });
+        expect(res.statusCode).toBe(401);
+      } finally {
+        await app.close();
+      }
+
+      expect((await keyRowBySecret(secret))?.lastUsedAt).toBeNull();
+    } finally {
+      await db.delete(apiKeys).where(eq(apiKeys.userId, suspendedId));
+      await db.delete(users).where(eq(users.id, suspendedId));
+    }
+  });
+
+  it('does not touch last_used_at for revoked or expired keys', async () => {
+    const revoked = await mintApiKey(userId, ['chat']);
+    const expired = await mintApiKey(userId, ['chat']);
+    await db
+      .update(apiKeys)
+      .set({ revokedAt: new Date() })
+      .where(eq(apiKeys.keyHash, hashOf(revoked.secret)));
+    await db
+      .update(apiKeys)
+      .set({ expiresAt: new Date(Date.now() - 1_000) })
+      .where(eq(apiKeys.keyHash, hashOf(expired.secret)));
+
+    const app = buildAuthApp();
+    try {
+      for (const secret of [revoked.secret, expired.secret]) {
+        const res = await app.inject({
+          method: 'GET',
+          url: '/test/user',
+          headers: { authorization: `Bearer ${secret}` },
+        });
+        expect(res.statusCode).toBe(401);
+      }
+    } finally {
+      await app.close();
+    }
+
+    expect((await keyRowBySecret(revoked.secret))?.lastUsedAt).toBeNull();
+    expect((await keyRowBySecret(expired.secret))?.lastUsedAt).toBeNull();
   });
 
   it('authenticateUser rejects a missing, malformed, or revoked key with 401', async () => {
@@ -240,4 +339,12 @@ function hashOf(secret: string): string {
   return createHash('sha256')
     .update(`${config.API_KEY_PEPPER}${secret}`)
     .digest('hex');
+}
+
+async function keyRowBySecret(secret: string) {
+  const [row] = await db
+    .select()
+    .from(apiKeys)
+    .where(eq(apiKeys.keyHash, hashOf(secret)));
+  return row;
 }

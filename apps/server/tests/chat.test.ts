@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import {
   consumeRateLimit,
+  CONTEXT_LIMIT_TOKENS,
   resetRateLimit,
   RATE_LIMIT_PER_MINUTE,
 } from '../src/routes/chat.js';
@@ -300,6 +301,59 @@ describe('POST /v1/chat/completions', () => {
       expect(response.headers['content-type']).toMatch(/application\/json/);
       expect((response.json.error as { code?: string }).code).toBe(
         'NO_CAPACITY',
+      );
+      expect(response.body).not.toContain('data:');
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('rejects oversized messages with 413 CONTEXT_LIMIT before creating a job', async () => {
+    const scenario = await createJobsScenario();
+    try {
+      const response = await postChat(scenario, {
+        ...requestBody(scenario),
+        messages: [
+          {
+            role: 'user',
+            content: 'x'.repeat((CONTEXT_LIMIT_TOKENS + 1) * 4),
+          },
+        ],
+      });
+
+      expect(response.statusCode).toBe(413);
+      expect((response.json.error as { code?: string }).code).toBe(
+        'CONTEXT_LIMIT',
+      );
+
+      const jobs = await db
+        .select({ id: inferenceJobs.id })
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.userId, scenario.userId));
+      expect(jobs).toHaveLength(0);
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('rejects an oversized stream request with a JSON 413 before SSE starts', async () => {
+    const scenario = await createJobsScenario();
+    try {
+      const response = await postChat(scenario, {
+        ...requestBody(scenario),
+        stream: true,
+        messages: [
+          {
+            role: 'user',
+            content: 'x'.repeat((CONTEXT_LIMIT_TOKENS + 1) * 4),
+          },
+        ],
+      });
+
+      expect(response.statusCode).toBe(413);
+      expect(response.headers['content-type']).toMatch(/application\/json/);
+      expect((response.json.error as { code?: string }).code).toBe(
+        'CONTEXT_LIMIT',
       );
       expect(response.body).not.toContain('data:');
     } finally {

@@ -62,7 +62,8 @@ export type {
  *   job/stage/attempt and is planId-blind).
  */
 
-export const STAGE_TIMEOUT_MS = 2_000;
+/** Plan Global Constraints: 30 s per stage; tests override via `deps`. */
+export const STAGE_TIMEOUT_MS = 30_000;
 export const MAX_REPLANS = 2;
 export const CANCEL_POLL_MS = 500;
 export const CREDIT_UNITS_PER_TOKEN = 1;
@@ -106,7 +107,7 @@ type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface JobDeps {
   executor?: ExecutorPort;
-  /** Test/host override; production uses the brief's 2 s per-stage timeout. */
+  /** Test/host override; production uses the plan's 30 s per-stage timeout. */
   stageTimeoutMs?: number;
   /** Test override; production polls `job:cancel:{id}` every 500 ms. */
   cancelPollMs?: number;

@@ -2,7 +2,11 @@ import { eq } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { db } from '../db/client.js';
 import { users, workers } from '../db/schema.js';
-import { verifyApiKey, type ApiKeyRow } from './keys.js';
+import {
+  touchApiKeyLastUsed,
+  verifyApiKey,
+  type ApiKeyRow,
+} from './keys.js';
 import { verifySessionToken } from './workerAuth.js';
 
 export type UserRow = typeof users.$inferSelect;
@@ -69,7 +73,10 @@ export async function authenticateUser(
     return;
   }
 
-  request.apiKey = apiKey;
+  // Touch only after authorisation succeeds: suspended users and rejected
+  // keys must leave `last_used_at` untouched.
+  const lastUsedAt = await touchApiKeyLastUsed(apiKey.id);
+  request.apiKey = { ...apiKey, lastUsedAt };
   request.user = user;
 }
 

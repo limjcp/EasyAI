@@ -224,6 +224,7 @@ export async function verifyTaskToken(
   }
 
   if (
+    payload.typ !== 'task' ||
     typeof payload.job_id !== 'string' ||
     typeof payload.plan_id !== 'string' ||
     typeof payload.stage_index !== 'number' ||

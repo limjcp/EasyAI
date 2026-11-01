@@ -191,16 +191,24 @@ export const modelShards = pgTable(
   }),
 );
 
-export const executionPlans = pgTable('execution_plans', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  modelId: uuid('model_id')
-    .notNull()
-    .references(() => models.id),
-  modelRevision: text('model_revision').notNull(),
-  planHash: text('plan_hash').notNull(),
-  planJson: jsonb('plan_json').$type<Record<string, unknown>>().notNull(),
-  createdAt: tz('created_at').notNull().defaultNow(),
-});
+export const executionPlans = pgTable(
+  'execution_plans',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    modelId: uuid('model_id')
+      .notNull()
+      .references(() => models.id),
+    modelRevision: text('model_revision').notNull(),
+    planHash: text('plan_hash').notNull(),
+    planJson: jsonb('plan_json').$type<Record<string, unknown>>().notNull(),
+    createdAt: tz('created_at').notNull().defaultNow(),
+  },
+  (table) => ({
+    modelPlanUnique: uniqueIndex(
+      'execution_plans_model_id_plan_hash_unique',
+    ).on(table.modelId, table.planHash),
+  }),
+);
 
 export const inferenceJobs = pgTable(
   'inference_jobs',

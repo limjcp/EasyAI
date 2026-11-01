@@ -25,6 +25,13 @@ import {
 export const RATE_LIMIT_PER_MINUTE = 60;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 
+/**
+ * Bounded input context. No per-model context window is stored yet, so this
+ * follows the design's default `max_input_tokens=2048` (plan Review Focus:
+ * estimated input over 2048 tokens must be rejected before any reservation).
+ */
+export const CONTEXT_LIMIT_TOKENS = 2_048;
+
 interface RateBucket {
   windowStartMs: number;
   count: number;
@@ -106,6 +113,22 @@ function sendError(
   code: string,
 ): FastifyReply {
   return reply.code(statusCode).send({ error: { code } });
+}
+
+/** Whitespace estimate required by the plan: `ceil(chars / 4)` per message. */
+export function estimateMessageTokens(
+  messages: ReadonlyArray<{ content: string }>,
+): number {
+  return messages.reduce(
+    (total, message) => total + Math.ceil(message.content.length / 4),
+    0,
+  );
+}
+
+function exceedsContextLimit(
+  messages: ReadonlyArray<{ content: string }>,
+): boolean {
+  return estimateMessageTokens(messages) > CONTEXT_LIMIT_TOKENS;
 }
 
 function toJobInput(
@@ -265,6 +288,12 @@ export function registerChatRoutes(app: FastifyInstance): void {
           const parsed = chatCompletionSchema.safeParse(request.body ?? {});
           if (!parsed.success) {
             return sendError(reply, 400, 'VALIDATION_FAILED');
+          }
+
+          // Context precheck precedes submission on both paths: oversized
+          // requests must not create a job, reservation, or credit hold.
+          if (exceedsContextLimit(parsed.data.messages)) {
+            return sendError(reply, 413, 'CONTEXT_LIMIT');
           }
 
           const input = toJobInput(request, parsed.data);

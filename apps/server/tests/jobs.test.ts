@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeDb } from '../src/db/client.js';
+import { STAGE_TIMEOUT_MS } from '../src/jobs/service.js';
 import { closeRedis } from '../src/redis/client.js';
 import {
   runCancelScenario,
@@ -27,6 +28,10 @@ afterAll(async () => {
 });
 
 describe('jobs', () => {
+  it('uses the plan Global Constraints 30 s per-stage timeout by default', () => {
+    expect(STAGE_TIMEOUT_MS).toBe(30_000);
+  });
+
   it('submits a chat completion through the full lifecycle', async () => {
     const outcome = await runFullLifecycleScenario();
 
