@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { loggerOptions } from './logger.js';
+import { registerModelsAdminRoutes } from './routes/modelsAdmin.js';
 import { registerWorkerRoutes } from './routes/worker.js';
 
 /** Global JSON body cap required by the API contract. */
@@ -23,6 +24,7 @@ export function buildApp(): FastifyInstance {
   });
 
   registerWorkerRoutes(app);
+  registerModelsAdminRoutes(app);
 
   return app;
 }
