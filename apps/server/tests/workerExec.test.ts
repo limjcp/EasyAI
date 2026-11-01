@@ -330,6 +330,64 @@ describe('worker execution endpoints', () => {
     }
   });
 
+  it('accepts once the hold lands inside the submit → hold grace window', async () => {
+    const app = buildApp();
+    try {
+      const worker = await registerWorker(app);
+      const { jobId, planId } = await createJob();
+      const assignmentId = await createAssignment({
+        jobId,
+        planId,
+        workerId: worker.workerId,
+        status: 'READY',
+        acceptedAt: new Date(),
+      });
+      const prompt = `late hold ${runId}`;
+
+      // Reproduce the gateway's submit → hold-write window: the accept request
+      // reaches the route before the hold exists, and the hold is written while
+      // the route is inside its grace wait.
+      let writeError: unknown = null;
+      const lateWrite = new Promise<void>((resolve) => {
+        setTimeout(() => {
+          writePromptHold(jobId, prompt, 120).then(
+            () => resolve(),
+            (error: unknown) => {
+              writeError = error;
+              resolve();
+            },
+          );
+        }, 100);
+      });
+
+      const accept = await app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${assignmentId}/accept`,
+        headers: auth(worker),
+      });
+      await lateWrite;
+      if (writeError) {
+        throw writeError;
+      }
+
+      expect(accept.statusCode).toBe(200);
+      expect(accept.json()).toEqual({
+        assignmentId,
+        jobId,
+        prompt,
+        maxTokens: 512,
+      });
+
+      const [row] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, assignmentId));
+      expect(row?.status).toBe('ACCEPTED');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('returns the job max-output-tokens value on accept when present', async () => {
     const app = buildApp();
     try {
@@ -370,16 +428,21 @@ describe('worker execution endpoints', () => {
         acceptedAt: dispatchedAt,
       });
       // No writePromptHold: the hold expired or was never written.
-
+      const startedAt = Date.now();
       const accept = await app.inject({
         method: 'POST',
         url: `/v1/worker/assignments/${assignmentId}/accept`,
         headers: auth(worker),
       });
+      const elapsedMs = Date.now() - startedAt;
+
+      // Missing hold still fails closed with the identical 409 code (and does
+      // not hang in the grace wait).
       expect(accept.statusCode).toBe(409);
       expect(accept.json()).toEqual({
         error: { code: 'ASSIGNMENT_NOT_READY' },
       });
+      expect(elapsedMs).toBeLessThan(5_000);
 
       const [row] = await db
         .select()

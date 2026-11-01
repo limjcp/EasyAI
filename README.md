@@ -124,7 +124,9 @@ curl -sS -X POST http://localhost:3000/v1/worker/heartbeat \
 The gateway executes jobs in-process by default. To execute them on a real
 `@easyai/worker` process, follow the local-development setup above
 (`docker compose up -d postgres redis`, `pnpm db:migrate`, `pnpm db:seed`) and
-start the server with `WORKER_EXECUTED_JOBS=true`:
+start the server with `WORKER_EXECUTED_JOBS=true`. If the Quickstart's compose
+`server` service is still running, stop it first (`docker compose stop server`)
+so the development server can own port 3000 (or set `PORT`):
 
 ```bash
 # Terminal 1: gateway in worker-executed mode.

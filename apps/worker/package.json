@@ -2,6 +2,7 @@
   "name": "@easyai/worker",
   "version": "0.0.0",
   "private": true,
+  "//": "The exports/types entries intentionally point at TypeScript source: this package is workspace-private and only consumed through tsx/vitest; it is not a publishable, prebuilt entrypoint.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
