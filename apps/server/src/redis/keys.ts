@@ -25,3 +25,11 @@ export function leaseKey(assignmentId: string): string {
 export function cancelKey(jobId: string): string {
   return `job:cancel:${jobId}`;
 }
+
+/**
+ * Redis Stream carrying worker-produced token chunks for a job. Entries are
+ * execution payload (never logged); readers resume from the last seen id.
+ */
+export function tokensKey(jobId: string): string {
+  return `job:tokens:${jobId}`;
+}

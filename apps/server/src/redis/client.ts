@@ -1,6 +1,12 @@
 import { Redis } from 'ioredis';
 import { config } from '../config.js';
 
+/** One Redis Stream entry with its id and flat field map. */
+export interface StreamEntry {
+  id: string;
+  fields: Record<string, string>;
+}
+
 /**
  * Minimal Redis surface used by the control plane. Keeping this narrow makes
  * the in-memory test/dev fallback straightforward and lets later tasks add
@@ -16,6 +22,24 @@ export interface RedisStore {
   setNxWithTtl(key: string, value: string, ttlSeconds: number): Promise<boolean>;
   del(key: string): Promise<void>;
   ttl(key: string): Promise<number>;
+  /**
+   * `XADD key MAXLEN ~ maxLen * field value ...`; returns the new entry id.
+   * Fields are appended in object insertion order.
+   */
+  xAdd(
+    key: string,
+    fields: Record<string, string>,
+    maxLen: number,
+  ): Promise<string>;
+  /**
+   * `XREAD BLOCK blockMs STREAMS key lastId`; null when the block times out.
+   * A `blockMs` of 0 mirrors Redis and waits indefinitely.
+   */
+  xRead(
+    key: string,
+    lastId: string,
+    blockMs: number,
+  ): Promise<StreamEntry[] | null>;
   ping(): Promise<string>;
   close(): Promise<void>;
 }
@@ -25,6 +49,25 @@ interface MemoryEntry {
   expiresAtMs: number;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Compare Redis stream ids (`<milliseconds>-<sequence>`). The in-memory
+ * fallback needs the same resume semantics as `XREAD`, where `lastId = '0'`
+ * means "from the beginning".
+ */
+function compareStreamIds(left: string, right: string): number {
+  const [leftMs, leftSeq] = left.split('-');
+  const [rightMs, rightSeq] = right.split('-');
+  const msDelta = Number(leftMs) - Number(rightMs);
+  if (msDelta !== 0 && Number.isFinite(msDelta)) {
+    return msDelta;
+  }
+  return Number(leftSeq ?? 0) - Number(rightSeq ?? 0);
+}
+
 /**
  * Lightweight TTL map. Used only when Redis cannot be reached outside
  * production so unit/integration suites stay runnable without docker. It is
@@ -32,6 +75,8 @@ interface MemoryEntry {
  */
 class InMemoryRedis implements RedisStore {
   private readonly entries = new Map<string, MemoryEntry>();
+  private readonly streams = new Map<string, StreamEntry[]>();
+  private streamSequence = 0;
 
   async get(key: string): Promise<string | null> {
     const entry = this.entries.get(key);
@@ -96,6 +141,56 @@ class InMemoryRedis implements RedisStore {
     return Math.ceil(remainingMs / 1000);
   }
 
+  async xAdd(
+    key: string,
+    fields: Record<string, string>,
+    maxLen: number,
+  ): Promise<string> {
+    if (!Number.isInteger(maxLen) || maxLen <= 0) {
+      throw new TypeError('maxLen must be a positive integer');
+    }
+    this.streamSequence += 1;
+    const id = `${Date.now()}-${this.streamSequence}`;
+    const entries = this.streams.get(key) ?? [];
+    entries.push({ id, fields: { ...fields } });
+    if (entries.length > maxLen) {
+      entries.splice(0, entries.length - maxLen);
+    }
+    this.streams.set(key, entries);
+    return id;
+  }
+
+  async xRead(
+    key: string,
+    lastId: string,
+    blockMs: number,
+  ): Promise<StreamEntry[] | null> {
+    if (!Number.isInteger(blockMs) || blockMs < 0) {
+      throw new TypeError('blockMs must be a non-negative integer');
+    }
+    const deadline = Date.now() + blockMs;
+    while (true) {
+      const entries = this.streams.get(key) ?? [];
+      const firstIndex = entries.findIndex(
+        (entry) => compareStreamIds(entry.id, lastId) > 0,
+      );
+      if (firstIndex >= 0) {
+        return entries.slice(firstIndex).map((entry) => ({
+          id: entry.id,
+          fields: { ...entry.fields },
+        }));
+      }
+      if (blockMs > 0 && Date.now() >= deadline) {
+        return null;
+      }
+      await sleep(
+        blockMs > 0
+          ? Math.min(10, Math.max(1, deadline - Date.now()))
+          : 10,
+      );
+    }
+  }
+
   async ping(): Promise<string> {
     return 'PONG';
   }
@@ -135,6 +230,58 @@ class IoRedisStore implements RedisStore {
 
   async ttl(key: string): Promise<number> {
     return this.client.ttl(key);
+  }
+
+  async xAdd(
+    key: string,
+    fields: Record<string, string>,
+    maxLen: number,
+  ): Promise<string> {
+    if (!Number.isInteger(maxLen) || maxLen <= 0) {
+      throw new TypeError('maxLen must be a positive integer');
+    }
+    const args: Array<string | number> = ['MAXLEN', '~', maxLen, '*'];
+    for (const [field, value] of Object.entries(fields)) {
+      args.push(field, value);
+    }
+    const id = await this.client.xadd(key, ...args);
+    if (id === null) {
+      throw new Error('XADD returned no entry id');
+    }
+    return String(id);
+  }
+
+  async xRead(
+    key: string,
+    lastId: string,
+    blockMs: number,
+  ): Promise<StreamEntry[] | null> {
+    if (!Number.isInteger(blockMs) || blockMs < 0) {
+      throw new TypeError('blockMs must be a non-negative integer');
+    }
+    const reply = await this.client.xread(
+      'BLOCK',
+      blockMs,
+      'STREAMS',
+      key,
+      lastId,
+    );
+    if (reply === null) {
+      return null;
+    }
+    const entries: StreamEntry[] = [];
+    for (const [, items] of reply as unknown as Array<
+      [string, Array<[string, string[]]>]
+    >) {
+      for (const [id, flatFields] of items) {
+        const fields: Record<string, string> = {};
+        for (let index = 0; index + 1 < flatFields.length; index += 2) {
+          fields[flatFields[index]!] = flatFields[index + 1]!;
+        }
+        entries.push({ id, fields });
+      }
+    }
+    return entries.length > 0 ? entries : null;
   }
 
   async ping(): Promise<string> {
