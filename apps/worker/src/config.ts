@@ -20,8 +20,12 @@ export type WorkerRole = 'single' | 'front' | 'rpc';
 export interface WorkerConfig {
   /** Control-plane origin, e.g. `http://localhost:3000` (no trailing slash). */
   controlPlaneUrl: string;
-  /** Single-use enrollment token (`seed-enroll-*` outside production). */
-  enrollToken: string;
+  /**
+   * Single-use enrollment token (`seed-enroll-*` outside production). Absent
+   * on a token-less restart: `session.ts` then re-authenticates with the
+   * refresh token persisted next to the device key (R-1).
+   */
+  enrollToken?: string;
   /** JSON file holding this device's Ed25519 keypair. */
   deviceKeyPath: string;
   /**
@@ -155,14 +159,16 @@ export function advertisedBackend(
 }
 
 /**
- * Loads and validates worker configuration. `ENROLL_TOKEN` is required: a
- * worker that cannot enroll should fail before it starts a loop, not after.
+ * Loads and validates worker configuration.
+ *
+ * `ENROLL_TOKEN` is optional so a supervised sidecar can restart after the
+ * operator token was discarded: `establishSession` (`session.ts`) uses it when
+ * present and otherwise exchanges the persisted refresh token. A first run
+ * with neither credential fails in `establishSession` with an actionable
+ * message before any control-plane call.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
-  const enrollToken = env.ENROLL_TOKEN?.trim();
-  if (!enrollToken) {
-    throw new Error('ENROLL_TOKEN is required');
-  }
+  const enrollToken = env.ENROLL_TOKEN?.trim() || undefined;
 
   const role = readRole(env);
 
@@ -207,7 +213,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
 
   return {
     controlPlaneUrl: readControlPlaneUrl(env),
-    enrollToken,
+    ...(enrollToken === undefined ? {} : { enrollToken }),
     deviceKeyPath,
     backend,
     role,

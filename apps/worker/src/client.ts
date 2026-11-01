@@ -171,6 +171,14 @@ export interface WorkerClientOptions {
   /** Injectable for tests; defaults to the global `fetch`. */
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
+  /**
+   * Persists a rotated refresh token (native worker app, R-1). The sidecar
+   * wires this to the 0600 file next to the device key so a later launch can
+   * re-authenticate without the single-use `ENROLL_TOKEN`. The initial token
+   * returned by `register` is persisted by `establishSession`; this hook
+   * covers every later rotation. The enroll token is never passed here.
+   */
+  onRefreshToken?: (refreshToken: string) => void | Promise<void>;
 }
 
 /** Non-2xx response; body contents never leave this module. */
@@ -383,6 +391,9 @@ export class WorkerClient {
   private readonly config: WorkerConfig;
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
+  private readonly onRefreshToken:
+    | ((refreshToken: string) => void | Promise<void>)
+    | undefined;
 
   private sessionToken: string | null = null;
   private refreshToken: string | null = null;
@@ -394,6 +405,7 @@ export class WorkerClient {
     this.fetchImpl = options.fetch ?? fetch;
     this.requestTimeoutMs =
       options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.onRefreshToken = options.onRefreshToken;
   }
 
   get id(): string | null {
@@ -401,6 +413,12 @@ export class WorkerClient {
   }
 
   async register(): Promise<RegisteredWorker> {
+    const enrollToken = this.config.enrollToken?.trim();
+    if (enrollToken === undefined || enrollToken.length === 0) {
+      throw new Error(
+        'ENROLL_TOKEN is required to enroll a new device; use resumeSession for a saved session',
+      );
+    }
     const devicePublicKey = await this.ensureDevicePublicKey();
     const result = await this.request<RegisteredWorker>(
       '/v1/worker/register',
@@ -409,7 +427,7 @@ export class WorkerClient {
         body: JSON.stringify({
           protocolVersion: PROTOCOL_VERSION,
           devicePublicKey,
-          enrollToken: this.config.enrollToken,
+          enrollToken,
         }),
       },
       { authenticated: false, allowRefresh: false },
@@ -427,6 +445,21 @@ export class WorkerClient {
     this.sessionToken = result.sessionToken;
     this.refreshToken = result.refreshToken;
     return result;
+  }
+
+  /**
+   * Token-less start (R-1): exchanges the persisted refresh token for a fresh
+   * session using the existing `/v1/worker/session/refresh` route. The worker
+   * id is not part of that response, so `id` stays `null` until the next
+   * enroll; nothing in the loop depends on it.
+   */
+  async resumeSession(refreshToken: string): Promise<void> {
+    const token = refreshToken.trim();
+    if (token.length === 0) {
+      throw new Error('saved refresh token is empty');
+    }
+    this.refreshToken = token;
+    await this.refreshSession();
   }
 
   async heartbeat(sample: HardwareSample): Promise<HeartbeatResult> {
@@ -650,7 +683,17 @@ export class WorkerClient {
       throw protocolError('malformed session refresh response');
     }
     this.sessionToken = result.sessionToken;
-    this.refreshToken = result.refreshToken;
+    await this.rememberRefreshToken(result.refreshToken);
+  }
+
+  /**
+   * Single place where a refresh token becomes "the one to use next time":
+   * set it in memory, then hand it to the persistence hook. The enroll token
+   * is deliberately never persisted.
+   */
+  private async rememberRefreshToken(refreshToken: string): Promise<void> {
+    this.refreshToken = refreshToken;
+    await this.onRefreshToken?.(refreshToken);
   }
 
   private async request<T>(

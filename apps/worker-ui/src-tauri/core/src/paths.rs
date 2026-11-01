@@ -146,6 +146,36 @@ pub fn log_path(data_dir: &Path, attempt: u32) -> PathBuf {
     logs_dir(data_dir).join(format!("sidecar-{stamp}-{attempt}.log"))
 }
 
+/// Hard cap for a diagnostics log tail (the UI asks for 64 KiB).
+pub const LOG_TAIL_MAX_BYTES: usize = 1024 * 1024;
+
+/// Reads the last `max_bytes` of a sidecar log for diagnostics export.
+///
+/// Security boundary: this command is reachable from the webview, so the
+/// requested path must resolve to a file directly inside `<data_dir>/logs`.
+/// Canonicalizing both sides rejects `..`, absolute paths elsewhere, and
+/// symlinks that escape the folder. The read is capped at
+/// [`LOG_TAIL_MAX_BYTES`] regardless of what the caller asks for.
+pub fn read_log_tail(
+    data_dir: &Path,
+    requested: &Path,
+    max_bytes: usize,
+) -> io::Result<String> {
+    let logs = logs_dir(data_dir).canonicalize()?;
+    let file = requested.canonicalize()?;
+    if file.parent() != Some(logs.as_path()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "log file must be inside the app logs folder",
+        ));
+    }
+
+    let bytes = fs::read(&file)?;
+    let limit = max_bytes.clamp(1, LOG_TAIL_MAX_BYTES);
+    let start = bytes.len().saturating_sub(limit);
+    Ok(String::from_utf8_lossy(&bytes[start..]).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +259,43 @@ mod tests {
         let written = write_policy(&data, &policy).expect("write policy");
         assert!(written.ends_with("policy.json"));
         assert_eq!(read_policy(&data).unwrap(), Some(policy));
+    }
+
+    #[test]
+    fn log_tail_reads_only_the_end_of_a_log_inside_the_logs_folder() {
+        let dir = TestDir::new("log-tail");
+        let data = dir.0.join("EasyAI");
+        ensure_layout(&data).expect("layout");
+        let log = log_path(&data, 1);
+        fs::write(&log, format!("HEAD-MARKER\n{}", "x".repeat(4096))).expect("write log");
+
+        let tail = read_log_tail(&data, &log, 1024).expect("tail");
+        assert_eq!(tail.len(), 1024);
+        assert!(!tail.contains("HEAD-MARKER"));
+
+        let whole = read_log_tail(&data, &log, 64 * 1024).expect("whole");
+        assert!(whole.starts_with("HEAD-MARKER"));
+
+        // Callers cannot ask for more than the hard cap.
+        let capped = read_log_tail(&data, &log, usize::MAX).expect("capped");
+        assert_eq!(capped.len(), whole.len());
+    }
+
+    #[test]
+    fn log_tail_refuses_files_outside_the_logs_folder() {
+        let dir = TestDir::new("log-tail-guard");
+        let data = dir.0.join("EasyAI");
+        ensure_layout(&data).expect("layout");
+        let policy = policy_path(&data);
+        fs::write(&policy, "{}").expect("write policy");
+
+        let error = read_log_tail(&data, &policy, 1024).expect_err("must refuse");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+
+        let outside = dir.0.join("outside.log");
+        fs::write(&outside, "secret").expect("write outside");
+        let error = read_log_tail(&data, &outside, 1024).expect_err("must refuse");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]

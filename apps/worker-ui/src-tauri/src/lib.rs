@@ -10,12 +10,12 @@
 //! policy/data-dir helpers the screens need.
 
 use easyai_worker_core::{
-    data_dir, ensure_layout, read_policy, write_policy, ControlStatus, Policy, PolicyError,
-    SpawnError, StatusView, Supervisor, SupervisorOptions,
+    data_dir, ensure_layout, read_log_tail, read_policy, write_policy, ControlStatus, Policy,
+    PolicyError, SpawnError, StatusView, Supervisor, SupervisorOptions,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -193,6 +193,20 @@ fn savePolicy(policy: Policy) -> Result<String, CoreError> {
     Ok(path.display().to_string())
 }
 
+/// Diagnostics export support: the tail of the sidecar log. The core guards
+/// the path (must be inside `<data dir>/logs`) and caps the size, because this
+/// is callable from the webview.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn readLogTail(path: String, max_bytes: Option<usize>) -> Result<String, CoreError> {
+    read_log_tail(
+        &data_dir(),
+        Path::new(&path),
+        max_bytes.unwrap_or(64 * 1024),
+    )
+    .map_err(|error| CoreError::new("LOG_READ", format!("cannot read the worker log: {error}")))
+}
+
 #[cfg(debug_assertions)]
 fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError> {
     let worker = find_worker_dir().ok_or_else(|| {
@@ -335,7 +349,8 @@ pub fn run() {
             coreStatus,
             dataDir,
             loadPolicy,
-            savePolicy
+            savePolicy,
+            readLogTail
         ])
         .setup(|app| {
             if let Err(error) = ensure_layout(&data_dir()) {

@@ -1,0 +1,115 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { Policy } from './policy';
+
+/**
+ * Typed wrappers for the frozen Task 4 core commands. Everything the screens
+ * know about Tauri lives here so the pure modules (policy, diagnostics) stay
+ * testable without a window.
+ */
+
+export interface StatusView {
+  /** `DOWN`, `STARTING`, `PAUSED`, `ERROR`, or a Task 3 sidecar state. */
+  state: string;
+  jobId?: string;
+  model?: string;
+  jobsCompleted: number;
+  tokensProduced: number;
+  uptimeMs: number;
+  restarts: number;
+  lastError?: string;
+}
+
+export interface ControlStatus {
+  id: string;
+  state: string;
+  restarts: number;
+  attempts: number;
+  pid?: number;
+  lastError?: string;
+  logPath?: string;
+}
+
+/** Serialized Rust `CoreError` (`{ code, message }`). */
+export interface CoreErrorShape {
+  code?: string;
+  message?: string;
+}
+
+/** Human sentence for an invoke rejection (string, `CoreError`, or Error). */
+export function errorMessage(error: unknown): string {
+  if (typeof error === 'string' && error.trim().length > 0) {
+    return error;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const shape = error as CoreErrorShape & { message?: unknown };
+    if (typeof shape.message === 'string' && shape.message.trim().length > 0) {
+      return shape.message;
+    }
+  }
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+  return 'Something went wrong. Try again, or restart EasyAI Worker.';
+}
+
+/** Stable codes the Rust spawn gate returns instead of a crash. */
+const GATE_CODES = new Set([
+  'POLICY_DISABLED',
+  'OUTSIDE_ACTIVE_HOURS',
+  'NOT_IDLE',
+  'POLICY_INVALID',
+]);
+
+export function isGateRefusal(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const code = (error as CoreErrorShape).code;
+  return typeof code === 'string' && GATE_CODES.has(code);
+}
+
+export function toEnvRecord(
+  env: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const record: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value === 'string') {
+      record[key] = value;
+    }
+  }
+  return record;
+}
+
+export const api = {
+  dataDir(): Promise<string> {
+    return invoke<string>('dataDir');
+  },
+  loadPolicy(): Promise<Policy | null> {
+    return invoke<Policy | null>('loadPolicy');
+  },
+  savePolicy(policy: Policy): Promise<string> {
+    return invoke<string>('savePolicy', { policy });
+  },
+  spawnSidecar(env: NodeJS.ProcessEnv): Promise<string> {
+    return invoke<string>('spawnSidecar', { env: toEnvRecord(env) });
+  },
+  killSidecar(handle?: string, graceMs?: number): Promise<void> {
+    return invoke<void>('killSidecar', { handle, graceMs });
+  },
+  sidecarStatus(handle?: string): Promise<StatusView> {
+    return invoke<StatusView>('sidecarStatus', { handle });
+  },
+  pauseSidecar(handle?: string, graceMs?: number): Promise<void> {
+    return invoke<void>('pauseSidecar', { handle, graceMs });
+  },
+  resumeSidecar(handle?: string): Promise<void> {
+    return invoke<void>('resumeSidecar', { handle });
+  },
+  coreStatus(handle?: string): Promise<ControlStatus | null> {
+    return invoke<ControlStatus | null>('coreStatus', { handle });
+  },
+  /** Reads a tail of a log file inside `<data dir>/logs` (Rust-path guarded). */
+  readLogTail(path: string, maxBytes?: number): Promise<string> {
+    return invoke<string>('readLogTail', { path, maxBytes });
+  },
+};

@@ -37,6 +37,7 @@ import {
 } from './control.js';
 import { assertOllamaReachable } from './preflight.js';
 import { collectProfile } from './profile.js';
+import { establishSession, refreshTokenWriter } from './session.js';
 import {
   isAssignmentWithinPolicy,
   startStatusServer,
@@ -106,6 +107,16 @@ export {
   assertOllamaReachable,
   ollamaPrerequisiteMessage,
 } from './preflight.js';
+export {
+  REFRESH_TOKEN_FILE_NAME,
+  establishSession,
+  readStoredRefreshToken,
+  refreshTokenPath,
+  refreshTokenWriter,
+  writeStoredRefreshToken,
+  type SessionBootstrapOptions,
+  type SessionBootstrapResult,
+} from './session.js';
 export {
   collectProfile,
   type GpuProfile,
@@ -194,6 +205,14 @@ export interface RunWorkerOptions {
    * `SIDECAR_CONTROL_STDIN=1`.
    */
   controlStdin?: boolean;
+  /**
+   * Establishes the control-plane session before the first poll (R-1).
+   * `main` passes `establishSession`, which enrolls when `ENROLL_TOKEN` is
+   * present and otherwise exchanges the persisted refresh token. Tests and
+   * callers that already have a client simply omit it and get
+   * `client.register()` as before.
+   */
+  bootstrapSession?: () => Promise<{ workerId?: string }>;
 }
 
 const defaultLogger: WorkerLogger = {
@@ -455,8 +474,15 @@ export async function runWorker(
   publishStatus();
 
   try {
-    const registered = await client.register();
-    logger.info(`[worker] registered ${registered.workerId}`);
+    const registered =
+      options.bootstrapSession !== undefined
+        ? await options.bootstrapSession()
+        : await client.register();
+    if (registered.workerId === undefined) {
+      logger.info('[worker] resumed the saved device session');
+    } else {
+      logger.info(`[worker] registered ${registered.workerId}`);
+    }
 
     /**
      * RPC role lifecycle (Task 5 review fix A).
@@ -917,7 +943,21 @@ async function main(): Promise<void> {
   }
 
   const backend = createBackend(config);
-  const client = new WorkerClient(config);
+  // R-1: persist every rotated refresh token next to the device key. A write
+  // failure must not kill a running worker; it only means a later start may
+  // ask for a fresh enrollment token again.
+  const saveSession = refreshTokenWriter(config.deviceKeyPath);
+  const client = new WorkerClient(config, {
+    onRefreshToken: async (refreshToken) => {
+      try {
+        await saveSession(refreshToken);
+      } catch (error) {
+        console.warn(
+          `[worker] could not save the device session: ${describeError(error)}`,
+        );
+      }
+    },
+  });
 
   // The desktop core (Task 4) generates a per-launch token and reads the port
   // from this exact stdout line. Without a token no endpoint is opened, so a
@@ -937,6 +977,7 @@ async function main(): Promise<void> {
     await runWorker(config, backend, client, {
       ...(status === undefined ? {} : { status }),
       ...(controlStdin ? { controlStdin: true } : {}),
+      bootstrapSession: () => establishSession({ config, client }),
     });
   } finally {
     // The stdin control channel is a live handle on Windows; after a graceful

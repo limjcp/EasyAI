@@ -682,6 +682,29 @@ describe('runWorker pipeline roles', () => {
     expect(client.calls).not.toContain('tokens');
     expect(client.calls).not.toContain('complete');
   });
+
+  it('establishes the session through bootstrapSession instead of register (R-1)', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    client.register = async () => {
+      throw new Error('register must not be called on a token-less restart');
+    };
+    client.onCall = (name) => {
+      if (name === 'poll') {
+        controller.abort();
+      }
+    };
+
+    await runWorker(await testConfig(), new CannedBackend(), client, {
+      signal: controller.signal,
+      pollIntervalMs: 5,
+      logger: silentLogger,
+      bootstrapSession: async () => ({}),
+    });
+
+    expect(client.calls).not.toContain('register');
+    expect(client.calls.slice(0, 3)).toEqual(['capabilities', 'heartbeat', 'poll']);
+  });
 });
 
 /** Stubs `fetch` with a queue of path-aware handlers. */
@@ -1134,7 +1157,7 @@ describe('backend', () => {
 });
 
 describe('loadConfig', () => {
-  it('defaults the control plane URL and backend, and requires ENROLL_TOKEN', async () => {
+  it('defaults the control plane URL and backend, and accepts a token-less restart', async () => {
     const config = loadConfig({
       ENROLL_TOKEN: 'seed-enroll-local',
       DEVICE_KEY_PATH: path.join(await tempDir(), 'key.json'),
@@ -1145,7 +1168,11 @@ describe('loadConfig', () => {
     expect(config.deviceKeyPath).toContain('key.json');
     expect(config.enrollToken).toBe('seed-enroll-local');
     expect(config.backendCmd).toBeUndefined();
-    expect(() => loadConfig({})).toThrow(/ENROLL_TOKEN/);
+
+    // R-1: the enroll token is optional at this layer; `establishSession`
+    // decides between enroll and the saved refresh token.
+    expect(loadConfig({}).enrollToken).toBeUndefined();
+    expect(loadConfig({ ENROLL_TOKEN: '   ' }).enrollToken).toBeUndefined();
   });
 
   it('validates the subprocess backend configuration', () => {

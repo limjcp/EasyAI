@@ -6,22 +6,330 @@
     <title>EasyAI Worker</title>
   </head>
   <body>
-    <main class="shell">
-      <header>
-        <h1>EasyAI Worker</h1>
-        <p class="lede">
-          Desktop scaffold. Enrollment, contribution limits, and the live status
-          screen arrive in the next task; the supervised worker core is already
-          wired underneath.
-        </p>
+    <main class="app">
+      <header class="app-header">
+        <div>
+          <h1>EasyAI Worker</h1>
+          <p class="lede">
+            Share this computer's spare capacity with EasyAI when you choose to.
+            The worker runs model jobs within the limits you set, and you can
+            pause it at any time.
+          </p>
+        </div>
+        <span id="app-state-chip" class="chip" data-state="DOWN" hidden></span>
       </header>
-      <section aria-labelledby="data-heading">
-        <h2 id="data-heading">App data</h2>
-        <p id="data-dir" class="path">Loading…</p>
+
+      <nav class="tabs" role="tablist" aria-label="Worker sections">
+        <button
+          id="tab-enroll"
+          type="button"
+          role="tab"
+          aria-controls="panel-enroll"
+          aria-selected="true"
+        >
+          Enroll
+        </button>
+        <button
+          id="tab-limits"
+          type="button"
+          role="tab"
+          aria-controls="panel-limits"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Limits
+        </button>
+        <button
+          id="tab-status"
+          type="button"
+          role="tab"
+          aria-controls="panel-status"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Status
+        </button>
+        <button
+          id="tab-diagnostics"
+          type="button"
+          role="tab"
+          aria-controls="panel-diagnostics"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Diagnostics
+        </button>
+      </nav>
+
+      <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+      <p id="boot-error" class="error" role="alert" hidden></p>
+
+      <section
+        id="panel-enroll"
+        class="panel"
+        role="tabpanel"
+        aria-labelledby="tab-enroll"
+      >
+        <h2>Enroll this computer</h2>
         <p class="hint">
-          Policy, device key, model cache, and logs live in this folder.
+          Enrollment links this computer to your EasyAI account. Paste the
+          one-time token from the EasyAI website. The token is used once, then
+          discarded — it is never saved to disk.
         </p>
+        <p id="enroll-existing" class="hint" hidden></p>
+
+        <form id="enroll-form" class="stack" novalidate>
+          <label for="enroll-token">Enrollment token</label>
+          <input
+            id="enroll-token"
+            name="enroll-token"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="seed-enroll-…"
+          />
+
+          <label for="control-plane-url">EasyAI server address</label>
+          <input
+            id="control-plane-url"
+            name="control-plane-url"
+            type="url"
+            spellcheck="false"
+            value="http://localhost:3000"
+          />
+          <p class="hint">
+            Where your EasyAI server runs. Keep the default for a local
+            development server.
+          </p>
+
+          <button id="enroll-submit" type="submit" class="primary">
+            Enroll this computer
+          </button>
+          <p id="enroll-result" class="hint" aria-live="polite"></p>
+        </form>
       </section>
+
+      <section
+        id="panel-limits"
+        class="panel"
+        role="tabpanel"
+        aria-labelledby="tab-limits"
+        hidden
+      >
+        <h2>Contribution limits</h2>
+        <p class="hint">
+          Choose when and how much this computer may contribute. Saving restarts
+          the worker with the new limits. Turning contribution off stops it
+          immediately.
+        </p>
+        <p id="policy-first-run" class="hint" hidden>
+          No limits are saved yet. If you have not enrolled this computer, use
+          the Enroll tab first.
+        </p>
+
+        <form id="policy-form" novalidate>
+          <label class="check">
+            <input id="policy-enabled" type="checkbox" />
+            Contribute this computer's spare capacity
+          </label>
+
+          <div class="grid">
+            <div class="field">
+              <label for="policy-backend">Model runner</label>
+              <select id="policy-backend">
+                <option value="canned">Built-in demo model (no GPU)</option>
+                <option value="ollama">Ollama — models you already installed</option>
+                <option value="llamacpp">llama.cpp — advanced</option>
+                <option value="subprocess">Custom command — advanced</option>
+              </select>
+            </div>
+
+            <div class="field" data-backend="ollama">
+              <label for="policy-ollama-model">Ollama model</label>
+              <input
+                id="policy-ollama-model"
+                type="text"
+                spellcheck="false"
+                placeholder="lfm3"
+              />
+              <p class="hint">The model tag Ollama should run.</p>
+            </div>
+
+            <div class="field" data-backend="ollama">
+              <label for="policy-ollama-host">Ollama address</label>
+              <input
+                id="policy-ollama-host"
+                type="url"
+                spellcheck="false"
+                placeholder="http://localhost:11434"
+              />
+              <p class="hint">Leave empty to use the Ollama default.</p>
+            </div>
+
+            <div class="field" data-backend="llamacpp">
+              <p class="hint">
+                llama.cpp needs its binaries configured outside this app. Models
+                are stored in the app's model cache folder, inside the storage
+                limit below.
+              </p>
+            </div>
+
+            <div class="field" data-backend="subprocess">
+              <p class="hint">
+                A custom backend command can only be configured outside this app;
+                use Limits to control when it runs.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="policy-vram">VRAM budget (MiB)</label>
+              <input id="policy-vram" type="number" min="0" step="256" value="0" />
+              <p class="hint">
+                The most graphics memory this computer may use, in MiB. 0 lets the
+                worker advertise no GPU budget.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="policy-quota">Model storage limit (GiB)</label>
+              <input id="policy-quota" type="number" min="0" step="1" value="0" />
+              <p id="policy-quota-hint" class="hint">0 blocks model downloads.</p>
+            </div>
+
+            <div class="field">
+              <label for="policy-idle">Start only when idle for (minutes)</label>
+              <input id="policy-idle" type="number" min="0" step="1" value="0" />
+              <p class="hint">
+                0 means the worker may start at any time. Otherwise it waits until
+                the computer has had no keyboard or mouse input for this long.
+              </p>
+            </div>
+          </div>
+
+          <label class="check">
+            <input id="policy-active-enabled" type="checkbox" />
+            Only contribute during set hours
+          </label>
+          <fieldset id="policy-active-fields" class="grid" disabled>
+            <div class="field">
+              <label for="policy-active-start">From</label>
+              <input id="policy-active-start" type="time" value="22:00" />
+            </div>
+            <div class="field">
+              <label for="policy-active-end">To</label>
+              <input id="policy-active-end" type="time" value="06:00" />
+            </div>
+            <div class="field">
+              <span class="label">Days</span>
+              <div class="days">
+                <label><input class="policy-day" type="checkbox" value="1" />Mon</label>
+                <label><input class="policy-day" type="checkbox" value="2" />Tue</label>
+                <label><input class="policy-day" type="checkbox" value="3" />Wed</label>
+                <label><input class="policy-day" type="checkbox" value="4" />Thu</label>
+                <label><input class="policy-day" type="checkbox" value="5" />Fri</label>
+                <label><input class="policy-day" type="checkbox" value="6" />Sat</label>
+                <label><input class="policy-day" type="checkbox" value="7" />Sun</label>
+              </div>
+              <p class="hint">
+                Leave every day unchecked to allow all days. A window that ends
+                after midnight (for example 22:00 to 06:00) crosses into the next
+                day.
+              </p>
+            </div>
+          </fieldset>
+
+          <label class="check">
+            <input id="policy-autostart" type="checkbox" />
+            Open EasyAI Worker when I sign in
+          </label>
+          <p class="hint">
+            Saved as a preference. Automatic start-up is not enabled in this
+            version.
+          </p>
+
+          <p id="policy-error" class="error" role="alert" hidden></p>
+          <div class="actions">
+            <button id="policy-save" type="submit" class="primary">Save limits</button>
+            <p id="policy-save-note" class="hint"></p>
+          </div>
+        </form>
+      </section>
+
+      <section
+        id="panel-status"
+        class="panel"
+        role="tabpanel"
+        aria-labelledby="tab-status"
+        hidden
+      >
+        <h2>Status</h2>
+        <p class="hint">
+          Live view of the worker on this computer. Updates every 2 seconds.
+        </p>
+
+        <p id="status-state" class="state" data-state="DOWN">Stopped</p>
+        <p id="status-hint" class="hint"></p>
+
+        <dl class="facts">
+          <div><dt>Current job</dt><dd id="status-job">—</dd></div>
+          <div><dt>Model</dt><dd id="status-model">—</dd></div>
+          <div><dt>Uptime</dt><dd id="status-uptime">—</dd></div>
+          <div><dt>Restarts</dt><dd id="status-restarts">0</dd></div>
+        </dl>
+
+        <h3>Contributions (not credits)</h3>
+        <p class="hint">
+          These totals record work this computer has done. They are not credits
+          and do not change your EasyAI balance.
+        </p>
+        <dl class="facts">
+          <div><dt>Jobs completed</dt><dd id="status-jobs">0</dd></div>
+          <div><dt>Tokens produced</dt><dd id="status-tokens">0</dd></div>
+        </dl>
+
+        <p id="status-error" class="error" role="alert" hidden></p>
+
+        <div class="actions">
+          <button id="status-start" type="button" class="primary">
+            Start contributing
+          </button>
+          <button id="status-pause" type="button">Pause</button>
+          <button id="status-resume" type="button" class="primary">Resume</button>
+          <button id="status-stop" type="button">Stop</button>
+        </div>
+      </section>
+
+      <section
+        id="panel-diagnostics"
+        class="panel"
+        role="tabpanel"
+        aria-labelledby="tab-diagnostics"
+        hidden
+      >
+        <h2>Diagnostics</h2>
+        <p class="hint">
+          Create a support bundle with this app's version, the latest worker log
+          lines, and your saved limits. Enrollment tokens, session tokens, and
+          private keys are removed before the bundle is written. Review the
+          preview before sharing it.
+        </p>
+
+        <div class="actions">
+          <button id="diagnostics-build" type="button" class="primary">
+            Create diagnostics file
+          </button>
+          <button id="diagnostics-copy" type="button">Copy preview</button>
+        </div>
+        <p id="diagnostics-status" class="hint" aria-live="polite"></p>
+
+        <label class="field" for="diagnostics-preview">Preview</label>
+        <textarea id="diagnostics-preview" readonly rows="16" spellcheck="false"></textarea>
+      </section>
+
+      <footer class="footer">
+        <span>App data:</span>
+        <span id="data-dir" class="path">Loading…</span>
+      </footer>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

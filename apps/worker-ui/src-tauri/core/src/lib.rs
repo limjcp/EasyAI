@@ -23,7 +23,7 @@ pub mod supervisor;
 
 pub use paths::{
     data_dir, data_dir_from, device_key_path, ensure_layout, log_path, logs_dir, model_cache_dir,
-    policy_path, read_policy, write_policy, DATA_DIR_NAME,
+    policy_path, read_log_tail, read_policy, write_policy, DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
 };
 pub use policy::{
     gate, ActiveHours, ActiveHoursWindow, GateDecision, LocalMoment, Policy, PolicyError,
