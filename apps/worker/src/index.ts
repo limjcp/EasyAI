@@ -1,4 +1,4 @@
-import { arch, cpus, freemem, platform, release, totalmem } from 'node:os';
+import { arch, platform, release } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -31,6 +31,7 @@ import {
   loadConfig,
   type WorkerConfig,
 } from './config.js';
+import { collectProfile } from './profile.js';
 
 /**
  * Worker main loop (worker-execution plan, Task 4; pipeline roles added by the
@@ -84,6 +85,13 @@ export {
   type WorkerConfig,
   type WorkerRole,
 } from './config.js';
+export {
+  collectProfile,
+  type GpuProfile,
+  type HardwareProfile,
+  type ProfileDeps,
+  type ProfileOs,
+} from './profile.js';
 export {
   type AcceptedAssignment,
   type AcceptedFrontAssignment,
@@ -167,36 +175,52 @@ function describeError(error: unknown): string {
 }
 
 /**
- * `os` + process memory only; GPU telemetry is a later milestone. Until then
- * the heartbeat reports the operator-declared VRAM budget, which is also the
- * value the scheduler filters on (`0` makes high-VRAM plans ineligible).
+ * Heartbeat hardware sample. RAM comes from the live profile; VRAM is the
+ * GPU's free memory when `nvidia-smi` answered, else the operator-declared
+ * budget (`0` makes high-VRAM plans ineligible). Utilization and temperature
+ * have no portable source this slice and stay at 0.
  */
 export function sampleHardware(
   config: Pick<WorkerConfig, 'vramMb'> = {},
 ): HardwareSample {
+  const profile = collectProfile();
   return {
-    availableRamMb: Math.max(0, Math.round(freemem() / MIB)),
-    availableVramMb: config.vramMb ?? 0,
+    availableRamMb: profile.ram.freeMiB,
+    availableVramMb:
+      'unknown' in profile.gpu
+        ? config.vramMb ?? 0
+        : profile.gpu.freeVramMiB,
     gpuUtilization: 0,
     temperatureC: 0,
   };
 }
 
 export function sampleCapabilities(config: WorkerConfig): CapabilitiesReport {
-  const cpuList = cpus();
+  const profile = collectProfile();
   const memory = process.memoryUsage();
   const vramMb = config.vramMb ?? 0;
   return {
     cpuJson: {
-      model: cpuList[0]?.model ?? 'unknown',
-      cores: cpuList.length,
+      vendor: profile.cpu.vendor,
+      model: profile.cpu.model,
+      cores: profile.cpu.logicalCores,
       arch: arch(),
       platform: platform(),
       release: release(),
     },
-    gpuJson: { telemetry: 'unavailable', vramAvailableMb: vramMb },
-    ramTotalMb: Math.max(0, Math.round(totalmem() / MIB)),
-    ramAvailableMb: Math.max(0, Math.round(freemem() / MIB)),
+    gpuJson:
+      'unknown' in profile.gpu
+        ? { telemetry: 'unavailable', vramAvailableMb: vramMb }
+        : {
+            telemetry: 'available',
+            vendor: profile.gpu.vendor,
+            model: profile.gpu.model,
+            driver: profile.gpu.driver,
+            vramTotalMb: profile.gpu.totalVramMiB,
+            vramAvailableMb: profile.gpu.freeVramMiB,
+          },
+    ramTotalMb: profile.ram.totalMiB,
+    ramAvailableMb: profile.ram.freeMiB,
     backendCapabilities: {
       // The scheduler's capability filter is fail-closed on the model
       // inventory (scheduler/eligibility.ts `matchesCapabilities`).
