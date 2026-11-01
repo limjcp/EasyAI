@@ -138,6 +138,12 @@ ENROLL_TOKEN=seed-enroll-worker-2 WORKER_MODELS=m27 WORKER_VRAM_MB=12000 pnpm wo
 ENROLL_TOKEN=seed-enroll-worker-3 WORKER_MODELS=m27 WORKER_VRAM_MB=12000 pnpm worker
 ```
 
+To serve a real model instead of the canned fixture, run
+[Ollama](https://ollama.com) locally (`ollama pull lfm3`), then add
+`BACKEND=ollama OLLAMA_MODEL=lfm3` to each worker command above. This flow
+is verified end-to-end with `lfm3` (LiquidAI LFM3-1.7B): the gateway streams
+genuine model tokens and bills the completion tokens.
+
 - `ENROLL_TOKEN` is required and must be a single-use `seed-enroll-*` token in
   development; every worker needs a distinct one. Registration also writes the
   device Ed25519 keypair to `DEVICE_KEY_PATH` (`~/.easyai/device-key.json` by
@@ -152,9 +158,9 @@ ENROLL_TOKEN=seed-enroll-worker-3 WORKER_MODELS=m27 WORKER_VRAM_MB=12000 pnpm wo
 - The seeded `m27/r1` plan has three stages and the scheduler places one stage
   per worker, so one worker process cannot complete a request alone.
 - Each worker registers, reports capabilities, heartbeats every 10 seconds,
-  polls for assignments, streams `CannedBackend` tokens for its stage
-  (`Hello from the mock executor`), and posts them to the control plane. The
-  gateway returns the concatenated output and bills the output tokens.
+  polls for assignments, generates tokens with its configured backend, and posts
+  them to the control plane. The gateway returns the concatenated output and
+  bills the output tokens.
 
 Then send a chat request with the API key from `db:seed`:
 
@@ -230,8 +236,10 @@ development only and must be replaced in any shared or production deployment.
 | `WORKER_MODELS` | empty | Comma-separated model keys advertised as worker capabilities. Empty means never scheduled. |
 | `WORKER_VRAM_MB` | `0` | Operator-declared VRAM budget in MiB used for scheduler eligibility. |
 | `DEVICE_KEY_PATH` | `~/.easyai/device-key.json` | Local Ed25519 device keypair; only the public key leaves the machine. |
-| `BACKEND` | `canned` | `canned` (deterministic fixture) or `subprocess` (real-model seam). |
+| `BACKEND` | `canned` | `canned` (deterministic fixture), `subprocess` (real-model seam), or `ollama` (local Ollama server). |
 | `BACKEND_CMD` | unset | Command the `subprocess` backend spawns per generation. |
+| `OLLAMA_MODEL` | required with `BACKEND=ollama` | Model name served by Ollama (e.g. `lfm3`). |
+| `OLLAMA_HOST` | `http://localhost:11434` | Ollama server origin. |
 
 ## Tests
 
