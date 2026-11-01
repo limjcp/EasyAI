@@ -9,6 +9,7 @@ import {
   type AssignmentSummary,
   type CapabilitiesReport,
   type HardwareSample,
+  WorkerClient,
 } from '../src/client.js';
 import { type WorkerConfig } from '../src/config.js';
 import {
@@ -59,6 +60,42 @@ function testConfig(overrides: Partial<WorkerConfig> = {}): WorkerConfig {
     role: 'single',
     ...overrides,
   };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+/**
+ * A real `WorkerClient` with a stub transport: `resumeSession` mints the
+ * in-memory session token, then the poll returns the fixture entry untouched.
+ */
+async function pollSummary(
+  entry: Record<string, unknown>,
+): Promise<AssignmentSummary> {
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith('/v1/worker/session/refresh')) {
+      return jsonResponse({
+        sessionToken: 'session-1',
+        refreshToken: 'refresh-1',
+      });
+    }
+    if (url.endsWith('/v1/worker/assignments')) {
+      return jsonResponse({ assignments: [entry] });
+    }
+    throw new Error(`unexpected request: ${url}`);
+  }) as unknown as typeof fetch;
+  const client = new WorkerClient(testConfig(), {
+    fetch: fetchImpl,
+    requestTimeoutMs: 1_000,
+  });
+  await client.resumeSession('refresh-1');
+  const [summary] = await client.pollAssignments();
+  return summary!;
 }
 
 /** Structural stand-in for `WorkerClient`; records the exact call sequence. */
@@ -231,7 +268,60 @@ describe('startStatusServer', () => {
   });
 });
 
+describe('pollAssignments policy fields', () => {
+  it('carries model and estimatedVramMb from the poll entry', async () => {
+    const summary = await pollSummary({
+      assignmentId: ASSIGNMENT_ID,
+      jobId: JOB_ID,
+      stageIndex: 0,
+      attempt: 1,
+      model: 'm-test',
+      estimatedVramMb: 1049,
+    });
+    expect(summary.model).toBe('m-test');
+    expect(summary.estimatedVramMb).toBe(1049);
+  });
+
+  it('drops a mistyped model and estimatedVramMb instead of trusting them', async () => {
+    const summary = await pollSummary({
+      assignmentId: ASSIGNMENT_ID,
+      jobId: JOB_ID,
+      stageIndex: 0,
+      attempt: 1,
+      model: 42,
+      estimatedVramMb: 'big',
+    });
+    expect(summary.model).toBeUndefined();
+    expect(summary.estimatedVramMb).toBeUndefined();
+  });
+});
+
 describe('isAssignmentWithinPolicy', () => {
+  it('vetoes an over-budget assignment parsed from the poll view', async () => {
+    const config = { modelKeys: ['m-allowed'], vramMb: 512 };
+    const overBudget = await pollSummary({
+      assignmentId: ASSIGNMENT_ID,
+      jobId: JOB_ID,
+      stageIndex: 0,
+      attempt: 1,
+      model: 'm-test',
+      estimatedVramMb: 1049,
+    });
+    expect(isAssignmentWithinPolicy(config, overBudget)).toBe(false);
+
+    // Mistyped fields are dropped by the parser, so the gate stays open and
+    // the scheduler remains authoritative (spec §5.4).
+    const mistyped = await pollSummary({
+      assignmentId: ASSIGNMENT_ID,
+      jobId: JOB_ID,
+      stageIndex: 0,
+      attempt: 1,
+      model: 42,
+      estimatedVramMb: 'big',
+    });
+    expect(isAssignmentWithinPolicy(config, mistyped)).toBe(true);
+  });
+
   it('refuses models outside the operator allow-list', () => {
     const config = { modelKeys: ['astral-27b'], vramMb: 16_384 };
     expect(

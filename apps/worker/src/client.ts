@@ -71,6 +71,13 @@ export interface AssignmentSummary {
   jobId: string;
   stageIndex: number;
   attempt: number;
+  /**
+   * Optional policy hints from the poll view (parked follow-ups, Task 1):
+   * the model key and the weights-only VRAM estimate. Both are absent when
+   * the server cannot resolve them; the local gate then stays open.
+   */
+  model?: string;
+  estimatedVramMb?: number;
 }
 
 export interface RegisteredWorker {
@@ -526,11 +533,22 @@ export class WorkerClient {
       ) {
         throw protocolError('malformed assignment summary');
       }
+      // Policy hints are optional and never trusted on type alone: a mistyped
+      // field is dropped so the gate fails open (spec §5.4) rather than
+      // vetoing on garbage.
+      const model = typeof record.model === 'string' ? record.model : undefined;
+      const estimatedVramMb =
+        typeof record.estimatedVramMb === 'number' &&
+        Number.isFinite(record.estimatedVramMb)
+          ? record.estimatedVramMb
+          : undefined;
       return {
         assignmentId: record.assignmentId,
         jobId: record.jobId,
         stageIndex: record.stageIndex,
         attempt: record.attempt,
+        ...(model === undefined ? {} : { model }),
+        ...(estimatedVramMb === undefined ? {} : { estimatedVramMb }),
       };
     });
   }
