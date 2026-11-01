@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { loggerOptions } from './logger.js';
+import { registerWorkerRoutes } from './routes/worker.js';
 
 /** Global JSON body cap required by the API contract. */
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
@@ -20,6 +21,8 @@ export function buildApp(): FastifyInstance {
       },
     });
   });
+
+  registerWorkerRoutes(app);
 
   return app;
 }

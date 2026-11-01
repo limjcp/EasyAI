@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 import { config } from '../config.js';
 
@@ -5,12 +6,23 @@ import { config } from '../config.js';
 export const SESSION_TOKEN_TTL_SECONDS = 15 * 60;
 /** Task-scoped token lifetime (control-plane design: 5 minutes). */
 export const TASK_TOKEN_TTL_SECONDS = 5 * 60;
+/** Rotating refresh token lifetime (control-plane design: 24 hours). */
+export const REFRESH_TOKEN_TTL_SECONDS = 24 * 60 * 60;
 
 const jwtSecret = new TextEncoder().encode(config.WORKER_JWT_SECRET);
 
 export interface WorkerSessionPayload extends JWTPayload {
   /** Worker id (`workers.id`). */
   wid: string;
+  /** Open `worker_sessions.id`, when the token was minted with one. */
+  sid?: string;
+}
+
+export interface WorkerRefreshPayload extends JWTPayload {
+  /** Worker id (`workers.id`). */
+  wid: string;
+  /** `worker_sessions.id` this refresh token is bound to. */
+  sid?: string;
 }
 
 export interface TaskTokenPayload extends JWTPayload {
@@ -61,15 +73,46 @@ function isExpiredError(error: unknown): boolean {
 
 /**
  * Mints a 15-minute HS256 worker session token. `wid` identifies the worker;
- * `sub` is set to the same value for interoperability with standard JWT tools.
+ * `sub` is set to the same value for interoperability with standard JWT
+ * tools. `sessionId` binds the token to an open `worker_sessions` row.
  */
-export async function mintSessionToken(workerId: string): Promise<string> {
+export async function mintSessionToken(
+  workerId: string,
+  sessionId?: string,
+): Promise<string> {
   const issuedAt = epochSeconds();
-  return new SignJWT({ wid: workerId, typ: 'worker_session' })
+  return new SignJWT({
+    wid: workerId,
+    typ: 'worker_session',
+    ...(sessionId ? { sid: sessionId } : {}),
+  })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject(workerId)
     .setIssuedAt(issuedAt)
     .setExpirationTime(issuedAt + SESSION_TOKEN_TTL_SECONDS)
+    .sign(jwtSecret);
+}
+
+/**
+ * Mints a 24-hour HS256 refresh token (`typ=worker_refresh`). Refresh tokens
+ * are only accepted by `/v1/worker/session/refresh`, never as session tokens.
+ */
+export async function mintRefreshToken(
+  workerId: string,
+  sessionId?: string,
+): Promise<string> {
+  const issuedAt = epochSeconds();
+  return new SignJWT({
+    wid: workerId,
+    typ: 'worker_refresh',
+    // Rotating refresh tokens must differ even when minted in the same second.
+    jti: randomUUID(),
+    ...(sessionId ? { sid: sessionId } : {}),
+  })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setSubject(workerId)
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(issuedAt + REFRESH_TOKEN_TTL_SECONDS)
     .sign(jwtSecret);
 }
 
@@ -98,7 +141,8 @@ export async function mintTaskToken(
 
 /**
  * Verifies a worker session token. Expired tokens reject with a message
- * matching `/expired/i`; malformed tokens reject with `/invalid/i`.
+ * matching `/expired/i`; malformed tokens, task tokens, and refresh tokens
+ * reject with `/invalid/i`.
  */
 export async function verifySessionToken(
   token: string,
@@ -115,10 +159,49 @@ export async function verifySessionToken(
     throw new Error('Invalid session token', { cause: error });
   }
 
-  if (typeof payload.wid !== 'string' || payload.wid.length === 0) {
+  if (
+    typeof payload.wid !== 'string' ||
+    payload.wid.length === 0 ||
+    payload.typ !== 'worker_session'
+  ) {
+    throw new Error('Invalid session token payload');
+  }
+  if (payload.sid !== undefined && typeof payload.sid !== 'string') {
     throw new Error('Invalid session token payload');
   }
   return payload as WorkerSessionPayload;
+}
+
+/**
+ * Verifies a refresh token (`typ=worker_refresh`). Session and task tokens
+ * are rejected so refresh cannot be performed with a stolen session token.
+ */
+export async function verifyRefreshToken(
+  token: string,
+): Promise<WorkerRefreshPayload> {
+  let payload: JWTPayload;
+  try {
+    ({ payload } = await jwtVerify(token, jwtSecret, {
+      algorithms: ['HS256'],
+    }));
+  } catch (error) {
+    if (isExpiredError(error)) {
+      throw new Error('Refresh token expired', { cause: error });
+    }
+    throw new Error('Invalid refresh token', { cause: error });
+  }
+
+  if (
+    typeof payload.wid !== 'string' ||
+    payload.wid.length === 0 ||
+    payload.typ !== 'worker_refresh'
+  ) {
+    throw new Error('Invalid refresh token payload');
+  }
+  if (payload.sid !== undefined && typeof payload.sid !== 'string') {
+    throw new Error('Invalid refresh token payload');
+  }
+  return payload as WorkerRefreshPayload;
 }
 
 /**

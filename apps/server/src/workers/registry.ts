@@ -1,0 +1,501 @@
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { db } from '../db/client.js';
+import {
+  hardwareProfiles,
+  jobAssignments,
+  users,
+  workerSessions,
+  workers,
+} from '../db/schema.js';
+import { mintRefreshToken, mintSessionToken, verifyRefreshToken } from '../auth/workerAuth.js';
+import { getRedis } from '../redis/client.js';
+import {
+  CAPACITY_TTL_SECONDS,
+  HEARTBEAT_TTL_SECONDS,
+  capacityKey,
+  hbKey,
+  leaseKey,
+} from '../redis/keys.js';
+
+/** Wire protocol version accepted by this control-plane build. */
+export const PROTOCOL_VERSION = '1.0';
+
+/** Development enrollment token namespace (single-use, in-memory consume). */
+export const SEED_ENROLL_TOKEN_PREFIX = 'seed-enroll-';
+
+const SEED_OWNER_ID = '01900000-0000-7000-8000-000000000001';
+const SEED_OWNER_EMAIL = 'seed@easyai.local';
+const ENROLL_TOKEN_PATTERN = /^seed-enroll-[A-Za-z0-9][A-Za-z0-9._:-]{0,200}$/;
+
+/** Assignment states a worker is still allowed to reject. */
+const REJECTABLE_ASSIGNMENT_STATUSES = [
+  'PENDING',
+  'RESERVED',
+  'ASSIGNED',
+  'ACCEPTED',
+  'READY',
+] as const;
+
+export class WorkerRegistryError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly code: string,
+    message?: string,
+  ) {
+    super(message ?? code);
+    this.name = 'WorkerRegistryError';
+  }
+}
+
+/**
+ * Tokens actually consumed during this process lifetime. The dev-only seed
+ * token namespace has no database table (no new tables allowed in this slice),
+ * so single-use enforcement is process-local and deliberately fails closed
+ * after a restart: a client must request a new token, never replay an old one.
+ */
+const consumedEnrollTokens = new Set<string>();
+
+export function isProtocolCompatible(
+  version: unknown,
+): version is typeof PROTOCOL_VERSION {
+  return version === PROTOCOL_VERSION;
+}
+
+/**
+ * Seed enroll tokens are enabled outside production by default. Production
+ * must mint real tokens; the env flag exists only for controlled test
+ * deployments and can also force the dev path off.
+ */
+export function seedEnrollTokensEnabled(): boolean {
+  if (process.env.ALLOW_SEED_ENROLL_TOKENS === 'false') {
+    return false;
+  }
+  if (process.env.ALLOW_SEED_ENROLL_TOKENS === 'true') {
+    return true;
+  }
+  return process.env.NODE_ENV !== 'production';
+}
+
+export function isSeedEnrollToken(token: string): boolean {
+  return ENROLL_TOKEN_PATTERN.test(token);
+}
+
+export interface RegisterWorkerInput {
+  protocolVersion: unknown;
+  devicePublicKey: string;
+  enrollToken?: string;
+}
+
+export interface RegisteredWorker {
+  workerId: string;
+  sessionToken: string;
+  refreshToken: string;
+}
+
+async function resolveSeedOwnerId(): Promise<string> {
+  const [byId] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, SEED_OWNER_ID))
+    .limit(1);
+  if (byId) {
+    return byId.id;
+  }
+
+  const [byEmail] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, SEED_OWNER_EMAIL))
+    .limit(1);
+  if (byEmail) {
+    return byEmail.id;
+  }
+
+  const [created] = await db
+    .insert(users)
+    .values({
+      id: SEED_OWNER_ID,
+      email: SEED_OWNER_EMAIL,
+      status: 'active',
+    })
+    .onConflictDoNothing()
+    .returning({ id: users.id });
+  if (created) {
+    return created.id;
+  }
+
+  // A concurrent registration inserted the owner between our select and insert.
+  const [raced] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, SEED_OWNER_EMAIL))
+    .limit(1);
+  if (!raced) {
+    throw new WorkerRegistryError(500, 'INTERNAL', 'seed owner unavailable');
+  }
+  return raced.id;
+}
+
+/**
+ * Registers a device: consumes the single-use enroll token, stores the device
+ * public key (never a private key), opens a `worker_sessions` row, and mints a
+ * short-lived session JWT plus a rotating refresh token.
+ *
+ * Protocol compatibility is checked before the enroll token so an incompatible
+ * client gets the contract's 410 even if its token was already consumed.
+ */
+export async function registerWorker(
+  input: RegisterWorkerInput,
+): Promise<RegisteredWorker> {
+  if (!isProtocolCompatible(input.protocolVersion)) {
+    throw new WorkerRegistryError(
+      410,
+      'PROTOCOL_INCOMPATIBLE',
+      `expected protocol_version ${PROTOCOL_VERSION}`,
+    );
+  }
+  const protocolVersion = input.protocolVersion;
+
+  const token = input.enrollToken?.trim();
+  if (
+    !token ||
+    !isSeedEnrollToken(token) ||
+    !seedEnrollTokensEnabled()
+  ) {
+    throw new WorkerRegistryError(
+      401,
+      'INVALID_ENROLL_TOKEN',
+      'enroll token is missing or invalid',
+    );
+  }
+  if (consumedEnrollTokens.has(token)) {
+    throw new WorkerRegistryError(
+      403,
+      'ENROLL_TOKEN_USED',
+      'enroll token has already been consumed',
+    );
+  }
+
+  // Consume before writing so a crash cannot leave a replayable token.
+  consumedEnrollTokens.add(token);
+  const ownerUserId = await resolveSeedOwnerId();
+
+  const { workerId, sessionId } = await db.transaction(async (tx) => {
+    const [worker] = await tx
+      .insert(workers)
+      .values({
+        ownerUserId,
+        devicePublicKey: Buffer.from(input.devicePublicKey, 'utf8'),
+        status: 'active',
+        protocolVersion,
+        lastSeenAt: null,
+        revokedAt: null,
+      })
+      .returning({ id: workers.id });
+    if (!worker) {
+      throw new WorkerRegistryError(500, 'INTERNAL', 'worker insert failed');
+    }
+
+    const [session] = await tx
+      .insert(workerSessions)
+      .values({
+        workerId: worker.id,
+        // client_ip_prefix stays null until a privacy policy justifies it.
+        clientIpPrefix: null,
+      })
+      .returning({ id: workerSessions.id });
+    if (!session) {
+      throw new WorkerRegistryError(500, 'INTERNAL', 'session insert failed');
+    }
+
+    return { workerId: worker.id, sessionId: session.id };
+  });
+
+  return {
+    workerId,
+    sessionToken: await mintSessionToken(workerId, sessionId),
+    refreshToken: await mintRefreshToken(workerId, sessionId),
+  };
+}
+
+export interface RefreshedSession {
+  sessionToken: string;
+  refreshToken: string;
+}
+
+/**
+ * Exchanges a valid refresh token for a fresh session JWT and a rotated refresh
+ * token. Revoked workers and ended session rows are rejected (401).
+ */
+export async function refreshWorkerSession(
+  refreshToken: string,
+): Promise<RefreshedSession> {
+  let payload;
+  try {
+    payload = await verifyRefreshToken(refreshToken);
+  } catch {
+    throw new WorkerRegistryError(401, 'UNAUTHORIZED', 'invalid refresh token');
+  }
+
+  const [worker] = await db
+    .select()
+    .from(workers)
+    .where(eq(workers.id, payload.wid))
+    .limit(1);
+  if (
+    !worker ||
+    worker.revokedAt !== null ||
+    worker.status === 'revoked'
+  ) {
+    throw new WorkerRegistryError(401, 'UNAUTHORIZED', 'worker is revoked');
+  }
+
+  const [session] = payload.sid
+    ? await db
+        .select()
+        .from(workerSessions)
+        .where(
+          and(
+            eq(workerSessions.id, payload.sid),
+            eq(workerSessions.workerId, worker.id),
+          ),
+        )
+        .limit(1)
+    : await db
+        .select()
+        .from(workerSessions)
+        .where(
+          and(
+            eq(workerSessions.workerId, worker.id),
+            isNull(workerSessions.endedAt),
+          ),
+        )
+        .orderBy(desc(workerSessions.startedAt))
+        .limit(1);
+
+  if (!session || session.endedAt !== null) {
+    throw new WorkerRegistryError(401, 'UNAUTHORIZED', 'session has ended');
+  }
+
+  return {
+    sessionToken: await mintSessionToken(worker.id, session.id),
+    refreshToken: await mintRefreshToken(worker.id, session.id),
+  };
+}
+
+export interface HeartbeatInput {
+  availableRamMb: number;
+  availableVramMb: number;
+  gpuUtilization: number;
+  temperatureC: number;
+  requestId?: string;
+}
+
+export interface HeartbeatResult {
+  workerId: string;
+  sessionId: string;
+  observedAt: Date;
+}
+
+async function ensureOpenSession(
+  workerId: string,
+  sessionId: string | undefined,
+): Promise<string> {
+  if (sessionId) {
+    const [bound] = await db
+      .select()
+      .from(workerSessions)
+      .where(
+        and(
+          eq(workerSessions.id, sessionId),
+          eq(workerSessions.workerId, workerId),
+        ),
+      )
+      .limit(1);
+    if (bound && bound.endedAt === null) {
+      return bound.id;
+    }
+  }
+
+  const [latest] = await db
+    .select()
+    .from(workerSessions)
+    .where(
+      and(
+        eq(workerSessions.workerId, workerId),
+        isNull(workerSessions.endedAt),
+      ),
+    )
+    .orderBy(desc(workerSessions.startedAt))
+    .limit(1);
+  if (latest) {
+    return latest.id;
+  }
+
+  const [created] = await db
+    .insert(workerSessions)
+    .values({ workerId, clientIpPrefix: null })
+    .returning({ id: workerSessions.id });
+  if (!created) {
+    throw new WorkerRegistryError(500, 'INTERNAL', 'session insert failed');
+  }
+  return created.id;
+}
+
+/**
+ * Records a heartbeat in Redis (`worker:heartbeat:{id}` EX 30 and
+ * `worker:capacity:{id}` EX 30), touches `workers.last_seen_at`, and ensures an
+ * open `worker_sessions` row.
+ */
+export async function recordHeartbeat(
+  workerId: string,
+  sessionId: string | undefined,
+  input: HeartbeatInput,
+): Promise<HeartbeatResult> {
+  const observedAt = new Date();
+  const observedAtIso = observedAt.toISOString();
+
+  const sample = {
+    workerId,
+    availableRamMb: input.availableRamMb,
+    availableVramMb: input.availableVramMb,
+    gpuUtilization: input.gpuUtilization,
+    temperatureC: input.temperatureC,
+    observedAt: observedAtIso,
+    ...(input.requestId ? { requestId: input.requestId } : {}),
+  };
+
+  const redis = await getRedis();
+  await Promise.all([
+    redis.setWithTtl(
+      hbKey(workerId),
+      JSON.stringify(sample),
+      HEARTBEAT_TTL_SECONDS,
+    ),
+    redis.setWithTtl(
+      capacityKey(workerId),
+      JSON.stringify(sample),
+      CAPACITY_TTL_SECONDS,
+    ),
+  ]);
+
+  const [updated] = await db
+    .update(workers)
+    .set({ lastSeenAt: observedAt })
+    .where(eq(workers.id, workerId))
+    .returning({ id: workers.id });
+  if (!updated) {
+    throw new WorkerRegistryError(401, 'UNAUTHORIZED', 'unknown worker');
+  }
+
+  const openSessionId = await ensureOpenSession(workerId, sessionId);
+
+  return { workerId, sessionId: openSessionId, observedAt };
+}
+
+export interface CapabilitiesInput {
+  cpuJson?: Record<string, unknown>;
+  gpuJson?: Record<string, unknown>;
+  ramTotalMb?: number;
+  ramAvailableMb?: number;
+  backendCapabilities?: Record<string, unknown>;
+  benchmarkJson?: Record<string, unknown>;
+}
+
+export interface AppendedHardwareProfile {
+  hardwareProfileId: string;
+  observedAt: Date;
+}
+
+/**
+ * Appends a hardware profile. History is append-only by design: a newer
+ * observation never overwrites an older one (scheduler benchmarks rely on the
+ * time series).
+ */
+export async function appendHardwareProfile(
+  workerId: string,
+  input: CapabilitiesInput,
+): Promise<AppendedHardwareProfile> {
+  const [row] = await db
+    .insert(hardwareProfiles)
+    .values({
+      workerId,
+      cpuJson: input.cpuJson ?? null,
+      gpuJson: input.gpuJson ?? null,
+      ramTotalMb: input.ramTotalMb ?? null,
+      ramAvailableMb: input.ramAvailableMb ?? null,
+      backendCapabilities: input.backendCapabilities ?? null,
+      benchmarkJson: input.benchmarkJson ?? null,
+    })
+    .returning({
+      id: hardwareProfiles.id,
+      observedAt: hardwareProfiles.observedAt,
+    });
+  if (!row) {
+    throw new WorkerRegistryError(500, 'INTERNAL', 'hardware profile insert failed');
+  }
+  return { hardwareProfileId: row.id, observedAt: row.observedAt };
+}
+
+export interface RejectedAssignment {
+  assignmentId: string;
+  status: 'REJECTED';
+}
+
+/**
+ * Worker-side over-budget rejection. Only assignments currently owned by the
+ * authenticated worker and still in an accept/reject window may be rejected;
+ * the Redis lease is cleared so the scheduler can replan immediately.
+ */
+export async function rejectAssignment(
+  workerId: string,
+  assignmentId: string,
+  reason: string,
+): Promise<RejectedAssignment> {
+  const [updated] = await db
+    .update(jobAssignments)
+    .set({
+      status: 'REJECTED',
+      failureCode: reason,
+      releasedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(jobAssignments.id, assignmentId),
+        eq(jobAssignments.workerId, workerId),
+        inArray(jobAssignments.status, [...REJECTABLE_ASSIGNMENT_STATUSES]),
+      ),
+    )
+    .returning({ id: jobAssignments.id });
+
+  if (!updated) {
+    const [existing] = await db
+      .select({ id: jobAssignments.id })
+      .from(jobAssignments)
+      .where(
+        and(
+          eq(jobAssignments.id, assignmentId),
+          eq(jobAssignments.workerId, workerId),
+        ),
+      )
+      .limit(1);
+    if (!existing) {
+      throw new WorkerRegistryError(404, 'NOT_FOUND', 'assignment not found');
+    }
+    throw new WorkerRegistryError(
+      409,
+      'ASSIGNMENT_NOT_REJECTABLE',
+      'assignment is no longer rejectable',
+    );
+  }
+
+  // Best-effort: leases are ephemeral and expire in 30s anyway.
+  try {
+    const redis = await getRedis();
+    await redis.del(leaseKey(assignmentId));
+  } catch {
+    // Redis loss must not turn a durable rejection into a 500.
+  }
+
+  return { assignmentId: updated.id, status: 'REJECTED' };
+}

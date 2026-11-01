@@ -16,6 +16,8 @@ declare module 'fastify' {
     apiKey?: ApiKeyRow;
     /** Active worker, set by `authenticateWorker`. */
     worker?: WorkerRow;
+    /** `worker_sessions.id` from the presented session token, if present. */
+    workerSessionId?: string;
   }
 }
 
@@ -107,4 +109,7 @@ export async function authenticateWorker(
   }
 
   request.worker = worker;
+  if (typeof payload.sid === 'string' && payload.sid.length > 0) {
+    request.workerSessionId = payload.sid;
+  }
 }
