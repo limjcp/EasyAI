@@ -4,13 +4,21 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authenticateUser } from '../auth/middleware.js';
 import { formatChunk, formatDone, formatError } from '../gateway/sse.js';
+import { writePromptHold } from '../jobs/promptHold.js';
 import {
   JobError,
+  executeJob,
   requestCancellation,
   runChatCompletion,
   streamChatCompletion,
+  submitJob,
   type ChatCompletionInput,
+  type JobDeps,
+  type JobOutcome,
 } from '../jobs/service.js';
+import { StreamTokenExecutor } from '../jobs/tokenStream.js';
+import { getRedis } from '../redis/client.js';
+import { promptHoldKey } from '../redis/keys.js';
 
 /**
  * Public OpenAI-compatible chat gateway (Task 8).
@@ -131,6 +139,71 @@ function exceedsContextLimit(
   return estimateMessageTokens(messages) > CONTEXT_LIMIT_TOKENS;
 }
 
+/**
+ * Opt-in flag for worker-executed jobs. The default stays the in-process mock
+ * (plan scope ruling) until a real model backend exists; Task 5's e2e suite
+ * enables this mode.
+ */
+const WORKER_EXECUTED_ENV = 'WORKER_EXECUTED_JOBS';
+
+/**
+ * Prompt-hold TTL. It must outlive the 120 s job deadline
+ * (`JOB_DEADLINE_MS`); normal completion deletes the hold much earlier, so
+ * this is only the backstop when the gateway dies mid-job.
+ */
+export const PROMPT_HOLD_TTL_SECONDS = 120;
+
+export function workerExecutedJobsEnabled(
+  environment: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return environment[WORKER_EXECUTED_ENV] === 'true';
+}
+
+/**
+ * Best-effort `DEL` of the prompt hold once `executeJob` has settled. The TTL
+ * is the safety net, and a Redis hiccup must not turn a completed job into an
+ * HTTP 500. Prompt text is never logged.
+ */
+async function releasePromptHold(jobId: string): Promise<void> {
+  try {
+    const redis = await getRedis();
+    await redis.del(promptHoldKey(jobId));
+  } catch {
+    // TTL expiry removes the residual key; there is no payload to report.
+  }
+}
+
+/**
+ * Worker-executed variant of `runChatCompletion`/`streamChatCompletion`.
+ *
+ * Ordering is the contract: the prompt hold is written before `executeJob`
+ * starts consuming, because the worker accept endpoint returns
+ * `409 ASSIGNMENT_NOT_READY` without it. Tokens then come from the worker's
+ * per-assignment Redis stream via `StreamTokenExecutor` instead of the
+ * in-process mock, and the hold is deleted in a `finally` once the job
+ * settles.
+ */
+async function executeWorkerJob(
+  input: ChatCompletionInput,
+  deps: JobDeps,
+): Promise<JobOutcome> {
+  const submitted = await submitJob(input, deps);
+  deps.onSubmitted?.(submitted);
+  await writePromptHold(
+    submitted.jobId,
+    submitted.prompt,
+    PROMPT_HOLD_TTL_SECONDS,
+  );
+  try {
+    return await executeJob(submitted, {
+      ...deps,
+      executor: new StreamTokenExecutor(),
+    });
+  } finally {
+    await releasePromptHold(submitted.jobId);
+  }
+}
+
 function toJobInput(
   request: FastifyRequest,
   body: z.infer<typeof chatCompletionSchema>,
@@ -208,7 +281,7 @@ async function streamCompletion(
   };
 
   try {
-    await streamChatCompletion(input, {
+    const deps: JobDeps = {
       onSubmitted: (submitted) => {
         jobId = submitted.jobId;
         completionId = `chatcmpl-${submitted.jobId}`;
@@ -238,7 +311,12 @@ async function streamCompletion(
           }
         }
       },
-    });
+    };
+    if (workerExecutedJobsEnabled()) {
+      await executeWorkerJob(input, deps);
+    } else {
+      await streamChatCompletion(input, deps);
+    }
     if (raw && !clientGone) {
       await writeSse(raw, formatDone());
     }
@@ -312,7 +390,9 @@ export function registerChatRoutes(app: FastifyInstance): void {
           }
 
           try {
-            const result = await runChatCompletion(input);
+            const result = workerExecutedJobsEnabled()
+              ? await executeWorkerJob(input, {})
+              : await runChatCompletion(input);
             return reply.code(200).send({
               id: `chatcmpl-${result.jobId}`,
               object: 'chat.completion',

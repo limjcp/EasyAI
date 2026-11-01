@@ -1,0 +1,494 @@
+import { randomUUID } from 'node:crypto';
+import { desc, eq } from 'drizzle-orm';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { afterAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { mintSessionToken } from '../src/auth/workerAuth.js';
+import { closeDb, db } from '../src/db/client.js';
+import {
+  creditAccounts,
+  creditTransactions,
+  executionPlans,
+  inferenceJobs,
+  jobAssignments,
+  jobMetrics,
+  models,
+} from '../src/db/schema.js';
+import { readPromptHold } from '../src/jobs/promptHold.js';
+import { buildPrompt } from '../src/jobs/service.js';
+import { registerChatRoutes } from '../src/routes/chat.js';
+import { closeRedis, getRedis } from '../src/redis/client.js';
+import { promptHoldKey, tokensKey } from '../src/redis/keys.js';
+import {
+  createJobsScenario,
+  type JobsScenario,
+} from './helpers/jobsScenario.js';
+
+/**
+ * Gateway worker-executed mode (worker-execution plan, Task 3).
+ *
+ * With `WORKER_EXECUTED_JOBS=true` the chat route must stage the prompt in the
+ * ephemeral Redis hold and stream tokens through `StreamTokenExecutor`, so a
+ * real worker can drive the job over the worker HTTP endpoints. These tests act
+ * as that worker: poll, accept, post chunks, complete. The final test scans
+ * Postgres and the captured application logs for the prompt marker.
+ */
+
+const env = process.env;
+const WORKER_MODE_ENV = 'WORKER_EXECUTED_JOBS';
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface AcceptedAssignment {
+  assignmentId: string;
+  jobId: string;
+  prompt: string;
+}
+
+interface FakeWorkerOutcome {
+  accepted: boolean;
+  acceptedPrompt: string | null;
+  chunksPosted: number;
+  completed: boolean;
+}
+
+interface AssignmentSummary {
+  assignmentId: string;
+  jobId: string;
+}
+
+/**
+ * Minimal worker: poll for the scenario's assignment, retry accept until the
+ * gateway has written the hold, wait for the job to be STREAMING (so
+ * `prepareExecution` has already snapshotted the assignment rows), then post
+ * one chunk per request and complete.
+ */
+async function runFakeWorker(
+  app: FastifyInstance,
+  sessionToken: string,
+  chunks: string[],
+  options: {
+    pollMs?: number;
+    acceptRetryMs?: number;
+    streamingWaitMs?: number;
+  } = {},
+): Promise<FakeWorkerOutcome> {
+  const headers = { authorization: `Bearer ${sessionToken}` };
+  const outcome: FakeWorkerOutcome = {
+    accepted: false,
+    acceptedPrompt: null,
+    chunksPosted: 0,
+    completed: false,
+  };
+
+  const pollDeadline = Date.now() + (options.pollMs ?? 5_000);
+  let assignment: AssignmentSummary | null = null;
+  while (!assignment && Date.now() < pollDeadline) {
+    const poll = await app.inject({
+      method: 'GET',
+      url: '/v1/worker/assignments',
+      headers,
+    });
+    if (poll.statusCode !== 200) {
+      throw new Error(`worker poll failed with ${poll.statusCode}`);
+    }
+    const body = poll.json() as { assignments: AssignmentSummary[] };
+    assignment = body.assignments[0] ?? null;
+    if (!assignment) {
+      await sleep(20);
+    }
+  }
+  if (!assignment) {
+    return outcome;
+  }
+
+  const acceptDeadline = Date.now() + (options.acceptRetryMs ?? 2_000);
+  let accepted: AcceptedAssignment | null = null;
+  while (!accepted && Date.now() < acceptDeadline) {
+    const response = await app.inject({
+      method: 'POST',
+      url: `/v1/worker/assignments/${assignment.assignmentId}/accept`,
+      headers,
+    });
+    if (response.statusCode === 200) {
+      accepted = response.json() as AcceptedAssignment;
+      break;
+    }
+    // 409 ASSIGNMENT_NOT_READY covers the submit -> hold-write window and any
+    // lost race with a competing accept.
+    if (response.statusCode !== 409) {
+      throw new Error(`worker accept failed with ${response.statusCode}`);
+    }
+    await sleep(20);
+  }
+  if (!accepted) {
+    return outcome;
+  }
+  outcome.accepted = true;
+  outcome.acceptedPrompt = accepted.prompt;
+
+  const streaming = await waitForStreaming(
+    accepted.jobId,
+    options.streamingWaitMs ?? 3_000,
+  );
+  if (!streaming) {
+    return outcome;
+  }
+
+  for (const [index, token] of chunks.entries()) {
+    const response = await app.inject({
+      method: 'POST',
+      url: `/v1/worker/assignments/${accepted.assignmentId}/tokens`,
+      headers,
+      payload: { chunks: [{ token, index }] },
+    });
+    if (response.statusCode !== 200) {
+      throw new Error(`worker token post failed with ${response.statusCode}`);
+    }
+    outcome.chunksPosted += 1;
+  }
+
+  const complete = await app.inject({
+    method: 'POST',
+    url: `/v1/worker/assignments/${accepted.assignmentId}/complete`,
+    headers,
+  });
+  if (complete.statusCode !== 200) {
+    throw new Error(`worker complete failed with ${complete.statusCode}`);
+  }
+  outcome.completed = true;
+  return outcome;
+}
+
+async function jobStatus(jobId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ status: inferenceJobs.status })
+    .from(inferenceJobs)
+    .where(eq(inferenceJobs.id, jobId))
+    .limit(1);
+  return row?.status ?? null;
+}
+
+/** Latest job for the scenario; SSE responses do not carry the `jobId` field. */
+async function latestJobId(scenario: JobsScenario): Promise<string> {
+  const [row] = await db
+    .select({ id: inferenceJobs.id })
+    .from(inferenceJobs)
+    .where(eq(inferenceJobs.userId, scenario.userId))
+    .orderBy(desc(inferenceJobs.createdAt))
+    .limit(1);
+  if (!row) {
+    throw new Error('expected the chat request to create a job');
+  }
+  return row.id;
+}
+
+/** Wait until `executeJob` has transitioned the job to STREAMING. */
+async function waitForStreaming(
+  jobId: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const status = await jobStatus(jobId);
+    if (status === 'STREAMING' || status === 'COMPLETED') {
+      return true;
+    }
+    if (status === 'FAILED' || status === 'CANCELLED') {
+      return false;
+    }
+    await sleep(10);
+  }
+  return false;
+}
+
+interface ChatRunResult {
+  statusCode: number;
+  contentType: string;
+  body: string;
+  json: Record<string, unknown>;
+  worker: FakeWorkerOutcome;
+  jobId: string | null;
+}
+
+async function runWorkerModeChat(input: {
+  chatApp: FastifyInstance;
+  workerApp: FastifyInstance;
+  scenario: JobsScenario;
+  promptText: string;
+  chunks: string[];
+  stream?: boolean;
+}): Promise<ChatRunResult> {
+  const { chatApp, workerApp, scenario, promptText, chunks } = input;
+  const sessionToken = await mintSessionToken(scenario.workerIds[0]!);
+
+  // Start the chat request first, then act as the worker while it waits on the
+  // token stream. Both run against the same DB/Redis, so the app instances are
+  // interchangeable.
+  const chatRequest = chatApp.inject({
+    method: 'POST',
+    url: '/v1/chat/completions',
+    headers: { authorization: `Bearer ${scenario.apiKeySecret}` },
+    payload: {
+      model: scenario.modelKey,
+      messages: [{ role: 'user', content: promptText }],
+      max_tokens: 64,
+      stream: input.stream ?? false,
+    },
+  });
+  const worker = await runFakeWorker(workerApp, sessionToken, chunks);
+  const response = await chatRequest;
+
+  const contentType = String(response.headers['content-type'] ?? '');
+  const json = contentType.includes('application/json')
+    ? (response.json() as Record<string, unknown>)
+    : {};
+  return {
+    statusCode: response.statusCode,
+    contentType,
+    body: response.body,
+    json,
+    worker,
+    jobId: typeof json.jobId === 'string' ? json.jobId : null,
+  };
+}
+
+/** Remove the per-job Redis artifacts the jobs service does not clean up. */
+async function cleanupRedis(jobId: string | null): Promise<void> {
+  const redis = await getRedis();
+  if (jobId) {
+    await redis.del(promptHoldKey(jobId));
+    const assignments = await db
+      .select({ id: jobAssignments.id })
+      .from(jobAssignments)
+      .where(eq(jobAssignments.jobId, jobId));
+    await Promise.all(
+      assignments.map((assignment) => redis.del(tokensKey(assignment.id))),
+    );
+  }
+}
+
+/** JSON snapshot of every row a completed job can touch, for the privacy scan. */
+async function jobRowsAsText(
+  scenario: JobsScenario,
+  jobId: string,
+): Promise<string> {
+  const [job] = await db
+    .select()
+    .from(inferenceJobs)
+    .where(eq(inferenceJobs.id, jobId));
+  const assignments = await db
+    .select()
+    .from(jobAssignments)
+    .where(eq(jobAssignments.jobId, jobId));
+  const metrics = await db
+    .select()
+    .from(jobMetrics)
+    .where(eq(jobMetrics.jobId, jobId));
+  const transactions = await db
+    .select()
+    .from(creditTransactions)
+    .where(eq(creditTransactions.accountId, scenario.accountId));
+  const [account] = await db
+    .select()
+    .from(creditAccounts)
+    .where(eq(creditAccounts.id, scenario.accountId));
+  const [plan] = await db
+    .select()
+    .from(executionPlans)
+    .where(eq(executionPlans.id, scenario.planId));
+  const [model] = await db
+    .select()
+    .from(models)
+    .where(eq(models.id, scenario.modelId));
+  return JSON.stringify({
+    job,
+    assignments,
+    metrics,
+    transactions,
+    account,
+    plan,
+    model,
+  });
+}
+
+afterAll(async () => {
+  delete env[WORKER_MODE_ENV];
+  try {
+    await closeRedis();
+    await closeDb();
+  } catch {
+    // Nothing to close when the suite failed before opening a connection.
+  }
+});
+
+describe('gateway worker-executed mode', () => {
+  it('completes a chat request from worker HTTP chunks', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    const promptText = `hold-only prompt ${randomUUID()}`;
+    let jobId: string | null = null;
+    try {
+      const result = await runWorkerModeChat({
+        chatApp: app,
+        workerApp: app,
+        scenario,
+        promptText,
+        chunks: ['Hello', 'worker'],
+      });
+      jobId = result.jobId;
+
+      expect(result.statusCode).toBe(200);
+      expect(result.json.status).toBe('completed');
+      expect(result.json.output).toBe('Hello worker');
+      expect(result.json.choices).toMatchObject([
+        { message: { role: 'assistant', content: 'Hello worker' } },
+      ]);
+      expect(result.json.usage).toMatchObject({ completion_tokens: 2 });
+
+      expect(result.worker.accepted).toBe(true);
+      expect(result.worker.chunksPosted).toBe(2);
+      expect(result.worker.completed).toBe(true);
+      // The accept response carries the exact gateway-built prompt.
+      expect(result.worker.acceptedPrompt).toBe(
+        buildPrompt([{ role: 'user', content: promptText }]),
+      );
+
+      expect(jobId).toEqual(expect.any(String));
+      const [job] = await db
+        .select()
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.id, jobId!));
+      expect(job?.status).toBe('COMPLETED');
+
+      const assignments = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.jobId, jobId!));
+      expect(assignments.map((row) => row.status)).toEqual(['COMPLETED']);
+
+      // The hold must not survive the settled job: TTL is only the backstop.
+      expect(await readPromptHold(jobId!)).toBeNull();
+    } finally {
+      await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+
+  it('streams worker chunks as SSE when stream=true', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    let jobId: string | null = null;
+    try {
+      const result = await runWorkerModeChat({
+        chatApp: app,
+        workerApp: app,
+        scenario,
+        promptText: `streamed prompt ${randomUUID()}`,
+        chunks: ['streamed', 'from', 'worker'],
+        stream: true,
+      });
+      // SSE responses carry no `jobId` body field; resolve it durably.
+      jobId = await latestJobId(scenario);
+
+      expect(result.statusCode).toBe(200);
+      expect(result.contentType).toMatch(/text\/event-stream/);
+      const events = result.body
+        .split('\n\n')
+        .map((event) => event.trim())
+        .filter((event) => event.length > 0);
+      expect(events.at(-1)).toBe('data: [DONE]');
+
+      const chunks = events.slice(0, -1).map((event) => {
+        expect(event.startsWith('data: ')).toBe(true);
+        return JSON.parse(event.slice('data: '.length)) as {
+          id: string;
+          object: string;
+          choices: Array<{ delta: { content: string } }>;
+        };
+      });
+      expect(chunks).toHaveLength(3);
+      expect(chunks.map((chunk) => chunk.choices[0]?.delta.content)).toEqual([
+        'streamed',
+        'from',
+        'worker',
+      ]);
+      expect(chunks.map((chunk) => chunk.id)).toEqual([
+        `chatcmpl-${jobId}`,
+        `chatcmpl-${jobId}`,
+        `chatcmpl-${jobId}`,
+      ]);
+      expect(result.worker.completed).toBe(true);
+      expect(await jobStatus(jobId)).toBe('COMPLETED');
+      expect(await readPromptHold(jobId)).toBeNull();
+    } finally {
+      await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+
+  it('never writes the prompt to Postgres or the logs', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+
+    // A dedicated chat app with a capturing logger: the built-in app logs to
+    // stdout, which the test cannot inspect reliably on every platform.
+    const logLines: string[] = [];
+    const chatApp = Fastify({
+      logger: {
+        level: 'info',
+        stream: { write: (line: string) => logLines.push(line) },
+      },
+    });
+    registerChatRoutes(chatApp);
+    const workerApp = buildApp();
+    const marker = `hold-only-${randomUUID()}`;
+    const promptText = `${marker} must never be durable`;
+    let jobId: string | null = null;
+    try {
+      const result = await runWorkerModeChat({
+        chatApp,
+        workerApp,
+        scenario,
+        promptText,
+        chunks: ['classified', 'payload'],
+      });
+      jobId = result.jobId;
+
+      // Prove the worker path ran before trusting the absence assertions.
+      expect(result.statusCode).toBe(200);
+      expect(result.json.output).toBe('classified payload');
+      expect(result.worker.accepted).toBe(true);
+      expect(result.worker.acceptedPrompt).toContain(marker);
+      expect(result.worker.completed).toBe(true);
+      expect(jobId).toEqual(expect.any(String));
+
+      const durable = await jobRowsAsText(scenario, jobId!);
+      expect(durable.length).toBeGreaterThan(0);
+      expect(durable).not.toContain(marker);
+      expect(durable).not.toContain(promptText);
+
+      const logs = logLines.join('');
+      // A silent logger would make the absence check vacuous.
+      expect(logs.length).toBeGreaterThan(0);
+      expect(logs).not.toContain(marker);
+      expect(logs).not.toContain(promptText);
+
+      expect(await readPromptHold(jobId!)).toBeNull();
+    } finally {
+      await cleanupRedis(jobId);
+      await workerApp.close();
+      await chatApp.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+});
