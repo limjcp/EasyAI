@@ -22,7 +22,7 @@ export function mountEnroll(controller: Controller): void {
     const saved = controller.policy !== null;
     already.hidden = !saved;
     already.textContent = saved
-      ? 'This computer already has saved limits. Enrolling again links it as a new device; the previous device stays in your EasyAI account until you remove it there.'
+      ? 'This computer already has saved limits. Enrolling again links it as a new device; the previous device entry stays until you choose Revoke in the app.'
       : '';
   };
 
