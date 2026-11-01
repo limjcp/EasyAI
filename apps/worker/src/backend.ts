@@ -1,0 +1,288 @@
+import { spawn } from 'node:child_process';
+
+/**
+ * Inference backends (worker-execution plan, Task 4).
+ *
+ * A backend is a token source only: it never talks to the control plane, never
+ * persists output, and never logs prompt or token text. `CannedBackend` is the
+ * deterministic fixture used until real model weights land; `SubprocessBackend`
+ * is the seam where those weights will plug in.
+ */
+
+export interface TokenChunk {
+  token: string;
+  index: number;
+}
+
+export interface GenerateOptions {
+  maxTokens: number;
+  /** Aborted on shutdown; backends must stop as soon as practical. */
+  signal: AbortSignal;
+}
+
+export type TokenSink = (chunk: TokenChunk) => void;
+
+export interface InferenceBackend {
+  generate(
+    prompt: string,
+    opts: GenerateOptions,
+    onToken: TokenSink,
+  ): Promise<void>;
+}
+
+/**
+ * Exactly the words of `MOCK_TOKENS` in
+ * `apps/server/src/jobs/mockExecutor.ts`, in order. The worker package cannot
+ * import server internals, so the list is duplicated deliberately and verified
+ * by `tests/loop.test.ts`; the server file is the source of truth for changes.
+ */
+export const CANNED_TOKENS = [
+  'Hello',
+  'from',
+  'the',
+  'mock',
+  'executor',
+] as const;
+
+function abortError(): Error {
+  const error = new Error('generation aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'AbortError' ||
+      (error as { code?: unknown }).code === 'ABORT_ERR')
+  );
+}
+
+/** Deterministic backend used for development, tests and the e2e fixture. */
+export class CannedBackend implements InferenceBackend {
+  private readonly tokens: readonly string[];
+
+  constructor(tokens: readonly string[] = CANNED_TOKENS) {
+    this.tokens = tokens;
+  }
+
+  async generate(
+    _prompt: string,
+    { maxTokens, signal }: GenerateOptions,
+    onToken: TokenSink,
+  ): Promise<void> {
+    const requested = Number.isFinite(maxTokens)
+      ? Math.max(0, Math.trunc(maxTokens))
+      : 0;
+    const limit = Math.min(this.tokens.length, requested);
+    for (let index = 0; index < limit; index += 1) {
+      if (signal.aborted) {
+        throw abortError();
+      }
+      onToken({ token: this.tokens[index]!, index });
+    }
+  }
+}
+
+/**
+ * Splits `BACKEND_CMD` into argv without a shell. Quoted segments survive
+ * (`"C:\Program Files\node.exe" script.mjs`); backslashes are literal path
+ * separators, never escapes, because this runs on Windows too.
+ */
+export function splitCommand(command: string): {
+  file: string;
+  args: string[];
+} {
+  const parts: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+
+  for (const char of command) {
+    if (quote !== null) {
+      if (char === quote) {
+        quote = null;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+    } else if (/\s/.test(char)) {
+      if (current.length > 0) {
+        parts.push(current);
+        current = '';
+      }
+    } else {
+      current += char;
+    }
+  }
+
+  if (quote !== null) {
+    throw new Error('BACKEND_CMD has an unterminated quote');
+  }
+  if (current.length > 0) {
+    parts.push(current);
+  }
+  if (parts.length === 0) {
+    throw new Error('BACKEND_CMD is empty');
+  }
+  return { file: parts[0]!, args: parts.slice(1) };
+}
+
+function parseChunk(line: string, lineNumber: number): TokenChunk {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    // The line may contain prompt/token text: report the position only.
+    throw new Error(`backend emitted invalid NDJSON at line ${lineNumber}`);
+  }
+  if (parsed === null || typeof parsed !== 'object') {
+    throw new Error(`backend emitted an invalid token chunk at line ${lineNumber}`);
+  }
+  const { token, index } = parsed as { token?: unknown; index?: unknown };
+  if (
+    typeof token !== 'string' ||
+    typeof index !== 'number' ||
+    !Number.isSafeInteger(index) ||
+    index < 0
+  ) {
+    throw new Error(`backend emitted an invalid token chunk at line ${lineNumber}`);
+  }
+  return { token, index };
+}
+
+/**
+ * Spawns `BACKEND_CMD` per generation. The prompt is written to the child's
+ * stdin as one JSON line (`{prompt, maxTokens}`) so it never appears in the
+ * process argv or environment; the child emits NDJSON `{token,index}` lines on
+ * stdout. Abort kills the child process.
+ */
+export class SubprocessBackend implements InferenceBackend {
+  private readonly command: string;
+
+  constructor(command: string) {
+    if (command.trim().length === 0) {
+      throw new TypeError('SubprocessBackend requires a command');
+    }
+    this.command = command;
+  }
+
+  generate(
+    prompt: string,
+    { maxTokens, signal }: GenerateOptions,
+    onToken: TokenSink,
+  ): Promise<void> {
+    if (signal.aborted) {
+      return Promise.reject(abortError());
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let buffer = '';
+      let lineNumber = 0;
+
+      const { file, args } = splitCommand(this.command);
+      const child = spawn(file, args, {
+        stdio: ['pipe', 'pipe', 'inherit'],
+        windowsHide: true,
+      });
+
+      const finish = (error?: Error): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      };
+
+      const fail = (error: Error): void => {
+        child.kill();
+        finish(error);
+      };
+
+      function onAbort(): void {
+        child.kill();
+        finish(abortError());
+      }
+
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      child.on('error', (error) => {
+        finish(new Error(`backend process failed to start: ${error.message}`));
+      });
+
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk: string) => {
+        if (settled) {
+          return;
+        }
+        buffer += chunk;
+        let newline = buffer.indexOf('\n');
+        while (newline !== -1) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf('\n');
+          if (line.length === 0) {
+            continue;
+          }
+          lineNumber += 1;
+          try {
+            onToken(parseChunk(line, lineNumber));
+          } catch (error) {
+            fail(
+              error instanceof Error
+                ? error
+                : new Error('backend token handling failed'),
+            );
+            return;
+          }
+          if (settled) {
+            return;
+          }
+        }
+      });
+
+      child.on('close', (code, signalName) => {
+        if (settled) {
+          return;
+        }
+        const trailing = buffer.trim();
+        if (trailing.length > 0) {
+          lineNumber += 1;
+          try {
+            onToken(parseChunk(trailing, lineNumber));
+          } catch (error) {
+            fail(
+              error instanceof Error
+                ? error
+                : new Error('backend token handling failed'),
+            );
+            return;
+          }
+        }
+        if (code === 0) {
+          finish();
+          return;
+        }
+        finish(
+          new Error(
+            `backend exited with code ${code === null ? 'null' : String(code)}${
+              signalName ? ` (${signalName})` : ''
+            }`,
+          ),
+        );
+      });
+
+      // The child may exit without reading stdin; EPIPE is not a worker error.
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(`${JSON.stringify({ prompt, maxTokens })}\n`);
+    });
+  }
+}

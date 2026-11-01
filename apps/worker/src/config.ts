@@ -1,0 +1,80 @@
+import { homedir } from 'node:os';
+import path from 'node:path';
+
+/**
+ * Worker runtime configuration (worker-execution plan, Task 4).
+ *
+ * Everything here is operator-supplied environment. Secrets (the enroll token)
+ * are read once at startup and deliberately never logged.
+ */
+
+export type BackendKind = 'canned' | 'subprocess';
+
+export interface WorkerConfig {
+  /** Control-plane origin, e.g. `http://localhost:3000` (no trailing slash). */
+  controlPlaneUrl: string;
+  /** Single-use enrollment token (`seed-enroll-*` outside production). */
+  enrollToken: string;
+  /** JSON file holding this device's Ed25519 keypair. */
+  deviceKeyPath: string;
+  /** `canned` (deterministic fixture) or `subprocess` (real-model seam). */
+  backend: BackendKind;
+  /** Command the subprocess backend spawns; required for `subprocess`. */
+  backendCmd?: string;
+}
+
+export const DEFAULT_CONTROL_PLANE_URL = 'http://localhost:3000';
+export const DEFAULT_DEVICE_KEY_PATH = path.join(
+  homedir(),
+  '.easyai',
+  'device-key.json',
+);
+
+const BACKENDS: readonly BackendKind[] = ['canned', 'subprocess'];
+
+function readControlPlaneUrl(env: NodeJS.ProcessEnv): string {
+  const raw = env.CONTROL_PLANE_URL?.trim() || DEFAULT_CONTROL_PLANE_URL;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('CONTROL_PLANE_URL must be an absolute http(s) URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('CONTROL_PLANE_URL must use http or https');
+  }
+  return raw.replace(/\/+$/, '');
+}
+
+/**
+ * Loads and validates worker configuration. `ENROLL_TOKEN` is required: a
+ * worker that cannot enroll should fail before it starts a loop, not after.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
+  const enrollToken = env.ENROLL_TOKEN?.trim();
+  if (!enrollToken) {
+    throw new Error('ENROLL_TOKEN is required');
+  }
+
+  const backend = (env.BACKEND?.trim() || 'canned') as BackendKind;
+  if (!BACKENDS.includes(backend)) {
+    throw new Error(`BACKEND must be one of: ${BACKENDS.join(', ')}`);
+  }
+
+  const backendCmd = env.BACKEND_CMD?.trim() || undefined;
+  if (backend === 'subprocess' && !backendCmd) {
+    throw new Error('BACKEND_CMD is required when BACKEND=subprocess');
+  }
+
+  const deviceKeyPath = path.resolve(
+    env.DEVICE_KEY_PATH?.trim() || DEFAULT_DEVICE_KEY_PATH,
+  );
+
+  return {
+    controlPlaneUrl: readControlPlaneUrl(env),
+    enrollToken,
+    deviceKeyPath,
+    backend,
+    ...(backendCmd === undefined ? {} : { backendCmd }),
+  };
+}
