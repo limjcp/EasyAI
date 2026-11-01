@@ -300,13 +300,47 @@ function contextFrom(model: ModelRow, plan: PlanRow): JobContext {
   };
 }
 
-async function loadJobContextForModel(modelKey: string): Promise<JobContext> {
-  const [model] = await db
+/**
+ * Public model references accept either `modelKey` (`m27`) or the
+ * revision-qualified `modelKey/revision` form (`m27/r1`). An exact key match
+ * wins, so a model key containing a slash is never accidentally re-parsed.
+ */
+async function findActiveModel(
+  reference: string,
+): Promise<ModelRow | undefined> {
+  const [exact] = await db
     .select()
     .from(models)
-    .where(and(eq(models.modelKey, modelKey), eq(models.status, 'active')))
+    .where(and(eq(models.modelKey, reference), eq(models.status, 'active')))
     .orderBy(desc(models.createdAt))
     .limit(1);
+  if (exact) {
+    return exact;
+  }
+
+  const slash = reference.lastIndexOf('/');
+  if (slash <= 0 || slash === reference.length - 1) {
+    return undefined;
+  }
+  const [qualified] = await db
+    .select()
+    .from(models)
+    .where(
+      and(
+        eq(models.modelKey, reference.slice(0, slash)),
+        eq(models.revision, reference.slice(slash + 1)),
+        eq(models.status, 'active'),
+      ),
+    )
+    .orderBy(desc(models.createdAt))
+    .limit(1);
+  return qualified;
+}
+
+async function loadJobContextForModel(
+  modelReference: string,
+): Promise<JobContext> {
+  const model = await findActiveModel(modelReference);
   if (!model) {
     throw new JobError(400, 'VALIDATION_FAILED', 'unknown model');
   }
