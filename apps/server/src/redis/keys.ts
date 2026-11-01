@@ -34,3 +34,13 @@ export function cancelKey(jobId: string): string {
 export function tokensKey(assignmentId: string): string {
   return `job:tokens:${assignmentId}`;
 }
+
+/**
+ * Ephemeral hold for the one prompt a worker needs at accept time. The value
+ * is the prompt text itself: it is execution payload, is never logged, and is
+ * never persisted to Postgres. The gateway write path (Task 3) sets it after
+ * submission and deletes it when the job settles.
+ */
+export function promptHoldKey(jobId: string): string {
+  return `job:prompt:${jobId}`;
+}

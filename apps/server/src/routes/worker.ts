@@ -1,19 +1,27 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ZodError, z } from 'zod';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import { authenticateWorker } from '../auth/middleware.js';
 import {
   PROTOCOL_VERSION,
-  WorkerRegistryError,
   appendHardwareProfile,
-  isProtocolCompatible,
   recordHeartbeat,
   refreshWorkerSession,
   registerWorker,
   rejectAssignment,
 } from '../workers/registry.js';
 import { HEARTBEAT_TTL_SECONDS } from '../redis/keys.js';
-
-const requestIdField = z.string().min(1).max(256).optional();
+import {
+  assignmentParamsSchema,
+  correlationId,
+  handleRouteError,
+  headerValue,
+  parse,
+  rejectIncompatibleProtocol,
+  requestIdField,
+  requireWorker,
+  sendError,
+} from './workerHttp.js';
+import { registerWorkerExecRoutes } from './workerExec.js';
 
 const registerSchema = z
   .object({
@@ -60,125 +68,6 @@ const rejectSchema = z
     requestId: requestIdField,
   })
   .passthrough();
-
-const assignmentParamsSchema = z.object({
-  id: z.string().uuid(),
-});
-
-function headerValue(
-  request: FastifyRequest,
-  name: string,
-): string | undefined {
-  const raw = request.headers[name];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function bodyRecord(request: FastifyRequest): Record<string, unknown> | null {
-  const body = request.body;
-  if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
-    return body as Record<string, unknown>;
-  }
-  return null;
-}
-
-function bodyRequestId(request: FastifyRequest): string | undefined {
-  const value = bodyRecord(request)?.requestId;
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-function bodyProtocolVersion(request: FastifyRequest): string | undefined {
-  const body = bodyRecord(request);
-  const value = body?.protocolVersion ?? body?.protocol_version;
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:/+=@-]{1,256}$/;
-
-/** Correlation ID: explicit header, body field, or Fastify's generated id. */
-function correlationId(request: FastifyRequest): string {
-  const candidate =
-    headerValue(request, 'x-request-id') ?? bodyRequestId(request);
-  // Never reflect arbitrary bytes into a response header.
-  if (candidate !== undefined && REQUEST_ID_PATTERN.test(candidate)) {
-    return candidate;
-  }
-  return request.id;
-}
-
-function sendError(
-  reply: FastifyReply,
-  statusCode: number,
-  code: string,
-): FastifyReply {
-  return reply.code(statusCode).send({ error: { code } });
-}
-
-/**
- * Downgrade protection for every worker route except registration (which
- * requires its version in the body). A missing version is accepted for
- * backward-compatible session traffic; a present, mismatched version is not.
- */
-function rejectIncompatibleProtocol(
-  request: FastifyRequest,
-  reply: FastifyReply,
-): boolean {
-  const version =
-    headerValue(request, 'x-protocol-version') ??
-    bodyProtocolVersion(request) ??
-    headerValue(request, 'protocol-version');
-  if (version !== undefined && !isProtocolCompatible(version)) {
-    sendError(reply, 410, 'PROTOCOL_INCOMPATIBLE');
-    return true;
-  }
-  return false;
-}
-
-function parse<T>(
-  schema: z.ZodType<T>,
-  value: unknown,
-  reply: FastifyReply,
-): T | null {
-  const result = schema.safeParse(value ?? {});
-  if (!result.success) {
-    sendError(reply, 400, 'VALIDATION_FAILED');
-    return null;
-  }
-  return result.data;
-}
-
-function handleRouteError(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  error: unknown,
-): FastifyReply {
-  if (error instanceof WorkerRegistryError) {
-    if (error.statusCode >= 500) {
-      request.log.error({ err: error }, 'worker registry failure');
-    }
-    return sendError(reply, error.statusCode, error.code);
-  }
-  if (error instanceof ZodError) {
-    return sendError(reply, 400, 'VALIDATION_FAILED');
-  }
-  request.log.error({ err: error }, 'worker route failed');
-  return sendError(reply, 500, 'INTERNAL');
-}
-
-function requireWorker(
-  request: FastifyRequest,
-  reply: FastifyReply,
-): request is FastifyRequest & { worker: NonNullable<FastifyRequest['worker']> } {
-  if (!request.worker) {
-    sendError(reply, 401, 'UNAUTHORIZED');
-    return false;
-  }
-  return true;
-}
 
 /**
  * Worker-control routes (`/v1/worker/*`). Every response carries an
@@ -346,4 +235,6 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
     },
     { prefix: '/v1/worker' },
   );
+
+  registerWorkerExecRoutes(app);
 }

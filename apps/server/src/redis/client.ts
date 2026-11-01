@@ -40,6 +40,12 @@ export interface RedisStore {
     lastId: string,
     blockMs: number,
   ): Promise<StreamEntry[] | null>;
+  /**
+   * Last entry of a stream (`XREVRANGE key + - COUNT 1`), or null when the
+   * stream does not exist. Used by the tokens/complete routes to derive the
+   * next contiguous index without replaying the stream.
+   */
+  xLastEntry(key: string): Promise<StreamEntry | null>;
   ping(): Promise<string>;
   close(): Promise<void>;
 }
@@ -191,6 +197,12 @@ class InMemoryRedis implements RedisStore {
     }
   }
 
+  async xLastEntry(key: string): Promise<StreamEntry | null> {
+    const entries = this.streams.get(key) ?? [];
+    const last = entries[entries.length - 1];
+    return last ? { id: last.id, fields: { ...last.fields } } : null;
+  }
+
   async ping(): Promise<string> {
     return 'PONG';
   }
@@ -283,6 +295,19 @@ class IoRedisStore implements RedisStore {
       }
     }
     return entries.length > 0 ? entries : null;
+  }
+
+  async xLastEntry(key: string): Promise<StreamEntry | null> {
+    const reply = await this.client.xrevrange(key, '+', '-', 'COUNT', 1);
+    if (!reply || reply.length === 0) {
+      return null;
+    }
+    const [id, flatFields] = reply[0]!;
+    const fields: Record<string, string> = {};
+    for (let index = 0; index + 1 < flatFields.length; index += 2) {
+      fields[flatFields[index]!] = flatFields[index + 1]!;
+    }
+    return { id, fields };
   }
 
   async ping(): Promise<string> {

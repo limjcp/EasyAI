@@ -1,7 +1,8 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
   hardwareProfiles,
+  inferenceJobs,
   jobAssignments,
   users,
   workerSessions,
@@ -35,6 +36,19 @@ const REJECTABLE_ASSIGNMENT_STATUSES = [
   'ACCEPTED',
   'READY',
 ] as const;
+
+/**
+ * Assignment states the poll endpoint offers to their owning worker. The
+ * current-attempt filter is applied separately via `currentAttemptPredicate`.
+ */
+const CLAIMABLE_ASSIGNMENT_STATUSES = [
+  'ASSIGNED',
+  'ACCEPTED',
+  'READY',
+] as const;
+
+/** Assignment states that may produce token chunks or complete. */
+const EXECUTABLE_ASSIGNMENT_STATUSES = ['ACCEPTED', 'READY'] as const;
 
 export class WorkerRegistryError extends Error {
   constructor(
@@ -498,4 +512,226 @@ export async function rejectAssignment(
   }
 
   return { assignmentId: updated.id, status: 'REJECTED' };
+}
+
+export interface ClaimableAssignment {
+  assignmentId: string;
+  jobId: string;
+  stageIndex: number;
+  attempt: number;
+}
+
+export interface AcceptedAssignment {
+  assignmentId: string;
+  jobId: string;
+  /** `inference_jobs.max_output_tokens`; null when the job did not set one. */
+  maxOutputTokens: number | null;
+}
+
+export interface ExecutableAssignment {
+  assignmentId: string;
+  jobId: string;
+}
+
+export interface CompletedAssignment {
+  assignmentId: string;
+  jobId: string;
+}
+
+/**
+ * Correlated `attempt = current attempt` predicate. `current_assignment` is a
+ * distinct alias so the inner `max()` cannot be read as referencing the row
+ * the UPDATE targets. Older attempts stay in the table for audit but must
+ * never be claimable/executable again.
+ */
+function currentAttemptPredicate() {
+  return sql`${jobAssignments.attempt} = (
+    select max(current_assignment.attempt)
+    from job_assignments current_assignment
+    where current_assignment.job_id = ${jobAssignments.jobId}
+  )`;
+}
+
+/**
+ * 404 when the assignment is not visible to this worker, 409 when it exists
+ * but is in a state that forbids the requested transition. Never echoes
+ * assignment contents.
+ */
+async function throwAssignmentTransitionError(
+  workerId: string,
+  assignmentId: string,
+): Promise<never> {
+  const [existing] = await db
+    .select({ id: jobAssignments.id })
+    .from(jobAssignments)
+    .where(
+      and(
+        eq(jobAssignments.id, assignmentId),
+        eq(jobAssignments.workerId, workerId),
+      ),
+    )
+    .limit(1);
+  if (!existing) {
+    throw new WorkerRegistryError(404, 'NOT_FOUND', 'assignment not found');
+  }
+  throw new WorkerRegistryError(
+    409,
+    'ASSIGNMENT_NOT_READY',
+    'assignment is not ready',
+  );
+}
+
+/**
+ * Poll view: this worker's ASSIGNED/ACCEPTED/READY assignments belonging to
+ * each job's current (highest) replan attempt.
+ */
+export async function listClaimableAssignments(
+  workerId: string,
+): Promise<ClaimableAssignment[]> {
+  const rows = await db
+    .select({
+      assignmentId: jobAssignments.id,
+      jobId: jobAssignments.jobId,
+      stageIndex: jobAssignments.stageIndex,
+      attempt: jobAssignments.attempt,
+    })
+    .from(jobAssignments)
+    .where(
+      and(
+        eq(jobAssignments.workerId, workerId),
+        inArray(jobAssignments.status, [...CLAIMABLE_ASSIGNMENT_STATUSES]),
+      ),
+    )
+    .orderBy(jobAssignments.jobId, jobAssignments.stageIndex);
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const jobIds = [...new Set(rows.map((row) => row.jobId))];
+  const attempts = await db
+    .select({
+      jobId: jobAssignments.jobId,
+      attempt: jobAssignments.attempt,
+    })
+    .from(jobAssignments)
+    .where(inArray(jobAssignments.jobId, jobIds));
+  const currentAttempt = new Map<string, number>();
+  for (const row of attempts) {
+    const seen = currentAttempt.get(row.jobId);
+    if (seen === undefined || row.attempt > seen) {
+      currentAttempt.set(row.jobId, row.attempt);
+    }
+  }
+
+  return rows.filter((row) => row.attempt === currentAttempt.get(row.jobId));
+}
+
+/**
+ * Worker accept. The single conditional UPDATE is the race gate: status must
+ * still be claimable, the row must not have been accepted before
+ * (`accepted_at IS NULL`, which makes a second accept fail closed), and the
+ * attempt must be the job's current one. A worker that loses the race gets
+ * `409 ASSIGNMENT_NOT_READY` (or 404 when the row is not theirs).
+ */
+export async function acceptAssignment(
+  workerId: string,
+  assignmentId: string,
+): Promise<AcceptedAssignment> {
+  const [updated] = await db
+    .update(jobAssignments)
+    .set({ status: 'ACCEPTED', acceptedAt: new Date() })
+    .where(
+      and(
+        eq(jobAssignments.id, assignmentId),
+        eq(jobAssignments.workerId, workerId),
+        inArray(jobAssignments.status, [...CLAIMABLE_ASSIGNMENT_STATUSES]),
+        isNull(jobAssignments.acceptedAt),
+        currentAttemptPredicate(),
+      ),
+    )
+    .returning({ id: jobAssignments.id, jobId: jobAssignments.jobId });
+
+  if (!updated) {
+    return throwAssignmentTransitionError(workerId, assignmentId);
+  }
+
+  const [job] = await db
+    .select({ maxOutputTokens: inferenceJobs.maxOutputTokens })
+    .from(inferenceJobs)
+    .where(eq(inferenceJobs.id, updated.jobId))
+    .limit(1);
+
+  return {
+    assignmentId: updated.id,
+    jobId: updated.jobId,
+    maxOutputTokens: job?.maxOutputTokens ?? null,
+  };
+}
+
+/**
+ * Ownership/state gate shared by the tokens route (registry keeps DB access
+ * out of routes). Does not mutate: index continuity is validated afterwards.
+ */
+export async function requireExecutableAssignment(
+  workerId: string,
+  assignmentId: string,
+): Promise<ExecutableAssignment> {
+  const [row] = await db
+    .select({
+      assignmentId: jobAssignments.id,
+      jobId: jobAssignments.jobId,
+    })
+    .from(jobAssignments)
+    .where(
+      and(
+        eq(jobAssignments.id, assignmentId),
+        eq(jobAssignments.workerId, workerId),
+        inArray(jobAssignments.status, [...EXECUTABLE_ASSIGNMENT_STATUSES]),
+        currentAttemptPredicate(),
+      ),
+    )
+    .limit(1);
+
+  if (!row) {
+    return throwAssignmentTransitionError(workerId, assignmentId);
+  }
+
+  return { assignmentId: row.assignmentId, jobId: row.jobId };
+}
+
+/**
+ * Marks the assignment done. Only an accepted/ready current-attempt row may
+ * complete; repeating the call fails closed with `ASSIGNMENT_NOT_READY`.
+ * The Redis lease is cleared best-effort so the worker can be rescheduled.
+ */
+export async function completeAssignment(
+  workerId: string,
+  assignmentId: string,
+): Promise<CompletedAssignment> {
+  const [updated] = await db
+    .update(jobAssignments)
+    .set({ status: 'COMPLETED', releasedAt: new Date() })
+    .where(
+      and(
+        eq(jobAssignments.id, assignmentId),
+        eq(jobAssignments.workerId, workerId),
+        inArray(jobAssignments.status, [...EXECUTABLE_ASSIGNMENT_STATUSES]),
+        currentAttemptPredicate(),
+      ),
+    )
+    .returning({ id: jobAssignments.id, jobId: jobAssignments.jobId });
+
+  if (!updated) {
+    return throwAssignmentTransitionError(workerId, assignmentId);
+  }
+
+  try {
+    const redis = await getRedis();
+    await redis.del(leaseKey(assignmentId));
+  } catch {
+    // Leases expire in 30s; losing Redis must not fail a durable completion.
+  }
+
+  return { assignmentId: updated.id, jobId: updated.jobId };
 }
