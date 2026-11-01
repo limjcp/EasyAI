@@ -14,7 +14,10 @@ import {
 } from '../src/db/schema.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { hbKey, leaseKey } from '../src/redis/keys.js';
-import { findEligibleWorkers } from '../src/scheduler/eligibility.js';
+import {
+  findEligibleWorkers,
+  stageEligibleWorkers,
+} from '../src/scheduler/eligibility.js';
 import {
   LEASE_TTL_SECONDS,
   ReservationError,
@@ -503,6 +506,134 @@ describe('eligibility', () => {
     await seedFailedAssignments(atThreshold, { recent: 5, old: 0 });
 
     expect(await eligibleIds(modelKey, 1_000)).toEqual([underThreshold]);
+  });
+});
+
+describe('pipeline stage eligibility', () => {
+  async function stageWorkerIds(
+    stage: Parameters<typeof stageEligibleWorkers>[0],
+    modelKey: string,
+  ): Promise<string[]> {
+    const rows = await stageEligibleWorkers(stage, modelKey);
+    return rows.map((row) => row.workerId);
+  }
+
+  it('never matches a single-role worker to an rpc pipeline stage', async () => {
+    const modelKey = uniqueModelKey('pp-role');
+    const singleRole = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        role: 'single',
+        backend: 'ollama',
+      },
+    });
+    await seedHeartbeat(singleRole, { availableVramMb: 30_000 });
+
+    const eligible = await stageWorkerIds(
+      { workerGroup: 'rpc', backend: 'rpc', requiredVramMb: 1_000 },
+      modelKey,
+    );
+
+    expect(eligible).not.toContain(singleRole);
+    expect(eligible).toEqual([]);
+  });
+
+  it('requires matching backend and llamacpp build for a pipeline stage', async () => {
+    const modelKey = uniqueModelKey('pp-build');
+    const matching = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+      },
+    });
+    const staleBuild = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11900',
+      },
+    });
+    const wrongBackend = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        role: 'rpc',
+        backend: 'llamacpp',
+        llamacppBuild: 'b11960',
+      },
+    });
+    const missingBuild = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        role: 'rpc',
+        backend: 'rpc',
+      },
+    });
+    for (const workerId of [matching, staleBuild, wrongBackend, missingBuild]) {
+      await seedHeartbeat(workerId, { availableVramMb: 30_000 });
+    }
+
+    const eligible = await stageWorkerIds(
+      {
+        workerGroup: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        requiredVramMb: 1_000,
+      },
+      modelKey,
+    );
+
+    expect(eligible).toEqual([matching]);
+  });
+
+  it('applies the 1.15 VRAM margin to the stage requirement', async () => {
+    const modelKey = uniqueModelKey('pp-vram');
+    const justEnough = await insertWorker({
+      capabilities: { models: [modelKey], role: 'rpc', backend: 'rpc' },
+    });
+    const justShort = await insertWorker({
+      capabilities: { models: [modelKey], role: 'rpc', backend: 'rpc' },
+    });
+    const farShort = await insertWorker({
+      capabilities: { models: [modelKey], role: 'rpc', backend: 'rpc' },
+    });
+    await seedHeartbeat(justEnough, { availableVramMb: 9_200 });
+    await seedHeartbeat(justShort, { availableVramMb: 9_199 });
+    await seedHeartbeat(farShort, { availableVramMb: 7_000 });
+
+    const eligible = await stageWorkerIds(
+      { workerGroup: 'rpc', backend: 'rpc', requiredVramMb: 8_000 },
+      modelKey,
+    );
+
+    expect(eligible).toEqual([justEnough]);
+  });
+
+  it('fails closed when a pipeline stage omits its role or backend', async () => {
+    const modelKey = uniqueModelKey('pp-missing');
+    const workerId = await insertWorker({
+      capabilities: { models: [modelKey], role: 'rpc', backend: 'rpc' },
+    });
+    await seedHeartbeat(workerId, { availableVramMb: 30_000 });
+
+    expect(
+      await stageWorkerIds(
+        { workerGroup: '', backend: 'rpc', requiredVramMb: 1_000 },
+        modelKey,
+      ),
+    ).toEqual([]);
+    expect(
+      await stageWorkerIds(
+        {
+          workerGroup: 'rpc',
+          backend: '',
+          requiredVramMb: 1_000,
+        },
+        modelKey,
+      ),
+    ).toEqual([]);
   });
 });
 

@@ -38,6 +38,22 @@ export interface PlanRequest {
   requireRamMb?: number;
 }
 
+/**
+ * One pipeline-parallel plan stage's worker requirements.
+ *
+ * `workerGroup` (the role: `front` or `rpc`) and `backend` are mandatory for a
+ * pipeline stage: a stage that cannot state them matches no worker at all
+ * (fail closed). `llamacppBuild` is optional; absent means "no build
+ * constraint".
+ */
+export interface StageRequirements {
+  workerGroup: string;
+  backend: string;
+  llamacppBuild?: string;
+  requiredVramMb: number;
+  requiredRamMb?: number;
+}
+
 /** Raw heartbeat sample written by Task 4's registry. */
 export interface HeartbeatSnapshot {
   workerId?: string;
@@ -350,15 +366,29 @@ function assertPlanRequest(planReq: PlanRequest): void {
   }
 }
 
-/**
- * Applies every hard filter. Ordering is deterministic (worker UUID asc) so
- * repeated scheduler runs produce the same candidate list for a given state.
- */
-export async function findEligibleWorkers(
-  planReq: PlanRequest,
-): Promise<WorkerRow[]> {
-  assertPlanRequest(planReq);
+interface CandidateRow {
+  id: string;
+  status: string;
+  protocolVersion: string;
+  regionCode: string | null;
+  lastSeenAt: Date | null;
+}
 
+interface CandidatePool {
+  candidates: CandidateRow[];
+  profiles: Map<string, typeof hardwareProfiles.$inferSelect>;
+  heartbeats: Map<string, HeartbeatSnapshot>;
+  failures: Map<string, number>;
+  /** One clock sample per snapshot, matching the original single-worker run. */
+  now: number;
+}
+
+/**
+ * Loads every active/compatible worker and its latest profile, heartbeat, and
+ * failure count once. Both eligibility entry points share this snapshot so the
+ * single-worker path keeps its exact query and check order.
+ */
+async function loadCandidatePool(): Promise<CandidatePool> {
   const candidates = await db
     .select({
       id: workers.id,
@@ -377,7 +407,13 @@ export async function findEligibleWorkers(
     );
 
   if (candidates.length === 0) {
-    return [];
+    return {
+      candidates,
+      profiles: new Map(),
+      heartbeats: new Map(),
+      failures: new Map(),
+      now: Date.now(),
+    };
   }
 
   const candidateIds = candidates.map((candidate) => candidate.id);
@@ -399,79 +435,92 @@ export async function findEligibleWorkers(
     }
   }
 
-  const requiredVram = planReq.requireVramMb * MEMORY_SAFETY_FACTOR;
-  const requiredRam =
-    (planReq.requireRamMb ?? 0) * MEMORY_SAFETY_FACTOR;
-  const now = Date.now();
-  const eligible: WorkerRow[] = [];
+  return { candidates, profiles, heartbeats, failures, now: Date.now() };
+}
 
-  for (const candidate of candidates) {
-    if (!isProtocolCompatible(candidate.protocolVersion)) {
-      continue;
-    }
-    const profile = profiles.get(candidate.id);
-    if (!profile) {
-      continue;
-    }
-    if (!matchesCapabilities(profile.backendCapabilities, planReq.modelKey)) {
-      continue;
-    }
-
-    const heartbeat = heartbeats.get(candidate.id);
-    if (!heartbeat) {
-      continue;
-    }
-    const age = now - Date.parse(heartbeat.observedAt);
-    if (
-      !Number.isFinite(age) ||
-      age >= HEARTBEAT_FRESH_MS ||
-      age < -HEARTBEAT_FUTURE_SKEW_MS
-    ) {
-      continue;
-    }
-
-    const availableVram = finiteNonNegative(heartbeat.availableVramMb);
-    const availableRam = finiteNonNegative(heartbeat.availableRamMb);
-    if (availableVram === null || availableRam === null) {
-      continue;
-    }
-
-    const vramBudget = Math.min(
-      availableVram,
-      gpuVramBudget(profile.gpuJson) ?? availableVram,
-    );
-    const profileRam = finiteNonNegative(profile.ramAvailableMb);
-    const ramBudget =
-      profileRam === null ? availableRam : Math.min(availableRam, profileRam);
-
-    if (requiredVram > vramBudget || requiredRam > ramBudget) {
-      continue;
-    }
-    if (!networkWithinLimits(profile.benchmarkJson)) {
-      continue;
-    }
-    if ((failures.get(candidate.id) ?? 0) >= MAX_FAILURES_PER_WINDOW) {
-      continue;
-    }
-
-    eligible.push({
-      workerId: candidate.id,
-      status: candidate.status,
-      protocolVersion: candidate.protocolVersion,
-      regionCode: candidate.regionCode,
-      lastSeenAt: candidate.lastSeenAt,
-      hardwareProfileId: profile.id,
-      profileObservedAt: profile.observedAt,
-      backendCapabilities: profile.backendCapabilities,
-      benchmarkJson: profile.benchmarkJson,
-      heartbeat,
-      availableVramMb: availableVram,
-      availableRamMb: availableRam,
-      vramBudgetMb: vramBudget,
-      ramBudgetMb: ramBudget,
-    });
+/**
+ * Applies the role-independent hard filters from SCHEDULER_DESIGN §3. Returns
+ * `null` when any filter fails, otherwise the enriched worker row.
+ */
+function baseEligibleWorker(
+  pool: CandidatePool,
+  candidate: CandidateRow,
+  modelKey: string,
+  requiredVramMb: number,
+  requiredRamMb: number,
+): WorkerRow | null {
+  if (!isProtocolCompatible(candidate.protocolVersion)) {
+    return null;
+  }
+  const profile = pool.profiles.get(candidate.id);
+  if (!profile) {
+    return null;
+  }
+  if (!matchesCapabilities(profile.backendCapabilities, modelKey)) {
+    return null;
   }
 
+  const heartbeat = pool.heartbeats.get(candidate.id);
+  if (!heartbeat) {
+    return null;
+  }
+  const age = pool.now - Date.parse(heartbeat.observedAt);
+  if (
+    !Number.isFinite(age) ||
+    age >= HEARTBEAT_FRESH_MS ||
+    age < -HEARTBEAT_FUTURE_SKEW_MS
+  ) {
+    return null;
+  }
+
+  const availableVram = finiteNonNegative(heartbeat.availableVramMb);
+  const availableRam = finiteNonNegative(heartbeat.availableRamMb);
+  if (availableVram === null || availableRam === null) {
+    return null;
+  }
+
+  const vramBudget = Math.min(
+    availableVram,
+    gpuVramBudget(profile.gpuJson) ?? availableVram,
+  );
+  const profileRam = finiteNonNegative(profile.ramAvailableMb);
+  const ramBudget =
+    profileRam === null ? availableRam : Math.min(availableRam, profileRam);
+
+  if (
+    requiredVramMb * MEMORY_SAFETY_FACTOR > vramBudget ||
+    requiredRamMb * MEMORY_SAFETY_FACTOR > ramBudget
+  ) {
+    return null;
+  }
+  if (!networkWithinLimits(profile.benchmarkJson)) {
+    return null;
+  }
+  if (
+    (pool.failures.get(candidate.id) ?? 0) >= MAX_FAILURES_PER_WINDOW
+  ) {
+    return null;
+  }
+
+  return {
+    workerId: candidate.id,
+    status: candidate.status,
+    protocolVersion: candidate.protocolVersion,
+    regionCode: candidate.regionCode,
+    lastSeenAt: candidate.lastSeenAt,
+    hardwareProfileId: profile.id,
+    profileObservedAt: profile.observedAt,
+    backendCapabilities: profile.backendCapabilities,
+    benchmarkJson: profile.benchmarkJson,
+    heartbeat,
+    availableVramMb: availableVram,
+    availableRamMb: availableRam,
+    vramBudgetMb: vramBudget,
+    ramBudgetMb: ramBudget,
+  };
+}
+
+function sortEligible(eligible: WorkerRow[]): WorkerRow[] {
   eligible.sort((left, right) =>
     left.workerId < right.workerId
       ? -1
@@ -480,4 +529,100 @@ export async function findEligibleWorkers(
         : 0,
   );
   return eligible;
+}
+
+/**
+ * Applies every hard filter. Ordering is deterministic (worker UUID asc) so
+ * repeated scheduler runs produce the same candidate list for a given state.
+ */
+export async function findEligibleWorkers(
+  planReq: PlanRequest,
+): Promise<WorkerRow[]> {
+  assertPlanRequest(planReq);
+
+  const pool = await loadCandidatePool();
+  const eligible: WorkerRow[] = [];
+  for (const candidate of pool.candidates) {
+    const worker = baseEligibleWorker(
+      pool,
+      candidate,
+      planReq.modelKey,
+      planReq.requireVramMb,
+      planReq.requireRamMb ?? 0,
+    );
+    if (worker) {
+      eligible.push(worker);
+    }
+  }
+  return sortEligible(eligible);
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * A pipeline stage is only usable when it declares both its role and backend;
+ * a malformed requirement can never be satisfied by "no constraint".
+ */
+function validStageRequirements(stage: StageRequirements): boolean {
+  return (
+    nonEmptyString(stage.workerGroup) &&
+    nonEmptyString(stage.backend) &&
+    finiteNonNegative(stage.requiredVramMb) !== null &&
+    (stage.llamacppBuild === undefined ||
+      nonEmptyString(stage.llamacppBuild))
+  );
+}
+
+/**
+ * Pipeline-parallel stage matching. On top of the shared hard filters this
+ * requires the worker's advertised role/backend/build to match the stage and
+ * its VRAM budget to cover the stage requirement with the 1.15 margin.
+ *
+ * `role` and `backend` are mandatory for a pipeline stage (fail closed: an
+ * unstated requirement returns no workers). `llamacppBuild` is enforced only
+ * when the stage pins it.
+ */
+export async function stageEligibleWorkers(
+  stage: StageRequirements,
+  modelKey: string,
+): Promise<WorkerRow[]> {
+  if (typeof modelKey !== 'string' || modelKey.trim().length === 0) {
+    throw new TypeError('modelKey must be a non-empty string');
+  }
+  if (!stage || !validStageRequirements(stage)) {
+    return [];
+  }
+
+  const pool = await loadCandidatePool();
+  const eligible: WorkerRow[] = [];
+  for (const candidate of pool.candidates) {
+    const worker = baseEligibleWorker(
+      pool,
+      candidate,
+      modelKey,
+      stage.requiredVramMb,
+      stage.requiredRamMb ?? 0,
+    );
+    if (!worker) {
+      continue;
+    }
+
+    const capabilities = worker.backendCapabilities ?? {};
+    if (capabilities.role !== stage.workerGroup) {
+      continue;
+    }
+    if (capabilities.backend !== stage.backend) {
+      continue;
+    }
+    if (
+      stage.llamacppBuild !== undefined &&
+      capabilities.llamacppBuild !== stage.llamacppBuild
+    ) {
+      continue;
+    }
+    eligible.push(worker);
+  }
+  return sortEligible(eligible);
 }

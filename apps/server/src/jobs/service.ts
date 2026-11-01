@@ -9,12 +9,14 @@ import {
   inferenceJobs,
   jobAssignments,
   jobMetrics,
+  modelShards,
   models,
 } from '../db/schema.js';
 import { getRedis } from '../redis/client.js';
 import { cancelKey, leaseKey } from '../redis/keys.js';
 import {
   findEligibleWorkers,
+  stageEligibleWorkers,
   type WorkerRow,
 } from '../scheduler/eligibility.js';
 import {
@@ -73,6 +75,16 @@ export const MAX_MESSAGE_CHARS = 100_000;
 export const JOB_DEADLINE_MS = 120_000;
 export const DEFAULT_NEW_ACCOUNT_UNITS = 100_000;
 
+/**
+ * Pipeline-parallel stage budgets. Weight staging is multi-GB over volunteer
+ * links, so a pipeline stage gets `base + per-GiB` instead of the flat 30 s
+ * single-worker deadline (design: "Timeout budgets").
+ */
+export const PIPELINE_STAGE_BASE_MS = 60_000;
+export const PIPELINE_STAGE_PER_GB_MS = 60_000;
+export const PIPELINE_STAGE_BUDGET_FALLBACK_MS = 300_000;
+const BYTES_PER_GIB = 1024 ** 3;
+
 const ACTIVE_ASSIGNMENT_STATUSES = [
   'PENDING',
   'RESERVED',
@@ -128,6 +140,60 @@ interface PlanStage {
   stageIndex: number;
   requiredVramMb: number;
   requiredRamMb: number;
+  /**
+   * Pipeline-parallel passthrough fields. The contracts `PlanStageSchema` is a
+   * passthrough object, so these arrive in `plan_json` unchanged. They are
+   * optional: their absence keeps the single-worker path intact.
+   */
+  workerGroup?: string;
+  backend?: string;
+  llamacppBuild?: string;
+  shardKey?: string;
+  firstLayer?: number;
+  lastLayer?: number;
+}
+
+function planRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * A plan is pipeline-parallel when any stage declares the `front` worker
+ * group. Tasks 2-4 use this exact predicate to branch accept/execution.
+ */
+export function isPipelinePlan(planJson: unknown): boolean {
+  const plan = planRecord(planJson);
+  const stages = plan?.stages;
+  if (!Array.isArray(stages)) {
+    return false;
+  }
+  return stages.some((raw) => planRecord(raw)?.workerGroup === 'front');
+}
+
+/**
+ * Weight-scaled pipeline stage budget. Unknown (or zero) model bytes fall back
+ * to a flat conservative budget rather than a too-short deadline.
+ *
+ * `stage` is part of the stable interface for a later per-stage refinement; the
+ * current formula budgets the total staged bytes for every participant.
+ */
+export function stageBudgetMs(
+  _stage: unknown,
+  modelBytes: number | null | undefined,
+): number {
+  if (
+    typeof modelBytes !== 'number' ||
+    !Number.isFinite(modelBytes) ||
+    modelBytes <= 0
+  ) {
+    return PIPELINE_STAGE_BUDGET_FALLBACK_MS;
+  }
+  return (
+    PIPELINE_STAGE_BASE_MS +
+    Math.ceil((modelBytes / BYTES_PER_GIB) * PIPELINE_STAGE_PER_GB_MS)
+  );
 }
 
 interface JobContext {
@@ -250,6 +316,28 @@ function assertChatInput(input: ChatCompletionInput): void {
   }
 }
 
+function optionalStageString(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = record[key];
+  return typeof value === 'string' && value.trim().length > 0
+    ? value
+    : undefined;
+}
+
+function optionalLayer(
+  record: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const value = record[key];
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0
+    ? value
+    : undefined;
+}
+
 function parsePlanStages(plan: PlanRow): PlanStage[] {
   const planJson = plan.planJson as Record<string, unknown> | null;
   const rawStages = planJson?.stages;
@@ -276,6 +364,12 @@ function parsePlanStages(plan: PlanRow): PlanStage[] {
     seen.add(stageIndex);
     const vram = record.requiredVramMb;
     const ram = record.requiredRamMb;
+    const workerGroup = optionalStageString(record, 'workerGroup');
+    const backend = optionalStageString(record, 'backend');
+    const llamacppBuild = optionalStageString(record, 'llamacppBuild');
+    const shardKey = optionalStageString(record, 'shardKey');
+    const firstLayer = optionalLayer(record, 'firstLayer');
+    const lastLayer = optionalLayer(record, 'lastLayer');
     stages.push({
       stageIndex,
       requiredVramMb:
@@ -284,6 +378,13 @@ function parsePlanStages(plan: PlanRow): PlanStage[] {
           : 0,
       requiredRamMb:
         typeof ram === 'number' && Number.isFinite(ram) && ram >= 0 ? ram : 0,
+      // Pipeline passthrough fields; absent keeps a single-worker stage shape.
+      ...(workerGroup === undefined ? {} : { workerGroup }),
+      ...(backend === undefined ? {} : { backend }),
+      ...(llamacppBuild === undefined ? {} : { llamacppBuild }),
+      ...(shardKey === undefined ? {} : { shardKey }),
+      ...(firstLayer === undefined ? {} : { firstLayer }),
+      ...(lastLayer === undefined ? {} : { lastLayer }),
     });
   }
 
@@ -596,6 +697,50 @@ async function reserveHold(
   return { accountId: account.id, holdUnits: units };
 }
 
+/**
+ * Sum of the model's manifest shard sizes. Any unknown/negative shard size
+ * makes the total unknown (fall back to the conservative stage budget) rather
+ * than under-budgeting the deadline.
+ */
+async function loadModelBytes(modelId: string): Promise<number | null> {
+  const rows = await db
+    .select({ sizeBytes: modelShards.sizeBytes })
+    .from(modelShards)
+    .where(eq(modelShards.modelId, modelId));
+  if (rows.length === 0) {
+    return null;
+  }
+  let total = 0;
+  for (const row of rows) {
+    if (
+      row.sizeBytes === null ||
+      !Number.isFinite(row.sizeBytes) ||
+      row.sizeBytes < 0
+    ) {
+      return null;
+    }
+    total += row.sizeBytes;
+  }
+  return total > 0 ? total : null;
+}
+
+/**
+ * Single-worker jobs return `undefined` so `createPendingJob` keeps its exact
+ * original `now + JOB_DEADLINE_MS` placement. Pipeline jobs add the staged
+ * weight budget so load time is not counted against the flat deadline.
+ */
+async function deadlineFor(context: JobContext): Promise<Date | undefined> {
+  if (!isPipelinePlan(context.plan.planJson)) {
+    return undefined;
+  }
+  const modelBytes = await loadModelBytes(context.model.id);
+  const stageBudget = Math.max(
+    0,
+    ...context.stages.map((stage) => stageBudgetMs(stage, modelBytes)),
+  );
+  return new Date(Date.now() + stageBudget + JOB_DEADLINE_MS);
+}
+
 async function createPendingJob(params: {
   jobId: string;
   userId: string;
@@ -603,6 +748,8 @@ async function createPendingJob(params: {
   inputTokens: number;
   maxTokens: number;
   holdUnits: number;
+  /** Pipeline override; absent keeps the flat 120 s single-worker deadline. */
+  deadlineAt?: Date;
 }): Promise<CreditHold> {
   return db.transaction(async (tx) => {
     const hold = await reserveHold(
@@ -619,7 +766,7 @@ async function createPendingJob(params: {
       priority: 0,
       maxInputTokens: params.inputTokens,
       maxOutputTokens: params.maxTokens,
-      deadlineAt: new Date(Date.now() + JOB_DEADLINE_MS),
+      deadlineAt: params.deadlineAt ?? new Date(Date.now() + JOB_DEADLINE_MS),
       usageMetrics: {
         inputTokens: params.inputTokens,
         outputTokens: 0,
@@ -944,35 +1091,104 @@ interface Scheduled {
   taskTokens: ReadonlyMap<string, string>;
 }
 
+/**
+ * One distinct, role-compatible, currently-idle worker per pipeline stage, in
+ * `stageIndex` order. Any stage without a candidate fails the whole request
+ * with `503 NO_CAPACITY` naming the stage's role (fail closed; no queueing and
+ * no fallback to a single-worker assignment).
+ */
+async function choosePipelineWorkers(context: JobContext): Promise<string[]> {
+  const chosen: string[] = [];
+  const chosenIds = new Set<string>();
+
+  for (const stage of context.stages) {
+    let candidates: WorkerRow[];
+    try {
+      candidates = await stageEligibleWorkers(
+        {
+          workerGroup: stage.workerGroup ?? '',
+          backend: stage.backend ?? '',
+          ...(stage.llamacppBuild === undefined
+            ? {}
+            : { llamacppBuild: stage.llamacppBuild }),
+          requiredVramMb: stage.requiredVramMb,
+          requiredRamMb: stage.requiredRamMb,
+        },
+        context.model.modelKey,
+      );
+    } catch (error) {
+      throw new JobError(
+        503,
+        'SCHEDULER_UNAVAILABLE',
+        error instanceof Error ? error.message : 'scheduler unavailable',
+      );
+    }
+
+    const busy = await busyWorkerIds(
+      candidates.map((candidate) => candidate.workerId),
+    );
+    const selected = candidates.find(
+      (candidate) =>
+        !busy.has(candidate.workerId) && !chosenIds.has(candidate.workerId),
+    );
+    if (!selected) {
+      const role = stage.workerGroup ?? 'unknown';
+      throw new JobError(
+        503,
+        'NO_CAPACITY',
+        `no eligible ${role} workers for pipeline stage ${stage.stageIndex}`,
+      );
+    }
+    chosen.push(selected.workerId);
+    chosenIds.add(selected.workerId);
+  }
+
+  return chosen;
+}
+
 async function scheduleAndReserve(
   jobId: string,
   context: JobContext,
   attempt: number,
 ): Promise<Scheduled> {
-  let eligible: WorkerRow[];
-  try {
-    eligible = await findEligibleWorkers({
-      modelKey: context.model.modelKey,
-      requireVramMb: context.requiredVramMb,
-      requireRamMb: context.requiredRamMb,
-    });
-  } catch (error) {
-    throw new JobError(
-      503,
-      'SCHEDULER_UNAVAILABLE',
-      error instanceof Error ? error.message : 'scheduler unavailable',
+  const pipeline = isPipelinePlan(context.plan.planJson);
+
+  let chosenWorkerIds: string[];
+  if (pipeline) {
+    chosenWorkerIds = await choosePipelineWorkers(context);
+  } else {
+    let eligible: WorkerRow[];
+    try {
+      eligible = await findEligibleWorkers({
+        modelKey: context.model.modelKey,
+        requireVramMb: context.requiredVramMb,
+        requireRamMb: context.requiredRamMb,
+      });
+    } catch (error) {
+      throw new JobError(
+        503,
+        'SCHEDULER_UNAVAILABLE',
+        error instanceof Error ? error.message : 'scheduler unavailable',
+      );
+    }
+
+    const busy = await busyWorkerIds(
+      eligible.map((worker) => worker.workerId),
     );
+    const available = eligible.filter(
+      (worker) => !busy.has(worker.workerId),
+    );
+    if (available.length < context.stages.length) {
+      throw new JobError(503, 'NO_CAPACITY', 'no eligible workers');
+    }
+
+    // Deterministic eligibility order (worker UUID ascending) and one distinct
+    // worker per stage: one active assignment per worker is the MVP policy.
+    chosenWorkerIds = available
+      .slice(0, context.stages.length)
+      .map((worker) => worker.workerId);
   }
 
-  const busy = await busyWorkerIds(eligible.map((worker) => worker.workerId));
-  const available = eligible.filter((worker) => !busy.has(worker.workerId));
-  if (available.length < context.stages.length) {
-    throw new JobError(503, 'NO_CAPACITY', 'no eligible workers');
-  }
-
-  // Deterministic eligibility order (worker UUID ascending) and one distinct
-  // worker per stage: one active assignment per worker is the MVP policy.
-  const chosen = available.slice(0, context.stages.length);
   const stages: ReserveStage[] = context.stages.map((stage) => ({
     stageIndex: stage.stageIndex,
   }));
@@ -983,7 +1199,7 @@ async function scheduleAndReserve(
       jobId,
       context.plan.id,
       stages,
-      chosen.map((worker) => worker.workerId),
+      chosenWorkerIds,
       { attempt },
     );
   } catch (error) {
@@ -1073,6 +1289,7 @@ export async function submitJob(
   const maxTokens = input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
   const holdUnits = creditUnitsForTokens(inputTokens + maxTokens);
   const jobId = randomUUID();
+  const deadlineAt = await deadlineFor(context);
 
   try {
     await createPendingJob({
@@ -1082,6 +1299,7 @@ export async function submitJob(
       inputTokens,
       maxTokens,
       holdUnits,
+      deadlineAt,
     });
 
     const scheduled = await dispatchJob(jobId, context, 0);
