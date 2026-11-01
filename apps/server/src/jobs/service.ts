@@ -1361,13 +1361,35 @@ function nextWithinDeadline(
   });
 }
 
+interface PreparedExecution {
+  submitted: SubmittedJob;
+  /**
+   * Pipeline jobs only. The front row is the sole source of worker tokens; RPC
+   * rows host layers and never own a token stream (Task 2 accepts them without
+   * one). Absent for single-worker plans, which keep the per-row loop.
+   */
+  pipeline?: {
+    front: AssignmentRow;
+    rpc: AssignmentRow[];
+    /** Weight-scaled front stage budget (design: "Timeout budgets"). */
+    frontBudgetMs: number;
+  };
+}
+
 /**
  * If a worker rejected an assignment between `submitJob` and `executeJob`,
  * replan once before streaming. This keeps the brief's
  * "worker reject -> released + replan" rule true even when the caller simply
  * resumes execution instead of explicitly invoking the replan helper.
+ *
+ * For pipeline plans this also partitions the current attempt's rows by the
+ * role declared on their plan stage. Exactly one `front` row is required
+ * (Task 5's seed authors exactly one); anything else is a broken plan and
+ * fails closed with `JobError(500, 'INTERNAL')`.
  */
-async function prepareExecution(submitted: SubmittedJob): Promise<SubmittedJob> {
+async function prepareExecution(
+  submitted: SubmittedJob,
+): Promise<PreparedExecution> {
   const rows = await db
     .select()
     .from(jobAssignments)
@@ -1382,48 +1404,165 @@ async function prepareExecution(submitted: SubmittedJob): Promise<SubmittedJob> 
     throw new JobError(500, 'INTERNAL', 'job has no assignments');
   }
 
+  let current = submitted;
   const stale = rows.find(
     (row) =>
       !(EXECUTABLE_ASSIGNMENT_STATUSES as readonly string[]).includes(
         row.status,
       ),
   );
-  if (!stale) {
-    return submitted;
-  }
-
-  if (stale.status === 'REJECTED' || stale.status === 'RELEASED') {
-    const replanned = await replanJobAfterWorkerReject(
-      submitted.jobId,
-      stale.id,
-      stale.failureCode ?? 'WORKER_LOST',
-    );
-    if (
-      replanned.status === 'READY' &&
-      replanned.assignments &&
-      replanned.taskTokens
-    ) {
-      return {
-        ...submitted,
-        attempt: replanned.attempt,
-        assignments: replanned.assignments,
-        taskTokens: replanned.taskTokens,
-      };
+  if (stale) {
+    if (stale.status === 'REJECTED' || stale.status === 'RELEASED') {
+      const replanned = await replanJobAfterWorkerReject(
+        submitted.jobId,
+        stale.id,
+        stale.failureCode ?? 'WORKER_LOST',
+      );
+      if (
+        replanned.status === 'READY' &&
+        replanned.assignments &&
+        replanned.taskTokens
+      ) {
+        current = {
+          ...submitted,
+          attempt: replanned.attempt,
+          assignments: replanned.assignments,
+          taskTokens: replanned.taskTokens,
+        };
+      } else {
+        throw new JobError(409, 'NO_CAPACITY', 'replan failed');
+      }
+    } else {
+      throw new JobError(
+        409,
+        'ASSIGNMENT_NOT_READY',
+        `assignment is ${stale.status}`,
+      );
     }
-    throw new JobError(409, 'NO_CAPACITY', 'replan failed');
   }
 
-  throw new JobError(
-    409,
-    'ASSIGNMENT_NOT_READY',
-    `assignment is ${stale.status}`,
+  const context = await loadJobContextForJob(await loadJob(current.jobId));
+  if (!isPipelinePlan(context.plan.planJson)) {
+    return { submitted: current };
+  }
+
+  const attemptRows = await db
+    .select()
+    .from(jobAssignments)
+    .where(
+      and(
+        eq(jobAssignments.jobId, current.jobId),
+        eq(jobAssignments.attempt, current.attempt),
+      ),
+    )
+    .orderBy(jobAssignments.stageIndex);
+  if (attemptRows.length === 0) {
+    throw new JobError(
+      500,
+      'INTERNAL',
+      'pipeline job has no current-attempt assignments',
+    );
+  }
+
+  const roleByStage = new Map(
+    context.stages.map((stage) => [stage.stageIndex, stage.workerGroup ?? '']),
   );
+  const frontRows = attemptRows.filter(
+    (row) => roleByStage.get(row.stageIndex) === 'front',
+  );
+  const rpcRows = attemptRows.filter(
+    (row) => roleByStage.get(row.stageIndex) !== 'front',
+  );
+  if (frontRows.length !== 1) {
+    // Fail closed: the plan must declare exactly one front stage.
+    throw new JobError(
+      500,
+      'INTERNAL',
+      'pipeline job must have exactly one front assignment',
+    );
+  }
+
+  const front = frontRows[0]!;
+  const frontStage = context.stages.find(
+    (stage) => stage.stageIndex === front.stageIndex,
+  );
+  const modelBytes = await loadModelBytes(context.model.id);
+  return {
+    submitted: current,
+    pipeline: {
+      front,
+      rpc: rpcRows,
+      frontBudgetMs: stageBudgetMs(frontStage, modelBytes),
+    },
+  };
+}
+
+/**
+ * Streams one assignment's tokens under its own deadline, aborting the
+ * executor iterator on timeout/cancel. Shared by the single-worker path (flat
+ * `stageTimeoutMs` per stage) and the pipeline front row (its weight-scaled
+ * `stageBudgetMs`).
+ */
+async function streamAssignmentTokens(params: {
+  executor: ExecutorPort;
+  assignmentId: string;
+  prompt: string;
+  budgetMs: number;
+  cancellationRequested: (force: boolean) => Promise<boolean>;
+  onToken?: (chunk: TokenChunk) => void | Promise<void>;
+  tokens: TokenChunk[];
+}): Promise<void> {
+  const controller = new AbortController();
+  const iterator = params.executor
+    .streamTokens(params.assignmentId, params.prompt, controller.signal)
+    [Symbol.asyncIterator]();
+  let stageFinished = false;
+  try {
+    const deadline = Date.now() + params.budgetMs;
+    while (true) {
+      if (Date.now() >= deadline) {
+        controller.abort();
+        throw new StageTimeoutError();
+      }
+      if (await params.cancellationRequested(false)) {
+        controller.abort();
+        throw new CancelledError();
+      }
+      const result = await nextWithinDeadline(
+        iterator,
+        deadline - Date.now(),
+        controller,
+      );
+      if (result.done) {
+        break;
+      }
+      params.tokens.push(result.value);
+      if (params.onToken) {
+        await params.onToken(result.value);
+      }
+    }
+    stageFinished = true;
+  } finally {
+    if (!stageFinished) {
+      try {
+        await iterator.return?.();
+      } catch {
+        // Ignore executor cleanup failures; the job still fails.
+      }
+    }
+  }
 }
 
 /**
  * Streams every stage through `ExecutorPort`, enforces the per-stage deadline
  * with an AbortController, polls the Redis cancel flag, and finalises the job
  * (completion/cancel/failure) with accounting and metrics.
+ *
+ * Pipeline jobs stream the front row only: RPC participants host layers and
+ * are marked COMPLETED server-side once the front succeeds. Every failure path
+ * stays on the existing `finalizeFailure`/cancel/`replanJob` machinery, which
+ * tears the whole group down (RELEASED) for a later `attempt + 1` replan — Task
+ * 3 adds no new teardown code.
  */
 export async function executeJob(
   submittedJob: SubmittedJob,
@@ -1476,67 +1615,85 @@ export async function executeJob(
   let currentAssignmentId: string | undefined;
 
   try {
-    submitted = await prepareExecution(submitted);
+    const prepared = await prepareExecution(submitted);
+    submitted = prepared.submitted;
     await transitionJob(submitted.jobId, 'STREAMING', {
       startedAt: job.startedAt ?? new Date(),
     });
 
-    const ordered = [...submitted.assignments].sort(
-      (left, right) => left.stageIndex - right.stageIndex,
-    );
-    for (const assignment of ordered) {
-      currentAssignmentId = assignment.id;
-      const stageStart = Date.now();
-      const controller = new AbortController();
-      const iterator = executor
-        .streamTokens(assignment.id, submitted.prompt, controller.signal)
-        [Symbol.asyncIterator]();
-      let stageFinished = false;
-      try {
-        const deadline = Date.now() + stageTimeoutMs;
-        while (true) {
-          if (Date.now() >= deadline) {
-            controller.abort();
-            throw new StageTimeoutError();
-          }
-          if (await cancellationRequested(false)) {
-            controller.abort();
-            throw new CancelledError();
-          }
-          const result = await nextWithinDeadline(
-            iterator,
-            deadline - Date.now(),
-            controller,
-          );
-          if (result.done) {
-            break;
-          }
-          tokens.push(result.value);
-          if (deps.onToken) {
-            await deps.onToken(result.value);
-          }
-        }
-        stageFinished = true;
-      } finally {
-        if (!stageFinished) {
-          try {
-            await iterator.return?.();
-          } catch {
-            // Ignore executor cleanup failures; the job still fails.
-          }
-        }
-      }
-
+    if (prepared.pipeline) {
+      // Pipeline jobs: only the front worker produces tokens. The RPC rows are
+      // participants whose layer hosts are already running; they are marked
+      // COMPLETED here without ever being read by the executor.
+      const { front, rpc, frontBudgetMs } = prepared.pipeline;
+      currentAssignmentId = front.id;
+      const frontStart = Date.now();
+      await streamAssignmentTokens({
+        executor,
+        assignmentId: front.id,
+        prompt: submitted.prompt,
+        // Weight staging is multi-GB; the front gets its scaled budget rather
+        // than the flat single-worker `stageTimeoutMs`.
+        budgetMs: frontBudgetMs,
+        cancellationRequested,
+        onToken: deps.onToken,
+        tokens,
+      });
       await db
         .update(jobAssignments)
         .set({ status: 'COMPLETED', releasedAt: new Date() })
-        .where(eq(jobAssignments.id, assignment.id));
+        .where(eq(jobAssignments.id, front.id));
       stageMetrics.push({
         name: 'stage_duration_ms',
-        value: Date.now() - stageStart,
+        value: Date.now() - frontStart,
         unit: 'ms',
-        assignmentId: assignment.id,
+        assignmentId: front.id,
       });
+
+      for (const row of rpc) {
+        // Same update shape as the per-stage COMPLETED write above. No tokens
+        // flow through RPC rows, so their metric is reservation-to-completion
+        // wall time.
+        await db
+          .update(jobAssignments)
+          .set({ status: 'COMPLETED', releasedAt: new Date() })
+          .where(eq(jobAssignments.id, row.id));
+        const reservedAt = row.acceptedAt?.getTime() ?? frontStart;
+        stageMetrics.push({
+          name: 'stage_duration_ms',
+          value: Math.max(0, Date.now() - reservedAt),
+          unit: 'ms',
+          assignmentId: row.id,
+        });
+      }
+    } else {
+      const ordered = [...submitted.assignments].sort(
+        (left, right) => left.stageIndex - right.stageIndex,
+      );
+      for (const assignment of ordered) {
+        currentAssignmentId = assignment.id;
+        const stageStart = Date.now();
+        await streamAssignmentTokens({
+          executor,
+          assignmentId: assignment.id,
+          prompt: submitted.prompt,
+          budgetMs: stageTimeoutMs,
+          cancellationRequested,
+          onToken: deps.onToken,
+          tokens,
+        });
+
+        await db
+          .update(jobAssignments)
+          .set({ status: 'COMPLETED', releasedAt: new Date() })
+          .where(eq(jobAssignments.id, assignment.id));
+        stageMetrics.push({
+          name: 'stage_duration_ms',
+          value: Date.now() - stageStart,
+          unit: 'ms',
+          assignmentId: assignment.id,
+        });
+      }
     }
 
     const output = tokens.map((token) => token.token).join(' ');

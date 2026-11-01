@@ -19,10 +19,13 @@ import {
   JobError,
   PIPELINE_STAGE_BUDGET_FALLBACK_MS,
   STAGE_TIMEOUT_MS,
+  executeJob,
   isPipelinePlan,
+  replanJob,
   stageBudgetMs,
   submitJob,
 } from '../src/jobs/service.js';
+import type { ExecutorPort, TokenChunk } from '../src/jobs/types.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { hbKey, leaseKey } from '../src/redis/keys.js';
 import {
@@ -385,6 +388,216 @@ describe('pipeline budgets', () => {
       }),
     ).toBe(false);
     expect(isPipelinePlan(null)).toBe(false);
+  });
+});
+
+/**
+ * Records every assignment the executor is asked to stream, so a pipeline test
+ * can prove the two RPC rows are never read.
+ */
+function scriptedExecutor(options: {
+  tokens: readonly string[];
+  /** Throw after yielding this many tokens (models a mid-stream front death). */
+  failAfter?: number;
+  delayMs?: number;
+}): { executor: ExecutorPort; calls: string[] } {
+  const calls: string[] = [];
+  const executor: ExecutorPort = {
+    async *streamTokens(assignmentId: string): AsyncIterable<TokenChunk> {
+      calls.push(assignmentId);
+      for (let index = 0; index < options.tokens.length; index += 1) {
+        if (options.failAfter !== undefined && index >= options.failAfter) {
+          throw new Error('front token stream failed');
+        }
+        if (options.delayMs !== undefined) {
+          await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+        }
+        yield { token: options.tokens[index]!, index };
+      }
+    },
+  };
+  return { executor, calls };
+}
+
+async function pipelineAssignments(jobId: string) {
+  return db
+    .select()
+    .from(jobAssignments)
+    .where(eq(jobAssignments.jobId, jobId))
+    .orderBy(jobAssignments.attempt, jobAssignments.stageIndex);
+}
+
+async function pipelineJob(jobId: string) {
+  const [row] = await db
+    .select()
+    .from(inferenceJobs)
+    .where(eq(inferenceJobs.id, jobId))
+    .limit(1);
+  return row;
+}
+
+describe('pipeline execution', () => {
+  it('streams only the front row and completes every participant row', async () => {
+    const fixture = await createPipelineFixture();
+    try {
+      const submitted = await submitJob({
+        userId: fixture.userId,
+        model: fixture.modelKey,
+        messages: [{ role: 'user', content: 'Stream the pipeline front only.' }],
+        maxTokens: 32,
+      });
+      const front = submitted.assignments.find((row) => row.stageIndex === 2);
+      expect(front).toBeDefined();
+
+      const { executor, calls } = scriptedExecutor({
+        tokens: ['front', 'row', 'only'],
+      });
+      const outcome = await executeJob(submitted, { executor });
+
+      // The front stage is the only assignment with a worker token stream.
+      expect(calls).toEqual([front!.id]);
+      expect(outcome.output).toBe('front row only');
+      expect(outcome.tokens.map((chunk) => chunk.token)).toEqual([
+        'front',
+        'row',
+        'only',
+      ]);
+
+      const rows = await pipelineAssignments(submitted.jobId);
+      expect(rows.map((row) => row.stageIndex)).toEqual([0, 1, 2]);
+      expect(rows.map((row) => row.status)).toEqual([
+        'COMPLETED',
+        'COMPLETED',
+        'COMPLETED',
+      ]);
+      expect(rows.every((row) => row.releasedAt !== null)).toBe(true);
+
+      const metrics = await db
+        .select()
+        .from(jobMetrics)
+        .where(eq(jobMetrics.jobId, submitted.jobId));
+      const stageDurations = metrics.filter(
+        (metric) => metric.metricName === 'stage_duration_ms',
+      );
+      expect(new Set(stageDurations.map((metric) => metric.assignmentId))).toEqual(
+        new Set(submitted.assignments.map((row) => row.id)),
+      );
+      expect(
+        stageDurations.every((metric) => Number(metric.metricValue) >= 0),
+      ).toBe(true);
+
+      const job = await pipelineJob(submitted.jobId);
+      expect(job?.status).toBe('COMPLETED');
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('gives the front row its weight-scaled budget, not the flat stage timeout', async () => {
+    // Three 1 GiB shards => 60 s base + 180 s staged-weight allowance.
+    const fixture = await createPipelineFixture();
+    try {
+      const submitted = await submitJob({
+        userId: fixture.userId,
+        model: fixture.modelKey,
+        messages: [{ role: 'user', content: 'Slow front within budget.' }],
+        maxTokens: 32,
+      });
+      const { executor } = scriptedExecutor({
+        tokens: ['slow', 'front', 'budget'],
+        delayMs: 25,
+      });
+
+      // 25 ms per token = ~75 ms, past the 15 ms flat single-worker deadline
+      // but far inside the front stage's multi-minute budget.
+      const outcome = await executeJob(submitted, {
+        executor,
+        stageTimeoutMs: 15,
+      });
+
+      expect(outcome.output).toBe('slow front budget');
+      const job = await pipelineJob(submitted.jobId);
+      expect(job?.status).toBe('COMPLETED');
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('releases every group row when the front fails mid-stream, and replans groups at attempt+1', async () => {
+    const fixture = await createPipelineFixture();
+    try {
+      const submitted = await submitJob({
+        userId: fixture.userId,
+        model: fixture.modelKey,
+        messages: [{ role: 'user', content: 'Fail the front mid-stream.' }],
+        maxTokens: 32,
+      });
+      const front = submitted.assignments.find((row) => row.stageIndex === 2);
+      expect(front).toBeDefined();
+
+      const { executor } = scriptedExecutor({
+        tokens: ['partial', 'front'],
+        failAfter: 1,
+      });
+
+      let error: unknown;
+      try {
+        await executeJob(submitted, { executor });
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(JobError);
+      expect((error as JobError).statusCode).toBe(500);
+      expect((error as JobError).code).toBe('INTERNAL');
+
+      const job = await pipelineJob(submitted.jobId);
+      expect(job?.status).toBe('FAILED');
+      expect(job?.failureCode).toBe('INTERNAL');
+
+      const rows = await pipelineAssignments(submitted.jobId);
+      expect(rows.find((row) => row.id === front!.id)?.status).toBe('FAILED');
+      const rpcRows = rows.filter((row) => row.id !== front!.id);
+      expect(rpcRows.map((row) => row.status)).toEqual([
+        'RELEASED',
+        'RELEASED',
+      ]);
+      expect(rpcRows.every((row) => row.releasedAt !== null)).toBe(true);
+      // RPC participants never completed: group teardown is the existing
+      // `finalizeFailure`/`replanJob` release path, not new code.
+      expect(rows.every((row) => row.status !== 'COMPLETED')).toBe(true);
+
+      // The job is terminal, so the existing replan entry point stays a no-op.
+      const terminalReplan = await replanJob(submitted.jobId);
+      expect(terminalReplan.status).toBe('FAILED');
+
+      // A live pipeline job is torn down as a group by the existing
+      // `replanJob`: all attempt-0 rows RELEASED, then one fresh row per stage.
+      const second = await submitJob({
+        userId: fixture.userId,
+        model: fixture.modelKey,
+        messages: [{ role: 'user', content: 'Replan the whole group.' }],
+        maxTokens: 32,
+      });
+      const replanned = await replanJob(second.jobId, 'INTERNAL');
+      expect(replanned.status).toBe('READY');
+      expect(replanned.attempt).toBe(1);
+      expect(replanned.assignments).toHaveLength(3);
+
+      const all = await pipelineAssignments(second.jobId);
+      expect(
+        all.filter((row) => row.attempt === 0).map((row) => row.status),
+      ).toEqual(['RELEASED', 'RELEASED', 'RELEASED']);
+      const attemptOne = all.filter((row) => row.attempt === 1);
+      expect(attemptOne.map((row) => row.status)).toEqual([
+        'READY',
+        'READY',
+        'READY',
+      ]);
+      expect(new Set(attemptOne.map((row) => row.workerId)).size).toBe(3);
+    } finally {
+      await fixture.cleanup();
+    }
   });
 });
 
