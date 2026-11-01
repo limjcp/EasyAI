@@ -1,9 +1,11 @@
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
+  executionPlans,
   hardwareProfiles,
   inferenceJobs,
   jobAssignments,
+  modelShards,
   users,
   workerSessions,
   workers,
@@ -541,6 +543,35 @@ export interface ExecutableAssignment {
   jobId: string;
 }
 
+/**
+ * Accept context: the row's stage/attempt plus the execution plan JSON needed
+ * to branch a pipeline accept by stage role. Read-only; the conditional update
+ * in `acceptAssignment` is still the authoritative race gate.
+ */
+export interface AcceptableAssignment extends ExecutableAssignment {
+  stageIndex: number;
+  attempt: number;
+  modelId: string;
+  planJson: Record<string, unknown>;
+}
+
+/** Participant row used by the front worker's RPC-ready rendezvous. */
+export interface SiblingAssignment {
+  assignmentId: string;
+  workerId: string;
+  stageIndex: number;
+  status: string;
+}
+
+/** Manifest row fields an accept response needs for its shard block. */
+export interface ModelShardRecord {
+  shardKey: string;
+  firstLayer: number;
+  lastLayer: number;
+  sizeBytes: number | null;
+  sha256: string;
+}
+
 export interface CompletedAssignment {
   assignmentId: string;
   jobId: string;
@@ -714,19 +745,133 @@ async function loadAssignmentForWorker(
 }
 
 /**
- * Read-only gate used by the accept route to resolve the job id (and thus the
- * prompt hold) before any mutation. The conditional update in
- * `acceptAssignment` remains the authoritative race gate.
+ * Read-only gate used by the accept route. It resolves the job id (and thus
+ * the prompt hold) plus the stage/plan needed to branch a pipeline accept,
+ * before any mutation. The conditional update in `acceptAssignment` remains
+ * the authoritative race gate.
  */
 export async function requireAcceptableAssignment(
   workerId: string,
   assignmentId: string,
-): Promise<ExecutableAssignment> {
-  return loadAssignmentForWorker(
-    workerId,
-    assignmentId,
-    ACCEPTABLE_ASSIGNMENT_STATUSES,
-  );
+): Promise<AcceptableAssignment> {
+  const [row] = await db
+    .select({
+      assignmentId: jobAssignments.id,
+      jobId: jobAssignments.jobId,
+      stageIndex: jobAssignments.stageIndex,
+      attempt: jobAssignments.attempt,
+      modelId: executionPlans.modelId,
+      planJson: executionPlans.planJson,
+    })
+    .from(jobAssignments)
+    .innerJoin(
+      executionPlans,
+      eq(executionPlans.id, jobAssignments.executionPlanId),
+    )
+    .where(
+      and(
+        eq(jobAssignments.id, assignmentId),
+        eq(jobAssignments.workerId, workerId),
+        inArray(jobAssignments.status, [...ACCEPTABLE_ASSIGNMENT_STATUSES]),
+        currentAttemptPredicate(),
+      ),
+    )
+    .limit(1);
+
+  if (!row) {
+    return throwAssignmentTransitionError(workerId, assignmentId);
+  }
+
+  return {
+    assignmentId: row.assignmentId,
+    jobId: row.jobId,
+    stageIndex: row.stageIndex,
+    attempt: row.attempt,
+    modelId: row.modelId,
+    planJson: row.planJson,
+  };
+}
+
+/**
+ * Every participant row for the job's current replan attempt, in stage order.
+ * The accept route filters the plan's rpc stage indexes out of this list; the
+ * scheduler writes one row per stage atomically, so a short list means the
+ * group is not ready yet.
+ */
+export async function listAssignmentSiblings(
+  jobId: string,
+  attempt: number,
+): Promise<SiblingAssignment[]> {
+  return db
+    .select({
+      assignmentId: jobAssignments.id,
+      workerId: jobAssignments.workerId,
+      stageIndex: jobAssignments.stageIndex,
+      status: jobAssignments.status,
+    })
+    .from(jobAssignments)
+    .where(
+      and(
+        eq(jobAssignments.jobId, jobId),
+        eq(jobAssignments.attempt, attempt),
+      ),
+    )
+    .orderBy(jobAssignments.stageIndex);
+}
+
+/**
+ * Latest `hardwareProfiles.backend_capabilities` per worker. The accept route
+ * reads these fresh (never cached on the assignment row) for the build gate and
+ * the RPC rendezvous address.
+ */
+export async function latestBackendCapabilities(
+  workerIds: readonly string[],
+): Promise<Map<string, Record<string, unknown> | null>> {
+  const latest = new Map<string, Record<string, unknown> | null>();
+  if (workerIds.length === 0) {
+    return latest;
+  }
+  const rows = await db
+    .select({
+      workerId: hardwareProfiles.workerId,
+      backendCapabilities: hardwareProfiles.backendCapabilities,
+    })
+    .from(hardwareProfiles)
+    .where(inArray(hardwareProfiles.workerId, [...workerIds]))
+    .orderBy(
+      desc(hardwareProfiles.observedAt),
+      desc(hardwareProfiles.id),
+    );
+  for (const row of rows) {
+    if (!latest.has(row.workerId)) {
+      latest.set(row.workerId, row.backendCapabilities ?? null);
+    }
+  }
+  return latest;
+}
+
+/** Manifest shard looked up by the plan stage's `shardKey`. */
+export async function loadModelShard(
+  modelId: string,
+  shardKey: string,
+): Promise<ModelShardRecord | null> {
+  const [row] = await db
+    .select({
+      shardKey: modelShards.shardKey,
+      firstLayer: modelShards.firstLayer,
+      lastLayer: modelShards.lastLayer,
+      sizeBytes: modelShards.sizeBytes,
+      sha256: modelShards.sha256,
+    })
+    .from(modelShards)
+    .where(
+      and(
+        eq(modelShards.modelId, modelId),
+        eq(modelShards.shardKey, shardKey),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 /**

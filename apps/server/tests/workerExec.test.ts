@@ -5,8 +5,10 @@ import { buildApp } from '../src/app.js';
 import { closeDb, db } from '../src/db/client.js';
 import {
   executionPlans,
+  hardwareProfiles,
   inferenceJobs,
   jobAssignments,
+  modelShards,
   models,
   users,
   workerSessions,
@@ -16,6 +18,11 @@ import { readPromptHold, writePromptHold } from '../src/jobs/promptHold.js';
 import { STREAM_EOF, readTokenStream } from '../src/jobs/tokenStream.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { promptHoldKey, tokensKey } from '../src/redis/keys.js';
+import {
+  RPC_READY_POLL_MS,
+  RPC_READY_WAIT_MS,
+  pipelineAcceptTiming,
+} from '../src/routes/workerExec.js';
 
 /**
  * Worker execution endpoint tests (Task 2). They expect a migrated Postgres and
@@ -64,9 +71,13 @@ async function registerWorker(
   return { workerId: body.workerId, sessionToken: body.sessionToken };
 }
 
-async function createJob(maxOutputTokens: number | null = null): Promise<{
+async function createJob(
+  maxOutputTokens: number | null = null,
+  planJson: Record<string, unknown> = {},
+): Promise<{
   jobId: string;
   planId: string;
+  modelId: string;
 }> {
   const [owner] = await db
     .insert(users)
@@ -90,7 +101,7 @@ async function createJob(maxOutputTokens: number | null = null): Promise<{
       modelId: model!.id,
       modelRevision: 'r1',
       planHash: nextLabel('hash'),
-      planJson: {},
+      planJson,
     })
     .returning();
   planIds.push(plan!.id);
@@ -105,7 +116,7 @@ async function createJob(maxOutputTokens: number | null = null): Promise<{
     .returning();
   jobIds.push(job!.id);
 
-  return { jobId: job!.id, planId: plan!.id };
+  return { jobId: job!.id, planId: plan!.id, modelId: model!.id };
 }
 
 async function createAssignment(input: {
@@ -133,6 +144,74 @@ async function createAssignment(input: {
   return assignment!.id;
 }
 
+type PipelineRole = 'front' | 'rpc';
+
+interface PipelineStageFixture {
+  workerGroup: PipelineRole;
+  shardKey: string;
+  firstLayer: number;
+  lastLayer: number;
+  llamacppBuild?: string;
+}
+
+/** Synthetic manifest values; nothing here is a real weight file. */
+const PIPELINE_GGUF_SHA256 = 'c'.repeat(64);
+const PIPELINE_SHARD_BYTES = 8_192;
+
+/**
+ * Creates a model/plan/job whose plan is pipeline-shaped (one stage per
+ * participant) plus the matching `model_shards` manifest rows. Assignments are
+ * created per test so each role can accept its own row.
+ */
+async function createPipelineJob(
+  stages: PipelineStageFixture[],
+  maxOutputTokens: number | null = null,
+): Promise<{ jobId: string; planId: string; modelId: string }> {
+  const { jobId, planId, modelId } = await createJob(maxOutputTokens, {
+    stages: stages.map((stage, stageIndex) => ({
+      stageIndex,
+      workerGroup: stage.workerGroup,
+      backend: stage.workerGroup === 'front' ? 'llamacpp' : 'rpc',
+      ...(stage.llamacppBuild === undefined
+        ? {}
+        : { llamacppBuild: stage.llamacppBuild }),
+      shardKey: stage.shardKey,
+      firstLayer: stage.firstLayer,
+      lastLayer: stage.lastLayer,
+      requiredVramMb: 1_000,
+      requiredRamMb: 1_000,
+    })),
+  });
+
+  await db.insert(modelShards).values(
+    stages.map((stage) => ({
+      modelId,
+      shardKey: stage.shardKey,
+      firstLayer: stage.firstLayer,
+      lastLayer: stage.lastLayer,
+      sizeBytes: PIPELINE_SHARD_BYTES,
+      sha256: PIPELINE_GGUF_SHA256,
+    })),
+  );
+
+  return { jobId, planId, modelId };
+}
+
+/** Latest hardware-profile capabilities are what accept reads at runtime. */
+async function advertiseCapabilities(
+  workerId: string,
+  capabilities: Record<string, unknown>,
+): Promise<void> {
+  await db.insert(hardwareProfiles).values({
+    workerId,
+    backendCapabilities: capabilities,
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function auth(worker: RegisteredWorker): Record<string, string> {
   return { authorization: `Bearer ${worker.sessionToken}` };
 }
@@ -140,6 +219,9 @@ function auth(worker: RegisteredWorker): Record<string, string> {
 afterAll(async () => {
   try {
     if (workerIds.length > 0) {
+      await db
+        .delete(hardwareProfiles)
+        .where(inArray(hardwareProfiles.workerId, workerIds));
       await db
         .delete(workerSessions)
         .where(inArray(workerSessions.workerId, workerIds));
@@ -158,6 +240,9 @@ afterAll(async () => {
       await db.delete(executionPlans).where(inArray(executionPlans.id, planIds));
     }
     if (modelIds.length > 0) {
+      await db
+        .delete(modelShards)
+        .where(inArray(modelShards.modelId, modelIds));
       await db.delete(models).where(inArray(models.id, modelIds));
     }
     if (workerIds.length > 0) {
@@ -538,6 +623,493 @@ describe('worker execution endpoints', () => {
         error: { code: 'UNAUTHORIZED' },
       });
     } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('pipeline accept rendezvous', () => {
+  it('returns the rpc shard block and never a prompt', async () => {
+    const app = buildApp();
+    try {
+      const worker = await registerWorker(app);
+      const { jobId, planId } = await createPipelineJob([
+        {
+          workerGroup: 'rpc',
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+        {
+          workerGroup: 'front',
+          shardKey: 's1',
+          firstLayer: 6,
+          lastLayer: 11,
+          llamacppBuild: 'b11960',
+        },
+      ]);
+      await advertiseCapabilities(worker.workerId, {
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        rpcListenAddr: '127.0.0.1:50052',
+      });
+      const assignmentId = await createAssignment({
+        jobId,
+        planId,
+        workerId: worker.workerId,
+        status: 'READY',
+        stageIndex: 0,
+        acceptedAt: new Date(),
+      });
+      const prompt = `hold must stay on the front ${runId}`;
+      await writePromptHold(jobId, prompt, 120);
+
+      const accept = await app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${assignmentId}/accept`,
+        headers: auth(worker),
+      });
+      expect(accept.statusCode).toBe(200);
+      const body = accept.json();
+      expect(body).toEqual({
+        assignmentId,
+        jobId,
+        pipeline: {
+          role: 'rpc',
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+      });
+      expect(body).not.toHaveProperty('prompt');
+      expect(body).not.toHaveProperty('maxTokens');
+      // The hold is still readable and untouched by an rpc accept.
+      expect(await readPromptHold(jobId)).toBe(prompt);
+
+      const [row] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, assignmentId));
+      expect(row?.status).toBe('ACCEPTED');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('accepts an rpc assignment when no prompt hold exists', async () => {
+    const app = buildApp();
+    try {
+      const worker = await registerWorker(app);
+      const { jobId, planId } = await createPipelineJob([
+        {
+          workerGroup: 'rpc',
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+        {
+          workerGroup: 'front',
+          shardKey: 's1',
+          firstLayer: 6,
+          lastLayer: 11,
+          llamacppBuild: 'b11960',
+        },
+      ]);
+      await advertiseCapabilities(worker.workerId, {
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        rpcListenAddr: '127.0.0.1:50052',
+      });
+      const assignmentId = await createAssignment({
+        jobId,
+        planId,
+        workerId: worker.workerId,
+        status: 'READY',
+        stageIndex: 0,
+        acceptedAt: new Date(),
+      });
+      // No writePromptHold: an rpc accept must never require prompt content.
+
+      const accept = await app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${assignmentId}/accept`,
+        headers: auth(worker),
+      });
+      expect(accept.statusCode).toBe(200);
+      expect(accept.json()).toMatchObject({
+        assignmentId,
+        jobId,
+        pipeline: { role: 'rpc', shardKey: 's0' },
+      });
+      expect(accept.json()).not.toHaveProperty('prompt');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('front accept waits for rpc peers and returns their addresses in stage order', async () => {
+    const previousWait = pipelineAcceptTiming.rpcReadyWaitMs;
+    pipelineAcceptTiming.rpcReadyWaitMs = 2_000;
+    const app = buildApp();
+    try {
+      const front = await registerWorker(app);
+      const firstRpc = await registerWorker(app);
+      const secondRpc = await registerWorker(app);
+      const { jobId, planId } = await createPipelineJob([
+        {
+          workerGroup: 'rpc',
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+        {
+          workerGroup: 'rpc',
+          shardKey: 's1',
+          firstLayer: 6,
+          lastLayer: 11,
+          llamacppBuild: 'b11960',
+        },
+        {
+          workerGroup: 'front',
+          shardKey: 's2',
+          firstLayer: 12,
+          lastLayer: 17,
+          llamacppBuild: 'b11960',
+        },
+      ]);
+      await advertiseCapabilities(front.workerId, {
+        role: 'front',
+        backend: 'llamacpp',
+        llamacppBuild: 'b11960',
+      });
+      // Addresses are deliberately inverse to stage order so the assertion
+      // proves rpcPeers is sorted by stageIndex, not dial-address string.
+      await advertiseCapabilities(firstRpc.workerId, {
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        rpcListenAddr: '127.0.0.1:50053',
+      });
+      await advertiseCapabilities(secondRpc.workerId, {
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        rpcListenAddr: '127.0.0.1:50052',
+      });
+
+      const frontAssignment = await createAssignment({
+        jobId,
+        planId,
+        workerId: front.workerId,
+        status: 'READY',
+        stageIndex: 2,
+        acceptedAt: new Date(),
+      });
+      const firstRpcAssignment = await createAssignment({
+        jobId,
+        planId,
+        workerId: firstRpc.workerId,
+        status: 'READY',
+        stageIndex: 0,
+        acceptedAt: new Date(),
+      });
+      const secondRpcAssignment = await createAssignment({
+        jobId,
+        planId,
+        workerId: secondRpc.workerId,
+        status: 'READY',
+        stageIndex: 1,
+        acceptedAt: new Date(),
+      });
+      const prompt = `front prompt ${runId}`;
+      await writePromptHold(jobId, prompt, 120);
+
+      const acceptPromise = app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${frontAssignment}/accept`,
+        headers: auth(front),
+      });
+      const early = await Promise.race([
+        acceptPromise.then(() => 'settled' as const),
+        delay(150).then(() => 'waiting' as const),
+      ]);
+      // Both rpc rows accept while the front route is in its wait loop.
+      await db
+        .update(jobAssignments)
+        .set({ status: 'ACCEPTED' })
+        .where(
+          inArray(jobAssignments.id, [
+            firstRpcAssignment,
+            secondRpcAssignment,
+          ]),
+        );
+
+      const accept = await acceptPromise;
+      expect(early).toBe('waiting');
+      expect(accept.statusCode).toBe(200);
+      expect(accept.json()).toEqual({
+        assignmentId: frontAssignment,
+        jobId,
+        prompt,
+        maxTokens: 512,
+        pipeline: {
+          role: 'front',
+          rpcPeers: [
+            {
+              assignmentId: firstRpcAssignment,
+              address: '127.0.0.1:50053',
+            },
+            {
+              assignmentId: secondRpcAssignment,
+              address: '127.0.0.1:50052',
+            },
+          ],
+          ggufSha256: PIPELINE_GGUF_SHA256,
+          ggufSizeBytes: PIPELINE_SHARD_BYTES,
+          llamacppBuild: 'b11960',
+        },
+      });
+
+      const [frontRow] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, frontAssignment));
+      expect(frontRow?.status).toBe('ACCEPTED');
+    } finally {
+      pipelineAcceptTiming.rpcReadyWaitMs = previousWait;
+      await app.close();
+    }
+  });
+
+  it('times out the front accept with 409 RPC_NOT_READY', async () => {
+    const previousWait = pipelineAcceptTiming.rpcReadyWaitMs;
+    pipelineAcceptTiming.rpcReadyWaitMs = 200;
+    const app = buildApp();
+    try {
+      const front = await registerWorker(app);
+      const rpc = await registerWorker(app);
+      const { jobId, planId } = await createPipelineJob([
+        {
+          workerGroup: 'rpc',
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+        {
+          workerGroup: 'front',
+          shardKey: 's1',
+          firstLayer: 6,
+          lastLayer: 11,
+          llamacppBuild: 'b11960',
+        },
+      ]);
+      await advertiseCapabilities(front.workerId, {
+        role: 'front',
+        backend: 'llamacpp',
+        llamacppBuild: 'b11960',
+      });
+      await advertiseCapabilities(rpc.workerId, {
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        rpcListenAddr: '127.0.0.1:50052',
+      });
+      const frontAssignment = await createAssignment({
+        jobId,
+        planId,
+        workerId: front.workerId,
+        status: 'READY',
+        stageIndex: 1,
+        acceptedAt: new Date(),
+      });
+      // The rpc row never leaves READY.
+      await createAssignment({
+        jobId,
+        planId,
+        workerId: rpc.workerId,
+        status: 'READY',
+        stageIndex: 0,
+        acceptedAt: new Date(),
+      });
+      await writePromptHold(jobId, `timeout prompt ${runId}`, 120);
+
+      const startedAt = Date.now();
+      const accept = await app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${frontAssignment}/accept`,
+        headers: auth(front),
+      });
+      const elapsedMs = Date.now() - startedAt;
+
+      expect(RPC_READY_WAIT_MS).toBe(60_000);
+      expect(RPC_READY_POLL_MS).toBe(100);
+      expect(accept.statusCode).toBe(409);
+      expect(accept.json()).toEqual({ error: { code: 'RPC_NOT_READY' } });
+      expect(elapsedMs).toBeGreaterThanOrEqual(150);
+      expect(elapsedMs).toBeLessThan(5_000);
+
+      const [frontRow] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, frontAssignment));
+      expect(frontRow?.status).toBe('READY');
+    } finally {
+      pipelineAcceptTiming.rpcReadyWaitMs = previousWait;
+      await app.close();
+    }
+  });
+
+  it('fails closed when an rpc peer address is not dialable', async () => {
+    const app = buildApp();
+    try {
+      const front = await registerWorker(app);
+      const rpc = await registerWorker(app);
+      const { jobId, planId } = await createPipelineJob([
+        {
+          workerGroup: 'rpc',
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+        {
+          workerGroup: 'front',
+          shardKey: 's1',
+          firstLayer: 6,
+          lastLayer: 11,
+          llamacppBuild: 'b11960',
+        },
+      ]);
+      await advertiseCapabilities(front.workerId, {
+        role: 'front',
+        backend: 'llamacpp',
+        llamacppBuild: 'b11960',
+      });
+      await advertiseCapabilities(rpc.workerId, {
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        rpcListenAddr: 'invalid',
+      });
+      const dispatchedAt = new Date();
+      const frontAssignment = await createAssignment({
+        jobId,
+        planId,
+        workerId: front.workerId,
+        status: 'READY',
+        stageIndex: 1,
+        acceptedAt: dispatchedAt,
+      });
+      const rpcAssignment = await createAssignment({
+        jobId,
+        planId,
+        workerId: rpc.workerId,
+        status: 'READY',
+        stageIndex: 0,
+        acceptedAt: new Date(),
+      });
+      // The peer is already ACCEPTED, so only its address can fail the accept.
+      await db
+        .update(jobAssignments)
+        .set({ status: 'ACCEPTED' })
+        .where(eq(jobAssignments.id, rpcAssignment));
+      await writePromptHold(jobId, `invalid address prompt ${runId}`, 120);
+
+      const accept = await app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${frontAssignment}/accept`,
+        headers: auth(front),
+      });
+      expect(accept.statusCode).toBe(409);
+      expect(accept.json()).toEqual({ error: { code: 'RPC_NOT_READY' } });
+
+      const [frontRow] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, frontAssignment));
+      // Fail closed: a broken rendezvous must not leave the front ACCEPTED.
+      expect(frontRow?.status).toBe('READY');
+      expect(frontRow?.acceptedAt?.getTime()).toBe(dispatchedAt.getTime());
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('refuses accept with 409 BUILD_SKEW on a llama.cpp build mismatch', async () => {
+    const previousWait = pipelineAcceptTiming.rpcReadyWaitMs;
+    pipelineAcceptTiming.rpcReadyWaitMs = 500;
+    const app = buildApp();
+    try {
+      const front = await registerWorker(app);
+      const rpc = await registerWorker(app);
+      const { jobId, planId } = await createPipelineJob([
+        {
+          workerGroup: 'rpc',
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 5,
+          llamacppBuild: 'b11960',
+        },
+        {
+          workerGroup: 'front',
+          shardKey: 's1',
+          firstLayer: 6,
+          lastLayer: 11,
+          llamacppBuild: 'b11960',
+        },
+      ]);
+      // The front advertises the wrong build for the pinned stage.
+      await advertiseCapabilities(front.workerId, {
+        role: 'front',
+        backend: 'llamacpp',
+        llamacppBuild: 'b11900',
+      });
+      await advertiseCapabilities(rpc.workerId, {
+        role: 'rpc',
+        backend: 'rpc',
+        llamacppBuild: 'b11960',
+        rpcListenAddr: '127.0.0.1:50052',
+      });
+      const frontAssignment = await createAssignment({
+        jobId,
+        planId,
+        workerId: front.workerId,
+        status: 'READY',
+        stageIndex: 1,
+        acceptedAt: new Date(),
+      });
+      await createAssignment({
+        jobId,
+        planId,
+        workerId: rpc.workerId,
+        status: 'READY',
+        stageIndex: 0,
+        acceptedAt: new Date(),
+      });
+      await writePromptHold(jobId, `build skew prompt ${runId}`, 120);
+
+      const accept = await app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${frontAssignment}/accept`,
+        headers: auth(front),
+      });
+      expect(accept.statusCode).toBe(409);
+      expect(accept.json()).toEqual({ error: { code: 'BUILD_SKEW' } });
+
+      const [frontRow] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, frontAssignment));
+      expect(frontRow?.status).toBe('READY');
+    } finally {
+      pipelineAcceptTiming.rpcReadyWaitMs = previousWait;
       await app.close();
     }
   });
