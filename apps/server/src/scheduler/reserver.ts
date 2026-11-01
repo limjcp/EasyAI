@@ -23,6 +23,15 @@ export interface ReserveStage {
   stageIndex: number;
 }
 
+export interface ReserveOptions {
+  /**
+   * Replan attempt. The idempotency key is
+   * `(job_id, stage_index, attempt)`, so a Task 7 replan MUST pass a bumped
+   * attempt instead of reusing attempt 0 (attempt 0 is planId-blind).
+   */
+  attempt?: number;
+}
+
 export type ReservationErrorCode =
   | 'INVALID_RESERVATION'
   | 'LEASE_UNAVAILABLE'
@@ -48,6 +57,7 @@ function assertReservationInput(
   planId: string,
   stages: readonly ReserveStage[],
   workerIds: readonly string[],
+  attempt: number,
 ): void {
   if (typeof jobId !== 'string' || jobId.trim().length === 0) {
     throw new ReservationError(
@@ -99,11 +109,19 @@ function assertReservationInput(
       );
     }
   }
+
+  if (!Number.isInteger(attempt) || attempt < 0) {
+    throw new ReservationError(
+      'INVALID_RESERVATION',
+      'attempt must be a non-negative integer',
+    );
+  }
 }
 
 async function loadReservedRows(
   jobId: string,
   stageIndices: number[],
+  attempt: number,
 ): Promise<AssignmentRow[]> {
   return db
     .select()
@@ -111,7 +129,7 @@ async function loadReservedRows(
     .where(
       and(
         eq(jobAssignments.jobId, jobId),
-        eq(jobAssignments.attempt, 0),
+        eq(jobAssignments.attempt, attempt),
         inArray(jobAssignments.stageIndex, stageIndices),
       ),
     );
@@ -156,6 +174,7 @@ function leasePayload(row: ProposedAssignment): string {
     jobId: row.jobId,
     planId: row.executionPlanId,
     stageIndex: row.stageIndex,
+    attempt: row.attempt,
     workerId: row.workerId,
     expiresAt: row.leaseExpiresAt.toISOString(),
   });
@@ -163,19 +182,22 @@ function leasePayload(row: ProposedAssignment): string {
 
 /**
  * Reserves every requested stage or throws. Idempotent on
- * `(job_id, stage_index, attempt=0)`: an existing reservation is returned
- * untouched, even if different workers were proposed.
+ * `(job_id, stage_index, attempt)`: an existing reservation is returned
+ * untouched, even if different workers or a different planId were proposed.
+ * Task 7 replans must pass `{ attempt: n + 1 }`; attempt 0 is never reused.
  */
 export async function reservePlan(
   jobId: string,
   planId: string,
   stages: readonly ReserveStage[],
   workerIds: readonly string[],
+  options: ReserveOptions = {},
 ): Promise<AssignmentRow[]> {
-  assertReservationInput(jobId, planId, stages, workerIds);
+  const attempt = options.attempt ?? 0;
+  assertReservationInput(jobId, planId, stages, workerIds, attempt);
 
   const stageIndices = stages.map((stage) => stage.stageIndex);
-  const existing = await loadReservedRows(jobId, stageIndices);
+  const existing = await loadReservedRows(jobId, stageIndices, attempt);
   if (existing.length === stageIndices.length) {
     return orderRows(existing, stages);
   }
@@ -193,7 +215,7 @@ export async function reservePlan(
         workerId: workerIds[index]!,
         executionPlanId: planId,
         stageIndex: stage.stageIndex,
-        attempt: 0,
+        attempt,
         leaseExpiresAt: expiresAt,
         status: 'RESERVED',
       },
@@ -215,7 +237,7 @@ export async function reservePlan(
       if (!claimed) {
         // A concurrent reservation may have completed while we raced for
         // leases; its durable rows win (idempotent contract).
-        const raced = await loadReservedRows(jobId, stageIndices);
+        const raced = await loadReservedRows(jobId, stageIndices, attempt);
         if (raced.length === stageIndices.length) {
           return orderRows(raced, stages);
         }
@@ -249,7 +271,7 @@ export async function reservePlan(
     // released, but leases for rows we inserted must survive read failures.
     committed = true;
 
-    const rows = await loadReservedRows(jobId, stageIndices);
+    const rows = await loadReservedRows(jobId, stageIndices, attempt);
     if (rows.length !== stageIndices.length) {
       throw new ReservationError(
         'RESERVATION_INCOMPLETE',

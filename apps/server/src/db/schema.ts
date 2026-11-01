@@ -231,7 +231,7 @@ export const inferenceJobs = pgTable(
     ),
     statusCheck: check(
       'inference_jobs_status_check',
-      sql`${table.status} in ('QUEUED', 'PLANNING', 'RESERVING', 'PREPARING', 'RUNNING', 'COMPLETED', 'RECOVERING', 'REPLANNING', 'FAILED', 'CANCELLED', 'EXPIRED')`,
+      sql`${table.status} in ('QUEUED', 'PLANNING', 'RESERVING', 'PREPARING', 'RUNNING', 'COMPLETED', 'RECOVERING', 'REPLANNING', 'FAILED', 'CANCELLED', 'EXPIRED', 'PENDING', 'RESERVED', 'ASSIGNED', 'READY', 'STREAMING')`,
     ),
   }),
 );
