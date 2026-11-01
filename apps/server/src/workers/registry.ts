@@ -6,6 +6,7 @@ import {
   inferenceJobs,
   jobAssignments,
   modelShards,
+  models,
   users,
   workerSessions,
   workers,
@@ -22,6 +23,9 @@ import {
 
 /** Wire protocol version accepted by this control-plane build. */
 export const PROTOCOL_VERSION = '1.0';
+
+/** Bytes in one mebibyte; `estimatedVramMb` divides shard bytes by this. */
+const BYTES_PER_MIB = 1_048_576;
 
 /** Development enrollment token namespace (single-use, in-memory consume). */
 export const SEED_ENROLL_TOKEN_PREFIX = 'seed-enroll-';
@@ -586,6 +590,14 @@ export interface ClaimableAssignment {
   jobId: string;
   stageIndex: number;
   attempt: number;
+  /**
+   * `models.model_key` of the job's model. Omitted together with
+   * `estimatedVramMb` when the model has no shard manifest rows, so an
+   * unknown model stays fail-open in the worker's policy gate.
+   */
+  model?: string;
+  /** Weights-only estimate: `ceil(sum(model_shards.size_bytes) / 1 MiB)`. */
+  estimatedVramMb?: number;
 }
 
 export interface AcceptedAssignment {
@@ -720,7 +732,67 @@ export async function listClaimableAssignments(
     }
   }
 
-  return rows.filter((row) => row.attempt === currentAttempt.get(row.jobId));
+  const claimable = rows.filter(
+    (row) => row.attempt === currentAttempt.get(row.jobId),
+  );
+  if (claimable.length === 0) {
+    return [];
+  }
+
+  // Read-time join only (no migration): each job's model key plus its
+  // weights-only shard total. Missing shards leave both optional fields off.
+  const claimableJobIds = [...new Set(claimable.map((row) => row.jobId))];
+  const jobModels = await db
+    .select({
+      jobId: inferenceJobs.id,
+      modelId: inferenceJobs.modelId,
+      modelKey: models.modelKey,
+    })
+    .from(inferenceJobs)
+    .innerJoin(models, eq(models.id, inferenceJobs.modelId))
+    .where(inArray(inferenceJobs.id, claimableJobIds));
+  const jobModelById = new Map(jobModels.map((row) => [row.jobId, row]));
+
+  const modelIds = [...new Set(jobModels.map((row) => row.modelId))];
+  const shardTotals = new Map<string, number>();
+  if (modelIds.length > 0) {
+    const totals = await db
+      .select({
+        modelId: modelShards.modelId,
+        totalBytes: sql<string | null>`sum(${modelShards.sizeBytes})`,
+      })
+      .from(modelShards)
+      .where(inArray(modelShards.modelId, modelIds))
+      .groupBy(modelShards.modelId);
+    for (const row of totals) {
+      if (row.totalBytes === null) {
+        continue;
+      }
+      shardTotals.set(row.modelId, Number(row.totalBytes));
+    }
+  }
+
+  return claimable.map((row) => {
+    const jobModel = jobModelById.get(row.jobId);
+    const totalBytes = jobModel
+      ? shardTotals.get(jobModel.modelId)
+      : undefined;
+    const estimatedVramMb =
+      totalBytes === undefined
+        ? undefined
+        : Math.ceil(totalBytes / BYTES_PER_MIB);
+    return {
+      assignmentId: row.assignmentId,
+      jobId: row.jobId,
+      stageIndex: row.stageIndex,
+      attempt: row.attempt,
+      // Omit both keys rather than sending null/0: the worker treats an
+      // absent estimate as "unknown" and keeps its gate open (fail-open).
+      ...(jobModel && estimatedVramMb !== undefined
+        ? { model: jobModel.modelKey, estimatedVramMb }
+        : {}),
+    };
+  });
 }
 
 /**

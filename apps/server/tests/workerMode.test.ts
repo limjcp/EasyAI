@@ -12,6 +12,7 @@ import {
   inferenceJobs,
   jobAssignments,
   jobMetrics,
+  modelShards,
   models,
 } from '../src/db/schema.js';
 import { readPromptHold } from '../src/jobs/promptHold.js';
@@ -183,6 +184,36 @@ async function latestJobId(scenario: JobsScenario): Promise<string> {
     throw new Error('expected the chat request to create a job');
   }
   return row.id;
+}
+
+/** Job plus a claimable assignment for the scenario's first worker. */
+async function createPollableAssignment(
+  scenario: JobsScenario,
+): Promise<{ jobId: string; assignmentId: string }> {
+  const [job] = await db
+    .insert(inferenceJobs)
+    .values({ userId: scenario.userId, modelId: scenario.modelId })
+    .returning({ id: inferenceJobs.id });
+  if (!job) {
+    throw new Error('job insert failed');
+  }
+  scenario.trackJob(job.id);
+
+  const [assignment] = await db
+    .insert(jobAssignments)
+    .values({
+      jobId: job.id,
+      workerId: scenario.workerIds[0]!,
+      executionPlanId: scenario.planId,
+      stageIndex: 0,
+      attempt: 0,
+      status: 'ASSIGNED',
+    })
+    .returning({ id: jobAssignments.id });
+  if (!assignment) {
+    throw new Error('assignment insert failed');
+  }
+  return { jobId: job.id, assignmentId: assignment.id };
 }
 
 /** Wait until `executeJob` has transitioned the job to STREAMING. */
@@ -491,4 +522,96 @@ describe('gateway worker-executed mode', () => {
       delete env[WORKER_MODE_ENV];
     }
   }, 20_000);
+});
+
+describe('worker poll view model estimate', () => {
+  it('carries the model key and shard VRAM estimate', async () => {
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    try {
+      // The scenario model key is random; this test pins the wire value.
+      await db
+        .update(models)
+        .set({ modelKey: 'm-test', revision: `r1-${randomUUID()}` })
+        .where(eq(models.id, scenario.modelId));
+      await db.insert(modelShards).values([
+        {
+          modelId: scenario.modelId,
+          shardKey: 's0',
+          firstLayer: 0,
+          lastLayer: 14,
+          sizeBytes: 600_000_000,
+          sha256: 'a'.repeat(64),
+        },
+        {
+          modelId: scenario.modelId,
+          shardKey: 's1',
+          firstLayer: 15,
+          lastLayer: 29,
+          sizeBytes: 500_000_000,
+          sha256: 'b'.repeat(64),
+        },
+      ]);
+      const { jobId, assignmentId } = await createPollableAssignment(scenario);
+
+      const poll = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/assignments',
+        headers: {
+          authorization: `Bearer ${await mintSessionToken(scenario.workerIds[0]!)}`,
+        },
+      });
+
+      expect(poll.statusCode).toBe(200);
+      expect(poll.json()).toEqual({
+        assignments: [
+          {
+            assignmentId,
+            jobId,
+            stageIndex: 0,
+            attempt: 0,
+            model: 'm-test',
+            // ceil(1_100_000_000 / 1_048_576) = 1050; 1049 MiB would be
+            // 1_099_956_224 bytes, below the shard total.
+            estimatedVramMb: 1050,
+          },
+        ],
+      });
+    } finally {
+      await db
+        .delete(modelShards)
+        .where(eq(modelShards.modelId, scenario.modelId));
+      await app.close();
+      await scenario.cleanup();
+    }
+  });
+
+  it('omits both fields when the model has no shards', async () => {
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    try {
+      const { jobId, assignmentId } = await createPollableAssignment(scenario);
+
+      const poll = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/assignments',
+        headers: {
+          authorization: `Bearer ${await mintSessionToken(scenario.workerIds[0]!)}`,
+        },
+      });
+
+      expect(poll.statusCode).toBe(200);
+      const body = poll.json() as {
+        assignments: Array<Record<string, unknown>>;
+      };
+      expect(body.assignments).toEqual([
+        { assignmentId, jobId, stageIndex: 0, attempt: 0 },
+      ]);
+      expect(body.assignments[0]).not.toHaveProperty('model');
+      expect(body.assignments[0]).not.toHaveProperty('estimatedVramMb');
+    } finally {
+      await app.close();
+      await scenario.cleanup();
+    }
+  });
 });
