@@ -47,6 +47,14 @@ const CLAIMABLE_ASSIGNMENT_STATUSES = [
   'READY',
 ] as const;
 
+/**
+ * Assignment states a first accept may transition from. The scheduler
+ * dispatches every row as `READY` with `accepted_at` pre-set
+ * (`jobs/service.ts:1024-1035`), so `READY` must stay acceptable; `ACCEPTED`
+ * is deliberately absent so a second accept fails closed on status alone.
+ */
+const ACCEPTABLE_ASSIGNMENT_STATUSES = ['ASSIGNED', 'READY'] as const;
+
 /** Assignment states that may produce token chunks or complete. */
 const EXECUTABLE_ASSIGNMENT_STATUSES = ['ACCEPTED', 'READY'] as const;
 
@@ -629,10 +637,13 @@ export async function listClaimableAssignments(
 
 /**
  * Worker accept. The single conditional UPDATE is the race gate: status must
- * still be claimable, the row must not have been accepted before
- * (`accepted_at IS NULL`, which makes a second accept fail closed), and the
- * attempt must be the job's current one. A worker that loses the race gets
- * `409 ASSIGNMENT_NOT_READY` (or 404 when the row is not theirs).
+ * still be first-acceptable (`ASSIGNED` or `READY`; `ACCEPTED` is excluded so
+ * a second accept fails closed) and the attempt must be the job's current one.
+ * `accepted_at` is intentionally NOT part of the gate: the scheduler pre-sets
+ * it when it dispatches a `READY` row (`jobs/service.ts:1024-1035`), so
+ * requiring a null value would reject every production row. A worker that
+ * loses the race gets `409 ASSIGNMENT_NOT_READY` (or 404 when the row is not
+ * theirs).
  */
 export async function acceptAssignment(
   workerId: string,
@@ -645,8 +656,7 @@ export async function acceptAssignment(
       and(
         eq(jobAssignments.id, assignmentId),
         eq(jobAssignments.workerId, workerId),
-        inArray(jobAssignments.status, [...CLAIMABLE_ASSIGNMENT_STATUSES]),
-        isNull(jobAssignments.acceptedAt),
+        inArray(jobAssignments.status, [...ACCEPTABLE_ASSIGNMENT_STATUSES]),
         currentAttemptPredicate(),
       ),
     )
@@ -670,12 +680,15 @@ export async function acceptAssignment(
 }
 
 /**
- * Ownership/state gate shared by the tokens route (registry keeps DB access
- * out of routes). Does not mutate: index continuity is validated afterwards.
+ * Ownership/current-attempt gate for a worker's assignment in one of the
+ * given states. Keeps DB access in the registry while letting routes pick the
+ * lifecycle phase they need. Never mutates; classification matches the
+ * conditional updates (404 not visible to this worker, 409 wrong state).
  */
-export async function requireExecutableAssignment(
+async function loadAssignmentForWorker(
   workerId: string,
   assignmentId: string,
+  statuses: readonly string[],
 ): Promise<ExecutableAssignment> {
   const [row] = await db
     .select({
@@ -687,7 +700,7 @@ export async function requireExecutableAssignment(
       and(
         eq(jobAssignments.id, assignmentId),
         eq(jobAssignments.workerId, workerId),
-        inArray(jobAssignments.status, [...EXECUTABLE_ASSIGNMENT_STATUSES]),
+        inArray(jobAssignments.status, [...statuses]),
         currentAttemptPredicate(),
       ),
     )
@@ -698,6 +711,37 @@ export async function requireExecutableAssignment(
   }
 
   return { assignmentId: row.assignmentId, jobId: row.jobId };
+}
+
+/**
+ * Read-only gate used by the accept route to resolve the job id (and thus the
+ * prompt hold) before any mutation. The conditional update in
+ * `acceptAssignment` remains the authoritative race gate.
+ */
+export async function requireAcceptableAssignment(
+  workerId: string,
+  assignmentId: string,
+): Promise<ExecutableAssignment> {
+  return loadAssignmentForWorker(
+    workerId,
+    assignmentId,
+    ACCEPTABLE_ASSIGNMENT_STATUSES,
+  );
+}
+
+/**
+ * Ownership/state gate shared by the tokens route. Does not mutate: index
+ * continuity is validated afterwards.
+ */
+export async function requireExecutableAssignment(
+  workerId: string,
+  assignmentId: string,
+): Promise<ExecutableAssignment> {
+  return loadAssignmentForWorker(
+    workerId,
+    assignmentId,
+    EXECUTABLE_ASSIGNMENT_STATUSES,
+  );
 }
 
 /**

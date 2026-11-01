@@ -29,6 +29,7 @@ import {
   acceptAssignment,
   completeAssignment,
   listClaimableAssignments,
+  requireAcceptableAssignment,
   requireExecutableAssignment,
 } from '../workers/registry.js';
 import {
@@ -125,25 +126,31 @@ export function registerWorkerExecRoutes(app: FastifyInstance): void {
               return reply;
             }
 
-            const accepted = await acceptAssignment(
+            const pending = await requireAcceptableAssignment(
               request.worker.id,
               params.id,
             );
-            const prompt = await readPromptHold(accepted.jobId);
+            // Read the hold BEFORE the conditional update: an expired/missing
+            // hold must fail closed without leaving the row ACCEPTED (which
+            // would force a /reject + replan on the retry). The residual
+            // check-then-act window is acceptable: a concurrent accept still
+            // loses the conditional update and gets 409.
+            const prompt = await readPromptHold(pending.jobId);
             if (prompt === null) {
-              // The hold is short-lived by design. Fail closed: the worker
-              // rejects this assignment (ACCEPTED is rejectable) instead of
-              // running an empty prompt.
               request.log.warn(
                 {
-                  assignmentId: accepted.assignmentId,
-                  jobId: accepted.jobId,
+                  assignmentId: pending.assignmentId,
+                  jobId: pending.jobId,
                 },
                 'prompt hold missing or expired',
               );
               return sendError(reply, 409, 'ASSIGNMENT_NOT_READY');
             }
 
+            const accepted = await acceptAssignment(
+              request.worker.id,
+              params.id,
+            );
             return reply.code(200).send({
               assignmentId: accepted.assignmentId,
               jobId: accepted.jobId,

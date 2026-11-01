@@ -115,6 +115,7 @@ async function createAssignment(input: {
   status?: string;
   stageIndex?: number;
   attempt?: number;
+  acceptedAt?: Date | null;
 }): Promise<string> {
   const [assignment] = await db
     .insert(jobAssignments)
@@ -125,6 +126,7 @@ async function createAssignment(input: {
       stageIndex: input.stageIndex ?? 0,
       attempt: input.attempt ?? 0,
       status: input.status ?? 'ASSIGNED',
+      acceptedAt: input.acceptedAt ?? null,
     })
     .returning();
   assignmentIds.push(assignment!.id);
@@ -182,10 +184,15 @@ describe('worker execution endpoints', () => {
     try {
       const worker = await registerWorker(app);
       const { jobId, planId } = await createJob();
+      // Production shape: scheduleAndReserve dispatches READY rows with
+      // accepted_at already set (service.ts:1024-1035).
+      const dispatchedAt = new Date();
       const assignmentId = await createAssignment({
         jobId,
         planId,
         workerId: worker.workerId,
+        status: 'READY',
+        acceptedAt: dispatchedAt,
       });
       const prompt = `hold-only prompt ${runId}`;
       await writePromptHold(jobId, prompt, 120);
@@ -217,6 +224,15 @@ describe('worker execution endpoints', () => {
         // inference_jobs.max_output_tokens is null for this job.
         maxTokens: 512,
       });
+
+      const [acceptedRow] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, assignmentId));
+      expect(acceptedRow?.status).toBe('ACCEPTED');
+      expect(acceptedRow?.acceptedAt?.getTime()).toBeGreaterThanOrEqual(
+        dispatchedAt.getTime(),
+      );
 
       const secondAccept = await app.inject({
         method: 'POST',
@@ -324,6 +340,7 @@ describe('worker execution endpoints', () => {
         planId,
         workerId: worker.workerId,
         status: 'READY',
+        acceptedAt: new Date(),
       });
       await writePromptHold(jobId, 'another redacted prompt', 120);
 
@@ -334,6 +351,43 @@ describe('worker execution endpoints', () => {
       });
       expect(accept.statusCode).toBe(200);
       expect(accept.json()).toMatchObject({ maxTokens: 1024 });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('leaves a production READY assignment unmutated when the prompt hold is missing', async () => {
+    const app = buildApp();
+    try {
+      const worker = await registerWorker(app);
+      const { jobId, planId } = await createJob();
+      const dispatchedAt = new Date();
+      const assignmentId = await createAssignment({
+        jobId,
+        planId,
+        workerId: worker.workerId,
+        status: 'READY',
+        acceptedAt: dispatchedAt,
+      });
+      // No writePromptHold: the hold expired or was never written.
+
+      const accept = await app.inject({
+        method: 'POST',
+        url: `/v1/worker/assignments/${assignmentId}/accept`,
+        headers: auth(worker),
+      });
+      expect(accept.statusCode).toBe(409);
+      expect(accept.json()).toEqual({
+        error: { code: 'ASSIGNMENT_NOT_READY' },
+      });
+
+      const [row] = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.id, assignmentId));
+      // The pre-mutation hold check must not leave the row ACCEPTED.
+      expect(row?.status).toBe('READY');
+      expect(row?.acceptedAt?.getTime()).toBe(dispatchedAt.getTime());
     } finally {
       await app.close();
     }
