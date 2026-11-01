@@ -423,7 +423,16 @@ impl Supervisor {
         let log = Arc::new(Mutex::new(OpenOptions::new().create(true).append(true).open(&log_path)?));
 
         let token = platform::random_token_hex();
-        let env = build_child_env(&self.config.data_dir, &self.config.env, &token);
+        // C-1: the enroll token is single-use and must never be replayed. Only
+        // the first launch of this supervisor may carry it; automatic restarts
+        // and operator resume both fall back to the refresh token persisted by
+        // the sidecar (`apps/worker/src/session.ts`).
+        let env = build_child_env_for_attempt(
+            &self.config.data_dir,
+            &self.config.env,
+            &token,
+            attempt == 1,
+        );
 
         let mut command = Command::new(&self.config.program);
         command
@@ -722,13 +731,36 @@ pub fn parse_status_port_line(line: &str) -> Option<u16> {
 /// - a fresh `SIDECAR_STATUS_TOKEN` per launch (never persisted),
 /// - `DEVICE_KEY_PATH` forced into the app data dir,
 /// - `SIDECAR_CONTROL_STDIN=1` for the graceful-stop channel.
+///
+/// This is the first-launch form: it keeps an operator-supplied `ENROLL_TOKEN`.
+/// Automatic restarts use [`build_child_env_for_attempt`] with
+/// `include_enroll_token = false` (C-1).
 #[must_use]
 pub fn build_child_env(
     data_dir: &Path,
     input: &BTreeMap<String, String>,
     token: &str,
 ) -> BTreeMap<String, String> {
+    build_child_env_for_attempt(data_dir, input, token, true)
+}
+
+/// Builds the child environment for one launch attempt.
+///
+/// `include_enroll_token` is true only for the very first launch of a
+/// supervisor. The token is single-use on the control plane, so replaying it
+/// on a restart or a resume would register-fail and burn the backoff budget;
+/// the sidecar instead resumes the session with its persisted refresh token.
+#[must_use]
+fn build_child_env_for_attempt(
+    data_dir: &Path,
+    input: &BTreeMap<String, String>,
+    token: &str,
+    include_enroll_token: bool,
+) -> BTreeMap<String, String> {
     let mut env = input.clone();
+    if !include_enroll_token {
+        env.remove("ENROLL_TOKEN");
+    }
     env.insert("SIDECAR_STATUS_TOKEN".to_string(), token.to_string());
     env.insert(
         "DEVICE_KEY_PATH".to_string(),
@@ -786,6 +818,27 @@ mod tests {
             paths::device_key_path(data_dir).display().to_string()
         );
         assert_eq!(first["SIDECAR_CONTROL_STDIN"], "1");
+    }
+
+    #[test]
+    fn restart_env_strips_the_single_use_enroll_token() {
+        let data_dir = Path::new(r"C:\Users\vol\AppData\Roaming\EasyAI");
+        let mut input = BTreeMap::new();
+        input.insert("ENROLL_TOKEN".to_string(), "seed-enroll-once".to_string());
+        input.insert("BACKEND".to_string(), "canned".to_string());
+
+        let first = build_child_env_for_attempt(data_dir, &input, "aa", true);
+        let restart = build_child_env_for_attempt(data_dir, &input, "bb", false);
+
+        assert_eq!(first["ENROLL_TOKEN"], "seed-enroll-once");
+        assert!(
+            !restart.contains_key("ENROLL_TOKEN"),
+            "a restart must not replay the consumed enroll token"
+        );
+        // Everything else the launch needs is still injected.
+        assert_eq!(restart["BACKEND"], "canned");
+        assert_eq!(restart["SIDECAR_STATUS_TOKEN"], "bb");
+        assert_eq!(restart["SIDECAR_CONTROL_STDIN"], "1");
     }
 
     #[test]

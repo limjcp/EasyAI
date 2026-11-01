@@ -204,6 +204,81 @@ fn crash_loop_stops_after_exactly_five_restarts() {
 }
 
 #[test]
+fn restart_strips_the_single_use_enroll_token() {
+    let dir = TempDir::new("restart-enroll");
+    let data_dir = dir.0.join("EasyAI");
+    let spawn_log = dir.0.join("spawns.txt");
+
+    let mut options = stub_options(&data_dir);
+    options.args.push("--exit-immediately".into());
+    options.args.push("--spawn-log".into());
+    options.args.push(spawn_log.display().to_string());
+    options.env.insert("ENROLL_TOKEN".into(), "seed-enroll-task6".into());
+    options.max_restarts = 2;
+
+    let session = Session::spawn(options);
+    wait_for_state(
+        &session.supervisor,
+        &["ERROR"],
+        Duration::from_secs(20),
+    );
+
+    // C-1: the single-use token is only allowed on the initial launch; both
+    // automatic restarts must fall back to the persisted refresh token.
+    let lines: Vec<String> = fs::read_to_string(&spawn_log)
+        .expect("spawn log")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    assert_eq!(lines.len(), 3, "initial launch + two restarts");
+    assert!(
+        lines[0].contains("enroll=present"),
+        "first launch must carry ENROLL_TOKEN: {lines:?}"
+    );
+    for line in &lines[1..] {
+        assert!(
+            line.contains("enroll=absent"),
+            "restarts must not replay ENROLL_TOKEN: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn resume_strips_the_single_use_enroll_token() {
+    let dir = TempDir::new("resume-enroll");
+    let spawn_log = dir.0.join("spawns.txt");
+
+    let mut options = stub_options(&dir.0.join("EasyAI"));
+    options.args.push("--spawn-log".into());
+    options.args.push(spawn_log.display().to_string());
+    options.env.insert("ENROLL_TOKEN".into(), "seed-enroll-task6".into());
+
+    let session = Session::spawn(options);
+    wait_for_state(&session.supervisor, &["IDLE"], Duration::from_secs(15));
+
+    session.supervisor.pause(2_000);
+    assert_eq!(session.supervisor.status().state, "PAUSED");
+    session.supervisor.resume().expect("resume");
+    wait_for_state(&session.supervisor, &["IDLE"], Duration::from_secs(15));
+
+    // An operator resume is a new launch of the same supervisor, not a first
+    // run: replaying a consumed enroll token would register-fail.
+    let lines: Vec<String> = fs::read_to_string(&spawn_log)
+        .expect("spawn log")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    assert_eq!(lines.len(), 2, "initial launch + resume");
+    assert!(lines[0].contains("enroll=present"), "lines: {lines:?}");
+    assert!(
+        lines[1].contains("enroll=absent"),
+        "resume must not replay ENROLL_TOKEN: {lines:?}"
+    );
+}
+
+#[test]
 fn disabled_policy_refuses_to_spawn_before_touching_disk() {
     let dir = TempDir::new("gate-disabled");
     let data_dir = dir.0.join("EasyAI");

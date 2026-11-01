@@ -926,7 +926,13 @@ async function rejectSafely(
   }
 }
 
-async function main(): Promise<void> {
+/**
+ * Process entrypoint used by both the CLI (`tsx src/index.ts`) and the
+ * single-file desktop sidecar (`src/sidecar.ts`). Exported so the bundler entry
+ * can invoke it directly: a bundled single-file executable has no source
+ * `import.meta.url` to compare against `process.argv[1]`.
+ */
+export async function main(): Promise<void> {
   const config = loadConfig();
 
   // Ollama is an installable prerequisite, not a code bug: report it as one
@@ -989,14 +995,19 @@ async function main(): Promise<void> {
   }
 }
 
+/** Runs the CLI entrypoint and maps a fatal error to exit code 1. */
+export function runMain(): void {
+  main().catch((error: unknown) => {
+    console.error(`[worker] fatal: ${describeError(error)}`);
+    process.exitCode = 1;
+  });
+}
+
 const entrypoint =
   process.argv[1] === undefined
     ? null
     : pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (entrypoint !== null && import.meta.url === entrypoint) {
-  main().catch((error: unknown) => {
-    console.error(`[worker] fatal: ${describeError(error)}`);
-    process.exitCode = 1;
-  });
+  runMain();
 }

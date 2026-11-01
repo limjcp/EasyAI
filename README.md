@@ -174,6 +174,109 @@ curl -sS http://localhost:3000/v1/chat/completions \
   }'
 ```
 
+### Windows desktop app (EasyAI Worker)
+
+`apps/worker-ui` packages the same `@easyai/worker` sidecar into a per-user
+Windows app so a volunteer can install, enroll, set limits, contribute, pause,
+and uninstall without a terminal. The Tauri shell supervises one sidecar and
+runs in the system tray.
+
+**Install.** Run `EasyAI-Setup.exe` and follow the wizard. The installer is
+per-user (`currentUser`, no administrator/UAC prompt), installs under
+`%LOCALAPPDATA%\EasyAI Worker`, and does **not** register a login autostart.
+The installer is not code-signed: Windows SmartScreen may warn ("Windows
+protected your PC"); choose **More info → Run anyway** after verifying the file
+came from the project. Real inference needs [Ollama](https://ollama.com) plus a
+model (`ollama pull lfm3`); the built-in **Canned** runner needs neither and is
+for self-tests only.
+
+**Enroll.** Open the app, paste a one-time enrollment token from the EasyAI
+server (development: any unused `seed-enroll-*` token), keep or edit the server
+address, and choose **Enroll this computer**. The token is used once and
+discarded; it is never written to disk. The app stores a rotating device
+session instead (`refresh-token`), so later starts do not need the enroll
+token.
+
+**Limits.** The Limits screen maps the frozen policy to the worker:
+model runner (Canned, Ollama, subprocess, llama.cpp), Ollama model/host, VRAM
+budget, model-cache quota, idle-only minutes, active hours, and the autostart
+preference. Saving re-spawns the sidecar so the running process matches the
+form. `enabled`, idle time, and active hours are enforced by the desktop core
+before a spawn; the server never overrides local limits. **Autostart is stored
+as a preference only in this version; the app does not register itself to start
+at Windows sign-in.** The NSIS installer has no autostart step either.
+
+**Pause/resume.** Use the tray menu or Status screen. Pause stops the sidecar
+gracefully (in-flight work drains), and Resume starts it again without the
+enroll token. The Status screen shows `IDLE`/`EXECUTING`, the active job/model,
+and contributions (not credits) counters. Diagnostics exports a redacted
+`{ profile, logTail, policy }` bundle; enroll tokens, bearer credentials, the
+device private key, and PEM material are stripped.
+
+**Uninstall/revoke.** Uninstall through Windows Settings → Apps (or
+`%LOCALAPPDATA%\EasyAI Worker\uninstall.exe`). The uninstaller **always removes
+the device credentials** (`device-key.json`, `refresh-token`) and
+`policy.json`; an interactive uninstall also asks whether to delete the
+downloaded model cache (silent uninstall keeps it). **Revoke is a known gap in
+this UI slice:** the server's `POST /v1/worker/revoke-self` route exists and
+requires the worker's session token, but no screen calls it, and uninstall does
+not mark the server-side worker row revoked. Until a Revoke button lands, an
+operator must revoke the device through the server (or a small authenticated
+call to that route); local uninstall alone removes the credentials, not the
+server row.
+
+**Where data lives.** `%APPDATA%\EasyAI`:
+
+| Path | Contents |
+| --- | --- |
+| `policy.json` | Frozen contributor policy written by the Limits screen. |
+| `device-key.json` | Ed25519 device keypair; only the public key is sent. |
+| `refresh-token` | Rotating 24 h device session; never the enroll token. |
+| `logs\sidecar-*.log` | Per-launch sidecar stdout/stderr for diagnostics. |
+| `model-cache\` | Content-addressed GGUF cache (llama.cpp backend). |
+
+**Advanced pipeline workers are configured outside the UI (not a defect).**
+The frozen `policy.json` has no fields for `WORKER_ROLE`, `WORKER_MODELS`,
+`LLAMA_SERVER_BIN`, `GGML_RPC_SERVER_BIN`, `RPC_ADVERTISE_ADDR`, or
+`RPC_LISTEN_PORT`, so the desktop UI configures a `single` worker only.
+Front/RPC pipeline roles still need the operator environment documented under
+[Pipeline-parallel workers](#pipeline-parallel-workers-front--rpc) (or a
+launcher that sets those variables), because a desktop app cannot infer a
+dialable RPC address or a llama.cpp build pin. The UI offers the honest
+`BACKEND` choices and does not invent values.
+
+**Build and verify the app.** From the repo root:
+
+```powershell
+pnpm --filter @easyai/worker-ui bundle:sidecar     # esbuild + Node SEA sidecar
+pnpm --filter @easyai/worker-ui package:app        # NSIS installer + EasyAI-Setup.exe
+pnpm --filter @easyai/worker-ui test               # UI unit tests + Rust core suite
+pnpm --filter @easyai/worker-ui test:e2e:full      # sidecar bundle + packaged e2e (DB/Redis)
+```
+
+The sidecar is a single executable built from the same `apps/worker` entrypoints
+(esbuild bundle + Node's SEA; the installed file is `easyai-worker.exe`, wired
+as Tauri's `externalBin`). The packaged e2e launches it under the real Rust
+supervisor against the dev control plane, completes a chat job with billed
+tokens, kills it with `kill -9` to prove the restart resumes with the refresh
+token (never the enroll token), and verifies pause/resume (no polls or
+heartbeats while paused). It needs Postgres/Redis and the migrated/seedable dev
+database (`DATABASE_URL=postgres://postgres:postgres@localhost:5433/easyai` in
+the compose setup above) plus `cargo` on `PATH`.
+
+**Build validation (this slice).** The app was built on Windows x64 with the
+per-user GNU Rust toolchain available here (MSVC Build Tools require admin and
+were not installed). The GNU linker emits
+`warning: .rsrc merge failure: multiple non-default manifests`; the produced
+executable still embeds the manifest
+(`requestedExecutionLevel`/`asInvoker`, `Microsoft.Windows.Common-Controls`) and
+its version info (`EasyAI Worker 0.1.0`), opens a real window with WebView2
+(headed check), and installs/launches/uninstalls per-user. A release build
+should still be produced with the supported MSVC toolchain; the operator
+confirmation list for a real desktop is: enroll with a live token, save limits,
+run a job through Ollama, pause/resume from the tray, export diagnostics, then
+uninstall and confirm the credential/cache prompt.
+
 ### Pipeline-parallel workers (front + RPC)
 
 Pipeline-parallel jobs split one model's layers across machines. One **front**

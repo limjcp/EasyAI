@@ -1,6 +1,6 @@
 # @easyai/worker-ui
 
-EasyAI Worker desktop app (native worker app plan, Tasks 4–5): a Tauri 2 shell
+EasyAI Worker desktop app (native worker app plan, Tasks 4–6): a Tauri 2 shell
 around the existing Node worker, which ships as a supervised sidecar.
 
 The Rust core in `src-tauri/core/` is deliberately Tauri-free so its lifecycle
@@ -13,9 +13,11 @@ vanilla TypeScript with four screens: Enroll, Limits, Status, Diagnostics.
 - Node.js 22+ and pnpm 10 (repo root).
 - Rust stable (`rustup`). On Windows the default MSVC host needs Visual Studio
   Build Tools with the C++ workload; a MinGW-w64 toolchain also works for
-  `cargo build`/`cargo test` of the core.
-- WebView2 runtime and NSIS are only needed to *run*/package the installer
-  (Task 6); the headless tests below need neither.
+  `cargo build`/`cargo test` of the core and for the verified GNU release build
+  in this slice (see "Packaging" below).
+- WebView2 runtime (Windows 10/11 ships it) to run the app; NSIS is downloaded
+  automatically by `tauri build` (per-user cache, no admin).
+- Postgres + Redis for the packaged e2e.
 
 ## Commands
 
@@ -39,6 +41,69 @@ needs `node` on `PATH`; no display, WebView2, or database is involved.
 policy.json → `loadConfig` env mapping) and diagnostics redaction (tokens,
 bearer credentials, and private keys never reach the exported bundle).
 
+## Packaging (Task 6)
+
+```powershell
+# 1. Single-file worker sidecar (esbuild + Node SEA). Writes
+#    src-tauri/binaries/easyai-worker-<triple>.exe for GNU and MSVC names.
+pnpm --filter @easyai/worker-ui bundle:sidecar
+
+# 2. Release app + per-user NSIS installer. Produces
+#    src-tauri/target/release/bundle/nsis/EasyAI-Setup.exe.
+pnpm --filter @easyai/worker-ui package:app
+```
+
+The sidecar is a copy of the current Node runtime with an SEA blob built from
+`apps/worker/src/sidecar.ts`, so env config, the loopback `/status` endpoint,
+stdin shutdown, and signal handling are the same `apps/worker` code the tests
+exercise. `tauri.conf.json` wires it as `externalBin` and keeps the NSIS
+`currentUser` install mode (no admin, no autostart registration). The build
+script smoke-runs the packaged executable (first-run credential error) and the
+installer is renamed to `EasyAI-Setup.exe` by `scripts/name-installer.mjs`.
+
+Uninstall removes `%APPDATA%\EasyAI\device-key.json`, `refresh-token`, and
+`policy.json`; `src-tauri/windows/hooks.nsh` asks before deleting the model
+cache (silent uninstall keeps it).
+
+This machine has a per-user GNU Rust toolchain, not MSVC (VS Build Tools needs
+admin). The release build therefore emits the known MinGW
+`.rsrc merge failure: multiple non-default manifests` warning. Validation that
+the warning is not shipping a broken binary: the exe embeds the
+`asInvoker`/common-controls manifest and `EasyAI Worker 0.1.0` version info,
+opens a real WebView2 window, and installs/launches/uninstalls per-user. A
+supported release build should use MSVC; the README's operator confirmation
+list covers the interactive checks that cannot be automated headlessly.
+
+## Packaged e2e (Task 6)
+
+```powershell
+$env:DATABASE_URL='postgres://postgres:postgres@localhost:5433/easyai'
+pnpm --filter @easyai/worker-ui test:e2e:full
+```
+
+`test:e2e:full` builds the sidecar and the `supervisor_harness` example, then
+runs `e2e/worker.e2e.test.ts`. The test migrates/seeds the dev database, starts
+`apps/server/src/server.ts` with `WORKER_EXECUTED_JOBS=true`, spawns the
+packaged executable under the real `easyai-worker-core` supervisor, and:
+
+1. completes a chat job and asserts the ledger billed 5 output tokens;
+2. `kill -9`s the sidecar and asserts the supervisor restarts it **without**
+   replaying the single-use enroll token (it logs
+   `resumed the saved device session` and heartbeats again) — the C-1 fix;
+3. pauses via the supervisor, asserts no new `/v1/worker/assignments` requests
+   and no heartbeat updates while paused, asserts the scheduler refuses a job
+   with `503 NO_CAPACITY`, then resumes and completes another job.
+
+The DB-side fixture lives in `apps/server/tests/helpers/workerUiE2eDb.ts` so it
+resolves the server's own `drizzle`/`pg` dependencies; it creates an isolated
+one-stage model/plan because the desktop app supervises exactly one sidecar
+(the seeded `m27` plan needs three workers). The run leaves append-only credit
+ledger rows behind (database invariant) and removes everything else.
+
+`e2e/support/` holds the supervisor JSON-line client and the server/process
+helpers. `EASYAI_E2E_SIDECAR` / `EASYAI_E2E_HARNESS` override the two binary
+paths (used to demonstrate the "no bundle produced yet" failure).
+
 ## Layout
 
 ```text
@@ -49,14 +114,22 @@ apps/worker-ui/
     diagnostics.ts                 redacted `{ profile, logTail, policy }` bundle
     controller.ts                  policy save → sidecar restart orchestration
   tests/                           vitest frontend suite
+  e2e/                             packaged sidecar vs dev control plane
+    worker.e2e.test.ts             completion, C-1 restart, pause/resume
+    support/                       harness JSON client + process helpers
+  scripts/
+    bundle-sidecar.mjs             esbuild + Node SEA sidecar builder
+    name-installer.mjs             copies the NSIS artifact to EasyAI-Setup.exe
   src-tauri/
     src/lib.rs                     Tauri commands + tray
-    tauri.conf.json                app config (Task 6 adds externalBin/NSIS)
+    tauri.conf.json                externalBin + per-user NSIS + uninstall hook
+    windows/hooks.nsh              credential removal / cache prompt
     core/                          easyai-worker-core (no Tauri dependency)
       src/policy.rs                frozen policy.json shape + spawn gate
       src/paths.rs                 %APPDATA%/EasyAI layout
       src/supervisor.rs            spawn/kill/status/backoff state machine
       src/http.rs                  loopback GET /status client
+      examples/supervisor_harness.rs  e2e JSON-line supervisor driver
       tests/lifecycle.rs           headless lifecycle tests
 ```
 
@@ -77,7 +150,9 @@ apps/worker-ui/
 - Spawn gate: `enabled: false`, outside `activeHours`, or not idle enough for
   `idleOnlyMinutes` refuses to spawn (and refuses resume).
 - Restart: 5 restarts after the initial launch with exponential backoff
-  (250 ms → 8 s cap), then `ERROR`.
+  (250 ms → 8 s cap), then `ERROR`. Only the first launch of a supervisor
+  carries `ENROLL_TOKEN`; automatic restarts and resume strip it and the
+  sidecar resumes with its persisted refresh token (C-1).
 - Pause/kill: writes `shutdown` to the sidecar stdin (graceful), waits
   `graceMs`, then terminates. The sidecar enables the stdin channel only when
   the core sets `SIDECAR_CONTROL_STDIN=1`.

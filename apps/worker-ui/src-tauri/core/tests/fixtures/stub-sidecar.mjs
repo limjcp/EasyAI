@@ -10,7 +10,9 @@
  * Modes:
  * - `--exit-immediately`      exit 1 before opening the listener (crash loop)
  * - `--ignore-stdin`          do not honour the graceful channel (hard-kill)
- * - `--spawn-log <file>`      append one line per launch (restart counting)
+ * - `--spawn-log <file>`      append one line per launch (restart counting);
+ *                             each line also records whether `ENROLL_TOKEN`
+ *                             was present in that launch's environment (C-1)
  * - `--marker <file>`         write how the process stopped (`graceful`)
  * - `--env-dump <file>`       dump the core-owned env for assertions
  */
@@ -26,7 +28,8 @@ const valueOf = (flag) => {
 
 const spawnLog = valueOf('--spawn-log');
 if (spawnLog) {
-  appendFileSync(spawnLog, 'spawn\n');
+  const enroll = process.env.ENROLL_TOKEN ? 'present' : 'absent';
+  appendFileSync(spawnLog, `spawn enroll=${enroll}\n`);
 }
 
 const envDump = valueOf('--env-dump');
