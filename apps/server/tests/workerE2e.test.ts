@@ -143,6 +143,7 @@ async function startWorker(input: {
     enrollToken: `seed-enroll-e2e-${runId}-${label}`,
     deviceKeyPath: await makeDeviceKeyPath(),
     backend: 'canned',
+    role: 'single',
     modelKeys: [scenario.modelKey],
     // The scenario plan requires 1000 MB/stage; the scheduler adds 15%.
     vramMb: 2_000,
