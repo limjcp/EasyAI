@@ -32,6 +32,12 @@ import {
   type WorkerConfig,
 } from './config.js';
 import { collectProfile } from './profile.js';
+import {
+  isAssignmentWithinPolicy,
+  startStatusServer,
+  type SidecarState,
+  type SidecarStatus,
+} from './status.js';
 
 /**
  * Worker main loop (worker-execution plan, Task 4; pipeline roles added by the
@@ -162,6 +168,11 @@ export interface RunWorkerOptions {
    * `GGML_RPC_SERVER_BIN`/`RPC_LISTEN_PORT`.
    */
   createRpcHost?: () => RpcPipelineHost;
+  /**
+   * Local status sink (native worker app, Task 3). `main` passes the loopback
+   * sidecar status server; tests inject a recorder. Absent means no-op.
+   */
+  status?: { report(status: SidecarStatus): void };
 }
 
 const defaultLogger: WorkerLogger = {
@@ -172,6 +183,19 @@ const defaultLogger: WorkerLogger = {
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown error';
+}
+
+/**
+ * Best-effort model label for `GET /status`. A single-model worker knows its
+ * model from config; a multi-model worker does not (the poll view does not
+ * carry the model key yet), so the field stays absent rather than guessing.
+ */
+function statusModel(config: WorkerConfig): string | undefined {
+  if (config.ollamaModel !== undefined) {
+    return config.ollamaModel;
+  }
+  const keys = config.modelKeys ?? [];
+  return keys.length === 1 ? keys[0] : undefined;
 }
 
 /**
@@ -362,6 +386,46 @@ export async function runWorker(
     ? installSignalHandlers(ownController, logger)
     : () => {};
 
+  // Sidecar status (native worker app, Task 3). The loop owns the counters and
+  // the IDLE/EXECUTING transition; every change is pushed to the status server
+  // so the desktop core can poll a snapshot instead of re-deriving loop state.
+  const startedAt = Date.now();
+  let sidecarState: SidecarState = 'IDLE';
+  let activeJobId: string | undefined;
+  let activeModel: string | undefined;
+  let jobsCompleted = 0;
+  let tokensProduced = 0;
+
+  const publishStatus = (): void => {
+    if (options.status === undefined) {
+      return;
+    }
+    options.status.report({
+      state: sidecarState,
+      ...(activeJobId === undefined ? {} : { jobId: activeJobId }),
+      ...(activeModel === undefined ? {} : { model: activeModel }),
+      jobsCompleted,
+      tokensProduced,
+      uptimeMs: Date.now() - startedAt,
+    });
+  };
+
+  const beginExecution = (jobId: string): void => {
+    sidecarState = 'EXECUTING';
+    activeJobId = jobId;
+    activeModel = statusModel(config);
+    publishStatus();
+  };
+
+  const endExecution = (): void => {
+    sidecarState = 'IDLE';
+    activeJobId = undefined;
+    activeModel = undefined;
+    publishStatus();
+  };
+
+  publishStatus();
+
   try {
     const registered = await client.register();
     logger.info(`[worker] registered ${registered.workerId}`);
@@ -470,6 +534,8 @@ export async function runWorker(
           try {
             await client.postTokens(assignmentId, batch);
             postedCount += batch.length;
+            tokensProduced += batch.length;
+            publishStatus();
           } catch (error) {
             // A lost token response is unrecoverable (retry would 409 on
             // INVALID_CHUNKS). Stop generating; the loop rejects below.
@@ -509,6 +575,8 @@ export async function runWorker(
           try {
             await client.postTokens(assignmentId, batch);
             postedCount += batch.length;
+            tokensProduced += batch.length;
+            publishStatus();
           } catch (error) {
             postError = error;
             throw error;
@@ -546,6 +614,8 @@ export async function runWorker(
 
       try {
         await client.complete(assignmentId);
+        jobsCompleted += 1;
+        publishStatus();
         logger.info(
           `[worker] completed ${assignmentId} (${postedCount} tokens)`,
         );
@@ -614,6 +684,22 @@ export async function runWorker(
     ): Promise<void> => {
       const assignmentId = assignment.assignmentId;
 
+      // Local policy wins over the scheduler (spec §5.4): never accept work
+      // above the operator's declared VRAM budget or outside the model
+      // allow-list. Rejecting without accepting lets the scheduler replan.
+      if (!isAssignmentWithinPolicy(config, assignment)) {
+        logger.warn(
+          `[worker] assignment ${assignmentId} exceeds local policy; rejecting`,
+        );
+        await rejectSafely(
+          client,
+          assignmentId,
+          'exceeds-local-policy',
+          logger,
+        );
+        return;
+      }
+
       // Fix A ordering: an rpc worker may only ACCEPT while its backend is
       // listening. The startup start covers the first job; this ensure covers
       // every job after a previous teardown. A failure rejects the READY row
@@ -663,61 +749,68 @@ export async function runWorker(
         return;
       }
 
-      // Pipeline branches. `pipeline` absent is the untouched single flow.
-      if (isRpcAssignment(accepted)) {
-        logger.info(`[worker] accepted rpc assignment ${assignmentId}`);
-        await hostRpcAssignment(accepted);
-        return;
-      }
-
-      if (isFrontAssignment(accepted)) {
-        logger.info(
-          `[worker] accepted front ${assignmentId} (prompt ${accepted.prompt.length} chars, maxTokens ${accepted.maxTokens})`,
-        );
-        let front: FrontPipelineBackend;
-        try {
-          front =
-            options.createFrontBackend?.(accepted) ??
-            createFrontBackend(config, accepted);
-          // start() verifies MODEL_DIR/<sha>.gguf before spawning any child
-          // (Review Focus line 3) and waits for /health.
-          await front.start();
-        } catch (error) {
-          logger.warn(
-            `[worker] front backend failed for ${assignmentId}: ${describeError(error)}`,
-          );
-          await rejectSafely(
-            client,
-            assignmentId,
-            'front backend failed to start',
-            logger,
-          );
+      // From here on this worker owns the stage: the desktop core sees
+      // EXECUTING (with the job id) until teardown, then IDLE again.
+      beginExecution(assignment.jobId);
+      try {
+        // Pipeline branches. `pipeline` absent is the untouched single flow.
+        if (isRpcAssignment(accepted)) {
+          logger.info(`[worker] accepted rpc assignment ${assignmentId}`);
+          await hostRpcAssignment(accepted);
           return;
         }
 
-        try {
-          await streamAssignment(
-            assignmentId,
-            front,
-            accepted.prompt,
-            accepted.maxTokens,
+        if (isFrontAssignment(accepted)) {
+          logger.info(
+            `[worker] accepted front ${assignmentId} (prompt ${accepted.prompt.length} chars, maxTokens ${accepted.maxTokens})`,
           );
-        } finally {
-          await front.stop();
-        }
-        return;
-      }
+          let front: FrontPipelineBackend;
+          try {
+            front =
+              options.createFrontBackend?.(accepted) ??
+              createFrontBackend(config, accepted);
+            // start() verifies MODEL_DIR/<sha>.gguf before spawning any child
+            // (Review Focus line 3) and waits for /health.
+            await front.start();
+          } catch (error) {
+            logger.warn(
+              `[worker] front backend failed for ${assignmentId}: ${describeError(error)}`,
+            );
+            await rejectSafely(
+              client,
+              assignmentId,
+              'front backend failed to start',
+              logger,
+            );
+            return;
+          }
 
-      // Single-worker flow: unchanged.
-      logger.info(
-        `[worker] accepted ${assignmentId} (prompt ${accepted.prompt.length} chars, maxTokens ${accepted.maxTokens})`,
-      );
-      await streamAssignment(
-        assignmentId,
-        backend,
-        accepted.prompt,
-        accepted.maxTokens,
-      );
+          try {
+            await streamAssignment(
+              assignmentId,
+              front,
+              accepted.prompt,
+              accepted.maxTokens,
+            );
+          } finally {
+            await front.stop();
+          }
+          return;
+        }
+
+        // Single-worker flow: unchanged.
+        logger.info(
+          `[worker] accepted ${assignmentId} (prompt ${accepted.prompt.length} chars, maxTokens ${accepted.maxTokens})`,
+        );
+        await streamAssignment(
+          assignmentId,
+          backend,
+          accepted.prompt,
+          accepted.maxTokens,
+        );
+      } finally {
+        endExecution();
+      }
     };
 
     try {
@@ -782,7 +875,29 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const backend = createBackend(config);
   const client = new WorkerClient(config);
-  await runWorker(config, backend, client);
+
+  // The desktop core (Task 4) generates a per-launch token and reads the port
+  // from this exact stdout line. Without a token no endpoint is opened, so a
+  // bare CLI run keeps its previous behaviour.
+  const statusToken = process.env.SIDECAR_STATUS_TOKEN?.trim();
+  const status =
+    statusToken === undefined || statusToken.length === 0
+      ? undefined
+      : await startStatusServer(statusToken);
+  if (status !== undefined) {
+    process.stdout.write(`EASYAI_STATUS_PORT=${status.port}\n`);
+  }
+
+  try {
+    await runWorker(
+      config,
+      backend,
+      client,
+      status === undefined ? {} : { status },
+    );
+  } finally {
+    await status?.close();
+  }
 }
 
 const entrypoint =

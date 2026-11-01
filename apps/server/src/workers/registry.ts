@@ -307,6 +307,63 @@ export async function refreshWorkerSession(
   };
 }
 
+export interface RevokedWorkerSelf {
+  workerId: string;
+  status: 'revoked';
+  revokedAt: Date;
+}
+
+/**
+ * Self-revocation (native worker app, Task 3): the caller retires its own
+ * device credential. Revocation is durable — every authenticated route and the
+ * scheduler's candidate query reject `revoked_at IS NOT NULL` — and
+ * idempotent, so a retried request returns the original revocation time
+ * instead of moving it.
+ */
+export async function revokeWorkerSelf(
+  workerId: string,
+): Promise<RevokedWorkerSelf> {
+  const revokedAt = new Date();
+  const [updated] = await db
+    .update(workers)
+    .set({ status: 'revoked', revokedAt })
+    .where(and(eq(workers.id, workerId), isNull(workers.revokedAt)))
+    .returning({
+      id: workers.id,
+      revokedAt: workers.revokedAt,
+    });
+
+  if (updated) {
+    return {
+      workerId: updated.id,
+      status: 'revoked',
+      revokedAt: updated.revokedAt ?? revokedAt,
+    };
+  }
+
+  const [existing] = await db
+    .select({ id: workers.id, revokedAt: workers.revokedAt })
+    .from(workers)
+    .where(eq(workers.id, workerId))
+    .limit(1);
+  if (!existing) {
+    throw new WorkerRegistryError(404, 'NOT_FOUND', 'worker not found');
+  }
+  if (existing.revokedAt === null) {
+    // Lost a race with another revocation path; no durable state was written.
+    throw new WorkerRegistryError(
+      409,
+      'REVOKE_FAILED',
+      'worker revocation did not apply',
+    );
+  }
+  return {
+    workerId: existing.id,
+    status: 'revoked',
+    revokedAt: existing.revokedAt,
+  };
+}
+
 export interface HeartbeatInput {
   availableRamMb: number;
   availableVramMb: number;

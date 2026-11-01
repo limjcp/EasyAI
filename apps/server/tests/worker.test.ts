@@ -20,6 +20,7 @@ import {
   hbKey,
   leaseKey,
 } from '../src/redis/keys.js';
+import { findEligibleWorkers } from '../src/scheduler/eligibility.js';
 
 /**
  * Worker registry integration tests. They expect a migrated database and a
@@ -220,6 +221,102 @@ describe('worker registry', () => {
         .where(eq(hardwareProfiles.workerId, workerId));
       expect(profiles).toHaveLength(2);
       expect(profiles.map((row) => row.cpuJson?.cores).sort()).toEqual([16, 20]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('revoke-self kills the session and removes the worker from scheduling', async () => {
+    const app = buildApp();
+    try {
+      const reg = await register(app, enrollToken('revoke'));
+      const modelKey = `revoke-model-${runId}`;
+
+      const capabilities = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/capabilities',
+        headers: { authorization: `Bearer ${reg.sessionToken}` },
+        payload: {
+          ramAvailableMb: 32_000,
+          backendCapabilities: { models: [modelKey], backend: 'canned' },
+        },
+      });
+      expect(capabilities.statusCode).toBe(201);
+
+      const heartbeat = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/heartbeat',
+        headers: { authorization: `Bearer ${reg.sessionToken}` },
+        payload: {
+          availableRamMb: 32_000,
+          availableVramMb: 30_000,
+          gpuUtilization: 0,
+          temperatureC: 40,
+        },
+      });
+      expect(heartbeat.statusCode).toBe(200);
+
+      const before = await findEligibleWorkers({
+        modelKey,
+        requireVramMb: 0,
+      });
+      expect(before.map((row) => row.workerId)).toContain(reg.workerId);
+
+      const revoke = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/revoke-self',
+        headers: { authorization: `Bearer ${reg.sessionToken}` },
+      });
+      expect(revoke.statusCode).toBe(200);
+      expect(revoke.headers['x-request-id']).toEqual(expect.any(String));
+      expect(revoke.json()).toMatchObject({
+        workerId: reg.workerId,
+        status: 'revoked',
+        revokedAt: expect.any(String),
+      });
+
+      const [row] = await db
+        .select()
+        .from(workers)
+        .where(eq(workers.id, reg.workerId));
+      expect(row?.status).toBe('revoked');
+      expect(row?.revokedAt).toBeInstanceOf(Date);
+
+      const afterHeartbeat = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/heartbeat',
+        headers: { authorization: `Bearer ${reg.sessionToken}` },
+        payload: {
+          availableRamMb: 32_000,
+          availableVramMb: 30_000,
+          gpuUtilization: 0,
+          temperatureC: 40,
+        },
+      });
+      expect(afterHeartbeat.statusCode).toBe(401);
+      expect(afterHeartbeat.json()).toEqual({
+        error: { code: 'UNAUTHORIZED' },
+      });
+
+      const refresh = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/session/refresh',
+        payload: { refreshToken: reg.refreshToken },
+      });
+      expect(refresh.statusCode).toBe(401);
+
+      const secondRevoke = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/revoke-self',
+        headers: { authorization: `Bearer ${reg.sessionToken}` },
+      });
+      expect(secondRevoke.statusCode).toBe(401);
+
+      const after = await findEligibleWorkers({
+        modelKey,
+        requireVramMb: 0,
+      });
+      expect(after.map((entry) => entry.workerId)).not.toContain(reg.workerId);
     } finally {
       await app.close();
     }

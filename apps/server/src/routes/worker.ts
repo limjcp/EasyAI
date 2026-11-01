@@ -8,6 +8,7 @@ import {
   refreshWorkerSession,
   registerWorker,
   rejectAssignment,
+  revokeWorkerSelf,
 } from '../workers/registry.js';
 import { HEARTBEAT_TTL_SECONDS } from '../redis/keys.js';
 import {
@@ -123,6 +124,25 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
           return handleRouteError(request, reply, error);
         }
       });
+
+      scope.post(
+        '/revoke-self',
+        { preHandler: authenticateWorker },
+        async (request, reply) => {
+          try {
+            if (rejectIncompatibleProtocol(request, reply)) {
+              return reply;
+            }
+            if (!requireWorker(request, reply)) {
+              return reply;
+            }
+            const result = await revokeWorkerSelf(request.worker.id);
+            return reply.code(200).send(result);
+          } catch (error) {
+            return handleRouteError(request, reply, error);
+          }
+        },
+      );
 
       scope.post(
         '/heartbeat',
