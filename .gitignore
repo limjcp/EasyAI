@@ -1,0 +1,15 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Tooling and agent scratch state
+.superpowers/
+*.log
+.DS_Store
