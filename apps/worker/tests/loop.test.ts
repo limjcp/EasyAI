@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CannedBackend,
+  LLAMACPP_START_WAIT_MS,
   SubprocessBackend,
   type InferenceBackend,
   type TokenChunk,
@@ -354,7 +355,6 @@ const frontAcceptResult: AcceptedFrontAssignment = {
 
 class StubRpcHost implements RpcPipelineHost {
   constructor(
-    readonly assignment: AcceptedRpcAssignment,
     private readonly events: string[],
     private readonly onStart: () => void,
     private readonly onStop: () => void,
@@ -405,11 +405,17 @@ describe('runWorker pipeline roles', () => {
     const controller = new AbortController();
     const events: string[] = [];
     let hosting = false;
-    let host: StubRpcHost | null = null;
+    let created = 0;
 
     // 1: main loop sees the row; 2-3: it is still claimable while hosting;
     // 4: the server marked it terminal (COMPLETED/RELEASED).
-    client.pollResults = [[assignment], [assignment], [assignment], []];    client.acceptResult = rpcAcceptResult;
+    client.pollResults = [[assignment], [assignment], [assignment], []];
+    client.acceptResult = rpcAcceptResult;
+    client.onCall = (name) => {
+      if (name === 'accept' || name === 'capabilities') {
+        events.push(`client.${name}`);
+      }
+    };
     client.onPollResult = (result) => {
       if (hosting) {
         events.push(`poll:${result.length}`);
@@ -424,9 +430,9 @@ describe('runWorker pipeline roles', () => {
         signal: controller.signal,
         pollIntervalMs: 5,
         logger: silentLogger,
-        createRpcHost: (accepted) => {
-          host = new StubRpcHost(
-            accepted,
+        createRpcHost: () => {
+          created += 1;
+          return new StubRpcHost(
             events,
             () => {
               hosting = true;
@@ -436,15 +442,25 @@ describe('runWorker pipeline roles', () => {
               controller.abort();
             },
           );
-          return host;
         },
       },
     );
 
-    expect(host).not.toBeNull();
-    expect(host!.assignment).toBe(rpcAcceptResult);
+    // Fix A: the host is created once at role startup, before capabilities are
+    // advertised and before the first accept; ACCEPTED ⟹ listening holds.
+    expect(created).toBe(1);
+    expect(events.indexOf('rpc.start')).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf('rpc.start')).toBeLessThan(
+      events.indexOf('client.capabilities'),
+    );
+    expect(events.indexOf('rpc.start')).toBeLessThan(
+      events.indexOf('client.accept'),
+    );
     expect(events).toEqual([
       'rpc.start',
+      'client.capabilities',
+      'poll:1',
+      'client.accept',
       'poll:1',
       'poll:1',
       'poll:0',
@@ -517,6 +533,58 @@ describe('runWorker pipeline roles', () => {
     expect(hostStops).toBe(1);
     expect(client.calls).not.toContain('complete');
     expect(client.calls).not.toContain('tokens');
+  });
+
+  it('rejects without accepting when the rpc backend cannot restart after a teardown', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    let starts = 0;
+    let hosting = false;
+
+    // 1: first job; 2-3: hosted; 4: the row leaves and tears the host down;
+    // 5: a new row arrives; 6: idle after the reject aborts the loop.
+    client.pollResults = [
+      [assignment],
+      [assignment],
+      [assignment],
+      [],
+      [assignment],
+      [],
+    ];
+    client.acceptResult = rpcAcceptResult;
+    client.onReject = () => controller.abort();
+
+    await runWorker(
+      await testConfig({ role: 'rpc', rpcAdvertiseAddr: '10.0.0.11:50052' }),
+      new CannedBackend(),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs: 5,
+        logger: silentLogger,
+        createRpcHost: () => ({
+          async start() {
+            starts += 1;
+            if (starts > 1) {
+              throw new Error('rpc port unavailable');
+            }
+            hosting = true;
+          },
+          async stop() {
+            hosting = false;
+          },
+        }),
+      },
+    );
+
+    // Fix A: the second row is rejected while still READY — never accepted
+    // against a backend that is not listening.
+    expect(starts).toBe(2);
+    expect(hosting).toBe(false);
+    expect(client.calls.filter((call) => call === 'accept')).toHaveLength(1);
+    expect(client.rejectReasons).toEqual(['rpc backend failed to start']);
+    expect(client.calls).not.toContain('tokens');
+    expect(client.calls).not.toContain('complete');
   });
 
   it('runs the front flow: verify+spawn, generate, post tokens, complete, then stop', async () => {
@@ -1003,6 +1071,13 @@ describe('sampleCapabilities', () => {
 });
 
 describe('backend', () => {
+  it('pins the llama-server readiness wait at 120 s (carried fix C)', () => {
+    // Model load on a volunteer box is unbounded operator time; 120 s is the
+    // documented upper bound in the README's pipeline section. A shorter
+    // default would reject healthy-but-slow hosts.
+    expect(LLAMACPP_START_WAIT_MS).toBe(120_000);
+  });
+
   it('CannedBackend emits exactly the MOCK_TOKENS words', async () => {
     const tokens: TokenChunk[] = [];
     const controller = new AbortController();

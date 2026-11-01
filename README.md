@@ -23,8 +23,8 @@ pnpm db:seed
 ```
 
 `db:seed` creates one user, the `m27/r1` model plus its three-stage execution
-plan, and prints an API key **once**. Copy it; rerunning the seed will not show
-it again.
+plan, a pipeline-parallel fixture model `m-pp/r1`, and prints an API key
+**once**. Copy it; rerunning the seed will not show it again.
 
 For local development without the server container:
 
@@ -174,6 +174,95 @@ curl -sS http://localhost:3000/v1/chat/completions \
   }'
 ```
 
+### Pipeline-parallel workers (front + RPC)
+
+Pipeline-parallel jobs split one model's layers across machines. One **front**
+worker runs `llama-server`; each **RPC** worker runs `ggml-rpc-server` and hosts
+a contiguous layer range. llama.cpp maps the first layers onto the `--rpc`
+backends in server order and keeps the tail locally on the front, which is why
+the plan's front stage covers the last shard.
+
+The seeded `m-pp/r1` model is a hermetic fixture: stages are `rpc` (layers
+0-13, 14-27) then `front` (28-41), pinned to `llamacppBuild: 'test-build'` and
+128 MB VRAM per stage. Use it with the stub fixtures (as the test suite does),
+or register your own manifest/plan with the real numbers below.
+
+**Binaries and build pinning.** This slice was built against llama.cpp nightly
+`b11960`. Pin the same build on every front and RPC box: a front/RPC build skew
+is refused at accept time with `409 BUILD_SKEW`, and the worker advertises
+`LLAMACPP_BUILD` for exactly that check. Current builds name the RPC binary
+`ggml-rpc-server` (it used to be `rpc-server`); `GGML_RPC_SERVER_BIN` must point
+at the renamed executable.
+
+**CUDA DLLs.** The CUDA build needs its runtime next to `llama-server.exe`:
+`cublas64_12.dll`, `cublasLt64_12.dll`, and `cudart64_12.dll`. If you do not
+have the CUDA toolkit installed, Ollama's `cuda_v12` directory is a valid source
+for the matching CUDA 12 DLLs.
+
+**Weights live on front boxes only.** The front worker looks for
+`MODEL_DIR/<ggufSha256>.gguf`, where the hash is exactly what the accept block
+carries. It hashes the file before spawning `llama-server`; a missing file or
+mismatch refuses the assignment without starting a process. RPC workers need
+**no** weights at all: `ggml-rpc-server` has no `-m` flag and receives tensors
+from the front over the RPC protocol.
+
+**Addressing.** `RPC_ADVERTISE_ADDR` is the `host:port` the front dials for that
+RPC backend; it is advertised in worker capabilities and must be reachable from
+the front boxes, not from the control plane. Set `RPC_LISTEN_PORT` (default
+50052) and advertise that same port. This slice supports same-LAN and
+Tailscale/WireGuard-style addresses; open-Internet NAT traversal (hole
+punching or a relay) is a later milestone.
+
+Example: control plane plus one front and two RPC workers on boxes that can
+reach each other's advertise addresses.
+
+```bash
+# Control plane (once), worker-executed mode enabled.
+WORKER_EXECUTED_JOBS=true pnpm --filter @easyai/server dev
+
+# Front box: llama.cpp weights under MODEL_DIR, hashed by the accept block.
+ENROLL_TOKEN=seed-enroll-pp-front \
+WORKER_ROLE=front BACKEND=llamacpp WORKER_MODELS=m-pp WORKER_VRAM_MB=16000 \
+LLAMACPP_BUILD=b11960 \
+LLAMA_SERVER_BIN='C:\llama\b11960\llama-server.exe' \
+MODEL_DIR='D:\easyai\models' \
+pnpm worker
+
+# RPC box 1: no model file, dialable address advertised to the front.
+ENROLL_TOKEN=seed-enroll-pp-rpc-1 \
+WORKER_ROLE=rpc WORKER_MODELS=m-pp WORKER_VRAM_MB=16000 \
+LLAMACPP_BUILD=b11960 \
+GGML_RPC_SERVER_BIN='C:\llama\b11960\ggml-rpc-server.exe' \
+RPC_LISTEN_PORT=50052 RPC_ADVERTISE_ADDR=10.0.0.11:50052 \
+pnpm worker
+
+# RPC box 2: same, different port/address.
+ENROLL_TOKEN=seed-enroll-pp-rpc-2 \
+WORKER_ROLE=rpc WORKER_MODELS=m-pp WORKER_VRAM_MB=16000 \
+LLAMACPP_BUILD=b11960 \
+GGML_RPC_SERVER_BIN='C:\llama\b11960\ggml-rpc-server.exe' \
+RPC_LISTEN_PORT=50053 RPC_ADVERTISE_ADDR=10.0.0.12:50053 \
+pnpm worker
+```
+
+The seeded `m-pp` fixture plan pins `llamacppBuild: 'test-build'`; use the
+`b11960` values above only with a manifest/plan that pins that build (otherwise
+accept returns `409 BUILD_SKEW`).
+
+**Sizing `requiredVramMb` per stage.** The spike's 1.2B, 6-layer shard used
+about 220 MiB of weights, 500 MiB of KV cache, and 600 MiB of compute — roughly
+1.3 GiB per participating box. The scheduler adds its 1.15 memory-safety margin
+on top, so budget at least ~1.5 GiB free VRAM per such stage (and more for
+longer layer ranges or contexts). The RPC stage's `requiredVramMb` sizes the
+`ggml-rpc-server` host; the front stage's covers `llama-server` plus the tail
+layers.
+
+The front worker waits up to `LLAMACPP_START_WAIT_MS` (120 s) for model load,
+and an RPC worker starts `ggml-rpc-server` before it accepts any rpc assignment,
+so an ACCEPTED rpc row always means its port is listening. If a peer dies after
+accept, the front's load fails closed and the job settles at its stage budget
+with the group released for a fresh replan.
+
 ### Chat completion
 
 Use the API key printed by `db:seed`:
@@ -240,6 +329,14 @@ development only and must be replaced in any shared or production deployment.
 | `BACKEND_CMD` | unset | Command the `subprocess` backend spawns per generation. |
 | `OLLAMA_MODEL` | required with `BACKEND=ollama` | Model name served by Ollama (e.g. `lfm3`). |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama server origin. |
+| `WORKER_ROLE` | `single` | `single`, `front` (pipeline `llama-server`), or `rpc` (`ggml-rpc-server`). |
+| `BACKEND` (pipeline front) | — | `llamacpp` selects the pipeline front backend; single-worker jobs are refused on such a worker. |
+| `LLAMA_SERVER_BIN` | required with `BACKEND=llamacpp` | `llama-server` executable. |
+| `MODEL_DIR` | required with `BACKEND=llamacpp` | Directory holding `<ggufSha256>.gguf` (hash checked before spawn). Front only. |
+| `GGML_RPC_SERVER_BIN` | unset | `ggml-rpc-server` executable for `WORKER_ROLE=rpc`. |
+| `LLAMACPP_BUILD` | unset | Build tag advertised for the accept-time build-skew check (e.g. `b11960`). |
+| `RPC_LISTEN_PORT` | `50052` | Local port `ggml-rpc-server` binds. |
+| `RPC_ADVERTISE_ADDR` | required with `WORKER_ROLE=rpc` | `host:port` the front worker dials; must be reachable from front boxes. |
 
 ## Tests
 
@@ -254,7 +351,10 @@ pnpm test
 The suite includes an end-to-end pool test that enrolls three mock workers,
 keeps their heartbeats fresh, verifies a non-streaming completion and credit
 ledger settlement, checks SSE chunks plus `[DONE]`, and exercises worker
-rejection followed by a successful replan.
+rejection followed by a successful replan. `apps/server/tests/pipelineE2e.test.ts`
+runs the pipeline slice end-to-end with loopback llama-server/ggml-rpc-server
+stubs (front + two RPC workers, billing, prompt privacy, and the dead-peer
+fail-closed case).
 
 ## Repository layout
 

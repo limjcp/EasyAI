@@ -147,10 +147,13 @@ export interface RunWorkerOptions {
     accepted: AcceptedFrontAssignment,
   ) => FrontPipelineBackend;
   /**
-   * Builds the RPC layer host for a pipeline accept. Tests inject a stub;
-   * production builds `RpcBackendHost` from `GGML_RPC_SERVER_BIN`/`RPC_LISTEN_PORT`.
+   * Builds the RPC layer host. It is created and started at role startup and
+   * again before any later accept, so capabilities are only reported while the
+   * listener is up (Task 2 invariant: RPC ACCEPTED ⟹ backend listening).
+   * Tests inject a stub; production builds `RpcBackendHost` from
+   * `GGML_RPC_SERVER_BIN`/`RPC_LISTEN_PORT`.
    */
-  createRpcHost?: (accepted: AcceptedRpcAssignment) => RpcPipelineHost;
+  createRpcHost?: () => RpcPipelineHost;
 }
 
 const defaultLogger: WorkerLogger = {
@@ -339,6 +342,56 @@ export async function runWorker(
     const registered = await client.register();
     logger.info(`[worker] registered ${registered.workerId}`);
 
+    /**
+     * RPC role lifecycle (Task 5 review fix A).
+     *
+     * The control plane's front rendezvous treats an ACCEPTED rpc row as proof
+     * that the backend is listening. The worker therefore starts
+     * `ggml-rpc-server` before its first accept, and again before any accept
+     * after a previous job's teardown. Capabilities are reported only once the
+     * listener is up, so the advertised `rpcListenAddr` is true from the first
+     * moment the scheduler can see this worker.
+     */
+    const rpcRole = config.role === 'rpc';
+    let rpcHost: RpcPipelineHost | null = null;
+    let rpcHostListening = false;
+
+    const ensureRpcHost = async (): Promise<void> => {
+      if (!rpcRole) {
+        return;
+      }
+      if (rpcHost === null) {
+        rpcHost = options.createRpcHost?.() ?? createRpcHost(config);
+      }
+      if (!rpcHostListening) {
+        await rpcHost.start();
+        rpcHostListening = true;
+      }
+    };
+
+    const stopRpcHost = async (): Promise<void> => {
+      if (rpcHost === null || !rpcHostListening) {
+        return;
+      }
+      // Clear the flag first: a failed stop still means this host must not be
+      // trusted for a later accept until it is started again.
+      rpcHostListening = false;
+      await rpcHost.stop();
+    };
+
+    if (rpcRole) {
+      try {
+        await ensureRpcHost();
+        logger.info('[worker] rpc backend listening before first accept');
+      } catch (error) {
+        // Fail closed: never advertise or accept rpc work without a listener.
+        logger.error(
+          `[worker] rpc backend failed to start: ${describeError(error)}`,
+        );
+        throw error;
+      }
+    }
+
     await client.reportCapabilities(sampleCapabilities(config));
     logger.info('[worker] capabilities reported');
 
@@ -494,35 +547,9 @@ export async function runWorker(
         `[worker] hosting rpc layers ${firstLayer}-${lastLayer} for ${assignmentId}`,
       );
 
-      let host: RpcPipelineHost;
       try {
-        host = options.createRpcHost?.(accepted) ?? createRpcHost(config);
-      } catch (error) {
-        logger.warn(
-          `[worker] rpc backend unavailable for ${assignmentId}: ${describeError(error)}`,
-        );
-        await rejectSafely(client, assignmentId, 'rpc backend unavailable', logger);
-        return;
-      }
-
-      try {
-        // Resolves only once the port accepts connections; the front's accept
-        // rendezvous depends on that readiness.
-        await host.start();
-      } catch (error) {
-        logger.warn(
-          `[worker] rpc backend failed for ${assignmentId}: ${describeError(error)}`,
-        );
-        await rejectSafely(
-          client,
-          assignmentId,
-          'rpc backend failed to start',
-          logger,
-        );
-        return;
-      }
-
-      try {
+        // Accept is only issued after the listener is up (startup plus the
+        // pre-accept ensure in handleAssignment), so ACCEPTED ⟹ listening.
         logger.info(`[worker] rpc backend listening for ${assignmentId}`);
         while (!stopSignal.aborted) {
           let assignments: AssignmentSummary[];
@@ -545,8 +572,15 @@ export async function runWorker(
         }
       } finally {
         // Prompt teardown: a cancelled pipeline job must not squat VRAM past
-        // its lease (Review Focus line 4).
-        await host.stop();
+        // its lease (Review Focus line 4). The host is restarted before the
+        // next accept, which is what preserves ACCEPTED ⟹ listening.
+        try {
+          await stopRpcHost();
+        } catch (error) {
+          logger.warn(
+            `[worker] rpc backend stop failed for ${assignmentId}: ${describeError(error)}`,
+          );
+        }
         logger.info(`[worker] rpc backend stopped for ${assignmentId}`);
       }
     };
@@ -555,6 +589,29 @@ export async function runWorker(
       assignment: AssignmentSummary,
     ): Promise<void> => {
       const assignmentId = assignment.assignmentId;
+
+      // Fix A ordering: an rpc worker may only ACCEPT while its backend is
+      // listening. The startup start covers the first job; this ensure covers
+      // every job after a previous teardown. A failure rejects the READY row
+      // without accepting, so the scheduler can replan instead of the front
+      // dialing a dead peer.
+      if (rpcRole) {
+        try {
+          await ensureRpcHost();
+        } catch (error) {
+          logger.warn(
+            `[worker] rpc backend failed before accept for ${assignmentId}: ${describeError(error)}`,
+          );
+          await rejectSafely(
+            client,
+            assignmentId,
+            'rpc backend failed to start',
+            logger,
+          );
+          return;
+        }
+      }
+
       let accepted: AcceptResult;
       try {
         accepted = await client.accept(assignmentId);
@@ -667,6 +724,15 @@ export async function runWorker(
       }
     } finally {
       clearInterval(heartbeatTimer);
+      // Idle rpc workers still hold the listener; release it on shutdown so a
+      // stale ggml-rpc-server never outlives the loop.
+      try {
+        await stopRpcHost();
+      } catch (error) {
+        logger.warn(
+          `[worker] rpc backend stop on shutdown failed: ${describeError(error)}`,
+        );
+      }
     }
   } finally {
     detachSignals();

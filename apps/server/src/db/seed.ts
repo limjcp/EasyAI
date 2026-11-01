@@ -32,6 +32,25 @@ export const SEED_IDS = {
   ],
 } as const;
 
+/**
+ * Pipeline-parallel fixture model (pipeline-parallel plan, Task 5).
+ *
+ * The plan declares exactly one `front` stage (the tail shard); the earlier
+ * stages are `rpc`. `llamacppBuild: 'test-build'` lets the e2e prove build
+ * matching without a real llama.cpp build. Sizes are fixture-scale (100 MB
+ * total), not a real model: the front stage budget they produce is what the
+ * e2e pins (see carried fix B in the task report).
+ */
+export const SEED_PIPELINE_IDS = {
+  modelId: '01900000-0000-7000-8000-000000000004',
+  planId: '01900000-0000-7000-8000-000000000005',
+  shardIds: [
+    '01900000-0000-7000-8000-000000000013',
+    '01900000-0000-7000-8000-000000000014',
+    '01900000-0000-7000-8000-000000000015',
+  ],
+} as const;
+
 export const SEED_MODEL = {
   modelKey: 'm27',
   revision: 'r1',
@@ -69,7 +88,81 @@ export const SEED_PLAN_JSON = {
 
 export const SEED_PLAN_HASH = sha256Hex(canonicalJson(SEED_PLAN_JSON));
 
-function sha256Hex(value: string): string {
+export const SEED_PIPELINE_MODEL = {
+  modelKey: 'm-pp',
+  revision: 'r1',
+  architecture: 'pipeline-test',
+  parameterCount: 1_200_000_000n,
+  quantization: 'q4_k_m',
+  licenseId: 'seed-placeholder-license',
+  manifestUri: 'seed://m-pp/r1/manifest.json',
+  manifestHash: sha256Hex('easyai-seed:m-pp:r1:manifest-placeholder'),
+  status: 'active',
+} as const;
+
+/**
+ * Shard layout mirrors the spike: llama.cpp maps the first layers onto the
+ * `--rpc` backends in server order and keeps the tail local on the front.
+ * `content` is the placeholder GGUF body; its SHA-256 is the file name the
+ * front worker looks for under `MODEL_DIR`.
+ */
+export const SEED_PIPELINE_SHARDS = [
+  {
+    shardKey: 'pp-s0',
+    firstLayer: 0,
+    lastLayer: 13,
+    sizeBytes: 33_000_000,
+    content: 'easyai-seed:m-pp:r1:pp-s0:placeholder',
+  },
+  {
+    shardKey: 'pp-s1',
+    firstLayer: 14,
+    lastLayer: 27,
+    sizeBytes: 33_000_000,
+    content: 'easyai-seed:m-pp:r1:pp-s1:placeholder',
+  },
+  {
+    shardKey: 'pp-s2',
+    firstLayer: 28,
+    lastLayer: 41,
+    sizeBytes: 34_000_000,
+    content: 'easyai-seed:m-pp:r1:pp-s2:placeholder',
+  },
+] as const;
+
+/** Fixture-scale VRAM/RAM requirement matching the e2e workers' budgets. */
+export const SEED_PIPELINE_REQUIRED_VRAM_MB = 128;
+export const SEED_PIPELINE_REQUIRED_RAM_MB = 128;
+
+export const SEED_PIPELINE_PLAN_JSON = {
+  modelKey: SEED_PIPELINE_MODEL.modelKey,
+  revision: SEED_PIPELINE_MODEL.revision,
+  template: 'm-pp-pipeline-test',
+  layerCount: 42,
+  stages: SEED_PIPELINE_SHARDS.map((shard, stageIndex) => {
+    const front = stageIndex === SEED_PIPELINE_SHARDS.length - 1;
+    return {
+      stageIndex,
+      shardKey: shard.shardKey,
+      firstLayer: shard.firstLayer,
+      lastLayer: shard.lastLayer,
+      workerGroup: front ? 'front' : 'rpc',
+      backend: front ? 'llamacpp' : 'rpc',
+      llamacppBuild: 'test-build',
+      estimatedComputeSeconds: 1,
+      estimatedTransferSeconds: 0.1,
+      requiredVramMb: SEED_PIPELINE_REQUIRED_VRAM_MB,
+      requiredRamMb: SEED_PIPELINE_REQUIRED_RAM_MB,
+    };
+  }),
+  totalEstimatedComputeSeconds: 3,
+} as const;
+
+export const SEED_PIPELINE_PLAN_HASH = sha256Hex(
+  canonicalJson(SEED_PIPELINE_PLAN_JSON),
+);
+
+export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
@@ -109,6 +202,8 @@ export interface SeedResult {
   userId: string;
   modelId: string;
   planId: string;
+  pipelineModelId: string;
+  pipelinePlanId: string;
   workerIds: string[];
   planHash: string;
   /** Present only when this run created the API key; never persisted. */
@@ -124,6 +219,7 @@ export async function seed(): Promise<SeedResult> {
   const candidateSecret = generateApiKeySecret();
   let apiKeySecret: string | null = null;
   let seededModelId: string = SEED_IDS.modelId;
+  let seededPipelineModelId: string = SEED_PIPELINE_IDS.modelId;
 
   await db.transaction(async (tx) => {
     await tx
@@ -237,6 +333,87 @@ export async function seed(): Promise<SeedResult> {
         },
       });
 
+    // Pipeline-parallel fixture model. Mirrors the m27 block above: stable ids,
+    // upserts by natural unique keys, and a plan with exactly one front stage.
+    const [seededPipelineModel] = await tx
+      .insert(models)
+      .values({
+        id: SEED_PIPELINE_IDS.modelId,
+        ...SEED_PIPELINE_MODEL,
+      })
+      .onConflictDoUpdate({
+        target: [models.modelKey, models.revision],
+        set: {
+          architecture: SEED_PIPELINE_MODEL.architecture,
+          parameterCount: SEED_PIPELINE_MODEL.parameterCount,
+          quantization: SEED_PIPELINE_MODEL.quantization,
+          licenseId: SEED_PIPELINE_MODEL.licenseId,
+          manifestUri: SEED_PIPELINE_MODEL.manifestUri,
+          manifestHash: SEED_PIPELINE_MODEL.manifestHash,
+          status: SEED_PIPELINE_MODEL.status,
+        },
+      })
+      .returning({ id: models.id });
+    if (!seededPipelineModel) {
+      throw new Error('seed failed to upsert the m-pp/r1 model row');
+    }
+    seededPipelineModelId = seededPipelineModel.id;
+
+    for (const [index, shard] of SEED_PIPELINE_SHARDS.entries()) {
+      const sha256 = sha256Hex(shard.content);
+      await tx
+        .insert(modelShards)
+        .values({
+          id: SEED_PIPELINE_IDS.shardIds[index],
+          modelId: seededPipelineModelId,
+          shardKey: shard.shardKey,
+          firstLayer: shard.firstLayer,
+          lastLayer: shard.lastLayer,
+          sizeBytes: shard.sizeBytes,
+          sha256,
+          artifactUri: `seed://m-pp/r1/${shard.shardKey}`,
+          metadata: {
+            layers: [shard.firstLayer, shard.lastLayer],
+            firstLayer: shard.firstLayer,
+            lastLayer: shard.lastLayer,
+          },
+        })
+        .onConflictDoUpdate({
+          target: [modelShards.modelId, modelShards.shardKey],
+          set: {
+            firstLayer: shard.firstLayer,
+            lastLayer: shard.lastLayer,
+            sizeBytes: shard.sizeBytes,
+            sha256,
+            artifactUri: `seed://m-pp/r1/${shard.shardKey}`,
+            metadata: {
+              layers: [shard.firstLayer, shard.lastLayer],
+              firstLayer: shard.firstLayer,
+              lastLayer: shard.lastLayer,
+            },
+          },
+        });
+    }
+
+    await tx
+      .insert(executionPlans)
+      .values({
+        id: SEED_PIPELINE_IDS.planId,
+        modelId: seededPipelineModelId,
+        modelRevision: SEED_PIPELINE_MODEL.revision,
+        planHash: SEED_PIPELINE_PLAN_HASH,
+        planJson: SEED_PIPELINE_PLAN_JSON,
+      })
+      .onConflictDoUpdate({
+        target: executionPlans.id,
+        set: {
+          modelId: seededPipelineModelId,
+          modelRevision: SEED_PIPELINE_MODEL.revision,
+          planHash: SEED_PIPELINE_PLAN_HASH,
+          planJson: SEED_PIPELINE_PLAN_JSON,
+        },
+      });
+
     for (const [index, workerId] of SEED_IDS.workerIds.entries()) {
       await tx
         .insert(workers)
@@ -273,6 +450,8 @@ export async function seed(): Promise<SeedResult> {
     userId: SEED_IDS.userId,
     modelId: seededModelId,
     planId: SEED_IDS.planId,
+    pipelineModelId: seededPipelineModelId,
+    pipelinePlanId: SEED_PIPELINE_IDS.planId,
     workerIds: [...SEED_IDS.workerIds],
     planHash: SEED_PLAN_HASH,
     apiKeySecret,
@@ -296,7 +475,7 @@ if (isMain) {
       );
     }
     console.log(
-      `[db:seed] user=${result.userId} model=${result.modelId} plan=${result.planId} plan_hash=${result.planHash} workers=${result.workerIds.length}`,
+      `[db:seed] user=${result.userId} model=${result.modelId} plan=${result.planId} plan_hash=${result.planHash} pipeline=${result.pipelineModelId}/${result.pipelinePlanId} workers=${result.workerIds.length}`,
     );
   } catch (error) {
     console.error('[db:seed] failed:', error);

@@ -911,8 +911,13 @@ export interface RpcBackendHostOptions {
 /**
  * RPC-worker backend host. It deliberately takes no model file: the front
  * worker ships tensors over llama.cpp's RPC protocol (`ggml-rpc-server` has no
- * `-m` flag). `start()` resolves only once the port accepts connections, which
- * is what the control plane's front rendezvous waits on.
+ * `-m` flag).
+ *
+ * Invariant (Task 2, restored by Task 5 fix A): the worker calls `start()` —
+ * and therefore this class resolves only once the port accepts connections —
+ * before it accepts any rpc assignment. The control plane's front rendezvous
+ * treats an ACCEPTED rpc row as "backend listening"; `start()` must not return
+ * early on a spawned-but-not-listening process.
  */
 export class RpcBackendHost {
   private readonly serverBin: string;
