@@ -13,3 +13,6 @@ coverage/
 .superpowers/
 *.log
 .DS_Store
+
+# Isolated agent workspaces
+.worktrees/
