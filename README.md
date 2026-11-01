@@ -4,8 +4,9 @@ Control plane and OpenAI-compatible gateway for a contributed inference network.
 This milestone implements the control-first slice: worker registration and
 heartbeats, deterministic scheduling over fixed plans, job lifecycle with leases
 and replans, credit holds, and `POST /v1/chat/completions` with both JSON and
-Server-Sent Events streaming. Execution is backed by a deterministic mock
-executor until the real inference pipeline lands.
+Server-Sent Events streaming. Execution is backed by a deterministic in-process
+mock executor by default, or by a separate `@easyai/worker` process when
+`WORKER_EXECUTED_JOBS=true` is set, until the real inference pipeline lands.
 
 ## Quickstart
 
@@ -67,9 +68,11 @@ pnpm --filter @easyai/server dev
   declared model/backend capabilities, memory safety margin, and network limits,
   then reserves one worker per plan stage. Failed or rejected workers trigger a
   bounded replan (maximum two attempts).
-- The current `ExecutorPort` is a deterministic mock that emits five tokens per
-  stage. The HTTP and accounting boundaries are the same ones the real pipeline
-  will use.
+- The default `ExecutorPort` is a deterministic mock that emits five tokens per
+  stage. With `WORKER_EXECUTED_JOBS=true` the gateway instead stages the prompt
+  in Redis and reads tokens from the assigned worker's per-assignment Redis
+  Stream. The HTTP and accounting boundaries are the same ones the real
+  pipeline will use.
 
 ## API examples
 
@@ -113,6 +116,53 @@ curl -sS -X POST http://localhost:3000/v1/worker/heartbeat \
     "availableVramMb": 40000,
     "gpuUtilization": 5,
     "temperatureC": 42
+  }'
+```
+
+### Run a worker (worker-executed mode)
+
+The gateway executes jobs in-process by default. To execute them on a real
+`@easyai/worker` process, follow the local-development setup above
+(`docker compose up -d postgres redis`, `pnpm db:migrate`, `pnpm db:seed`) and
+start the server with `WORKER_EXECUTED_JOBS=true`:
+
+```bash
+# Terminal 1: gateway in worker-executed mode.
+WORKER_EXECUTED_JOBS=true pnpm --filter @easyai/server dev
+
+# Terminals 2-4: one worker process per seeded plan stage.
+ENROLL_TOKEN=seed-enroll-worker-1 WORKER_MODELS=m27 WORKER_VRAM_MB=12000 pnpm worker
+ENROLL_TOKEN=seed-enroll-worker-2 WORKER_MODELS=m27 WORKER_VRAM_MB=12000 pnpm worker
+ENROLL_TOKEN=seed-enroll-worker-3 WORKER_MODELS=m27 WORKER_VRAM_MB=12000 pnpm worker
+```
+
+- `ENROLL_TOKEN` is required and must be a single-use `seed-enroll-*` token in
+  development; every worker needs a distinct one. Registration also writes the
+  device Ed25519 keypair to `DEVICE_KEY_PATH` (`~/.easyai/device-key.json` by
+  default); only the public key is sent to the control plane.
+- `WORKER_MODELS` is the comma-separated model inventory the worker advertises
+  in `backendCapabilities.models`. The scheduler's capability filter is
+  fail-closed, so a worker that does not list the model is never assigned.
+- `WORKER_VRAM_MB` is the operator-declared VRAM budget (GPU telemetry is a
+  later milestone). Eligibility adds a 15% safety margin over the plan's
+  `required_vram_mb`, so the seeded `m27` plan's 9,500 MB stages need at least
+  10,925 MB — hence 12,000 above.
+- The seeded `m27/r1` plan has three stages and the scheduler places one stage
+  per worker, so one worker process cannot complete a request alone.
+- Each worker registers, reports capabilities, heartbeats every 10 seconds,
+  polls for assignments, streams `CannedBackend` tokens for its stage
+  (`Hello from the mock executor`), and posts them to the control plane. The
+  gateway returns the concatenated output and bills the output tokens.
+
+Then send a chat request with the API key from `db:seed`:
+
+```bash
+curl -sS http://localhost:3000/v1/chat/completions \
+  -H "authorization: Bearer $EASYAI_API_KEY" \
+  -H 'content-type: application/json' \
+  -d '{
+    "model": "m27/r1",
+    "messages": [{ "role": "user", "content": "hello" }]
   }'
 ```
 
@@ -164,9 +214,22 @@ stream terminates with `data: [DONE]`.
 | `PORT` | `3000` | HTTP listen port. |
 | `NODE_ENV` | unset | `production` disables development enroll tokens unless explicitly overridden. |
 | `ALLOW_SEED_ENROLL_TOKENS` | unset | `false` disables `seed-enroll-*` tokens; `true` enables them outside development. |
+| `WORKER_EXECUTED_JOBS` | unset | `true` executes jobs on `@easyai/worker` via the Redis token streams instead of the in-process mock. |
 
 Copy `.env.example` to `.env` for local overrides. Every default secret is for
 development only and must be replaced in any shared or production deployment.
+
+`@easyai/worker` reads its own environment:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ENROLL_TOKEN` | required | Single-use enrollment token (`seed-enroll-*` outside production). |
+| `CONTROL_PLANE_URL` | `http://localhost:3000` | Control-plane origin the worker polls. |
+| `WORKER_MODELS` | empty | Comma-separated model keys advertised as worker capabilities. Empty means never scheduled. |
+| `WORKER_VRAM_MB` | `0` | Operator-declared VRAM budget in MiB used for scheduler eligibility. |
+| `DEVICE_KEY_PATH` | `~/.easyai/device-key.json` | Local Ed25519 device keypair; only the public key leaves the machine. |
+| `BACKEND` | `canned` | `canned` (deterministic fixture) or `subprocess` (real-model seam). |
+| `BACKEND_CMD` | unset | Command the `subprocess` backend spawns per generation. |
 
 ## Tests
 

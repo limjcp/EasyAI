@@ -143,15 +143,25 @@ export class StreamTokenExecutor implements ExecutorPort {
   async *streamTokens(
     assignmentId: string,
     _prompt: string,
+    signal?: AbortSignal,
   ): AsyncIterable<TokenChunk> {
     let lastId = '0';
     let expectedIndex = 0;
     while (true) {
+      // The stage deadline aborts the signal. Checking it between blocking
+      // reads bounds `iterator.return()` by one read window; without it a
+      // stream that never receives its EOF sentinel would hang cleanup.
+      if (signal?.aborted) {
+        return;
+      }
       const entry = await readTokenStream(
         assignmentId,
         lastId,
         this.readTimeoutMs,
       );
+      if (signal?.aborted) {
+        return;
+      }
       if (!entry) {
         continue;
       }

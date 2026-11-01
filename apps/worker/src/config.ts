@@ -21,6 +21,17 @@ export interface WorkerConfig {
   backend: BackendKind;
   /** Command the subprocess backend spawns; required for `subprocess`. */
   backendCmd?: string;
+  /**
+   * Model keys this worker serves. Advertised as
+   * `backendCapabilities.models`, which the scheduler's capability filter
+   * treats fail-closed: an empty list makes the worker ineligible.
+   */
+  modelKeys?: string[];
+  /**
+   * Operator-declared VRAM budget in MiB. GPU telemetry is a later milestone,
+   * so until then the heartbeat reports this declaration instead of a sample.
+   */
+  vramMb?: number;
 }
 
 export const DEFAULT_CONTROL_PLANE_URL = 'http://localhost:3000';
@@ -31,6 +42,31 @@ export const DEFAULT_DEVICE_KEY_PATH = path.join(
 );
 
 const BACKENDS: readonly BackendKind[] = ['canned', 'subprocess'];
+
+/** Reads a comma-separated model inventory, de-duplicated and trimmed. */
+function readModelKeys(env: NodeJS.ProcessEnv): string[] {
+  const raw = env.WORKER_MODELS?.trim();
+  if (!raw) {
+    return [];
+  }
+  const keys = raw
+    .split(',')
+    .map((key) => key.trim())
+    .filter((key) => key.length > 0);
+  return [...new Set(keys)];
+}
+
+function readVramMb(env: NodeJS.ProcessEnv): number {
+  const raw = env.WORKER_VRAM_MB?.trim();
+  if (!raw) {
+    return 0;
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error('WORKER_VRAM_MB must be a non-negative integer');
+  }
+  return value;
+}
 
 function readControlPlaneUrl(env: NodeJS.ProcessEnv): string {
   const raw = env.CONTROL_PLANE_URL?.trim() || DEFAULT_CONTROL_PLANE_URL;
@@ -76,5 +112,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
     deviceKeyPath,
     backend,
     ...(backendCmd === undefined ? {} : { backendCmd }),
+    modelKeys: readModelKeys(env),
+    vramMb: readVramMb(env),
   };
 }

@@ -1269,12 +1269,12 @@ export async function executeJob(
     for (const assignment of ordered) {
       currentAssignmentId = assignment.id;
       const stageStart = Date.now();
+      const controller = new AbortController();
       const iterator = executor
-        .streamTokens(assignment.id, submitted.prompt)
+        .streamTokens(assignment.id, submitted.prompt, controller.signal)
         [Symbol.asyncIterator]();
       let stageFinished = false;
       try {
-        const controller = new AbortController();
         const deadline = Date.now() + stageTimeoutMs;
         while (true) {
           if (Date.now() >= deadline) {

@@ -35,6 +35,9 @@ importers:
         specifier: ^3.25.76
         version: 3.25.76
     devDependencies:
+      '@easyai/worker':
+        specifier: workspace:*
+        version: link:../worker
       '@types/node':
         specifier: ^22.19.0
         version: 22.20.5

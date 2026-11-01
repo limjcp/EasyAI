@@ -31,6 +31,24 @@ import { loadConfig, type WorkerConfig } from './config.js';
  * length); token text is kept in memory, posted in order, and never logged.
  */
 
+export {
+  CANNED_TOKENS,
+  CannedBackend,
+  SubprocessBackend,
+  isAbortError,
+  type GenerateOptions,
+  type InferenceBackend,
+  type TokenChunk,
+  type TokenSink,
+} from './backend.js';
+export {
+  DEFAULT_CONTROL_PLANE_URL,
+  DEFAULT_DEVICE_KEY_PATH,
+  loadConfig,
+  type BackendKind,
+  type WorkerConfig,
+} from './config.js';
+
 const MIB = 1024 * 1024;
 
 /** Heartbeat cadence; one third of the server's 30 s heartbeat TTL. */
@@ -74,11 +92,17 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown error';
 }
 
-/** `os` + process memory only; GPU telemetry is a later milestone. */
-export function sampleHardware(): HardwareSample {
+/**
+ * `os` + process memory only; GPU telemetry is a later milestone. Until then
+ * the heartbeat reports the operator-declared VRAM budget, which is also the
+ * value the scheduler filters on (`0` makes high-VRAM plans ineligible).
+ */
+export function sampleHardware(
+  config: Pick<WorkerConfig, 'vramMb'> = {},
+): HardwareSample {
   return {
     availableRamMb: Math.max(0, Math.round(freemem() / MIB)),
-    availableVramMb: 0,
+    availableVramMb: config.vramMb ?? 0,
     gpuUtilization: 0,
     temperatureC: 0,
   };
@@ -87,6 +111,7 @@ export function sampleHardware(): HardwareSample {
 export function sampleCapabilities(config: WorkerConfig): CapabilitiesReport {
   const cpuList = cpus();
   const memory = process.memoryUsage();
+  const vramMb = config.vramMb ?? 0;
   return {
     cpuJson: {
       model: cpuList[0]?.model ?? 'unknown',
@@ -95,10 +120,13 @@ export function sampleCapabilities(config: WorkerConfig): CapabilitiesReport {
       platform: platform(),
       release: release(),
     },
-    gpuJson: { telemetry: 'unavailable' },
+    gpuJson: { telemetry: 'unavailable', vramAvailableMb: vramMb },
     ramTotalMb: Math.max(0, Math.round(totalmem() / MIB)),
     ramAvailableMb: Math.max(0, Math.round(freemem() / MIB)),
     backendCapabilities: {
+      // The scheduler's capability filter is fail-closed on the model
+      // inventory (scheduler/eligibility.ts `matchesCapabilities`).
+      models: config.modelKeys ?? [],
       backend: config.backend,
       protocolVersion: PROTOCOL_VERSION,
       maxTokensPerBatch: TOKEN_BATCH_MAX,
@@ -189,7 +217,7 @@ export async function runWorker(
       }
       heartbeatInFlight = true;
       try {
-        await client.heartbeat(sampleHardware());
+        await client.heartbeat(sampleHardware(config));
       } catch (error) {
         logger.warn(`[worker] heartbeat failed: ${describeError(error)}`);
       } finally {

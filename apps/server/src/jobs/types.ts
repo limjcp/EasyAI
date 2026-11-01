@@ -16,11 +16,18 @@ export interface TokenChunk {
 /**
  * Streaming executor. `prompt` is already PII-redacted by the caller; the
  * executor must never persist or log it.
+ *
+ * `signal` is aborted when the caller's stage deadline or cancellation wins.
+ * Executors that wait on an external source (a worker's Redis stream) must
+ * stop iterating once it aborts, and must not swallow the signal: otherwise
+ * `iterator.return()` in `executeJob`'s cleanup can wait forever on a stalled
+ * stream.
  */
 export interface ExecutorPort {
   streamTokens(
     assignmentId: string,
     prompt: string,
+    signal?: AbortSignal,
   ): AsyncIterable<TokenChunk>;
 }
 
