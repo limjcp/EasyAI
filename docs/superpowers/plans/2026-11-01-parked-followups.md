@@ -46,7 +46,7 @@ In the poll-shape suite, seed a model (key `m-test`) with two shards
 (`sizeBytes` 600_000_000 and 500_000_000), a job on that model, and a
 claimable assignment; assert the `GET /v1/worker/assignments` entry is
 `{ assignmentId, jobId, stageIndex: 0, attempt: 0, model: 'm-test',
-estimatedVramMb: 1049 }` (`ceil(1_100_000_000 / 1_048_576) = 1049`).
+estimatedVramMb: 1050 }` (`ceil(1_100_000_000 / 1_048_576) = 1050`).
 Add a second case: a job whose model has no shards asserts the entry has
 no `model`/`estimatedVramMb` keys at all.
 
