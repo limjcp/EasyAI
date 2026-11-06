@@ -731,29 +731,158 @@ describe('worker poll view model estimate', () => {
     }
   });
 
-  it('omits the estimate when the stage shard has no manifest row', async () => {
-    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+  it('falls back to the whole-model total when the stage shard has no manifest row', async () => {
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 3 });
     const app = buildApp();
     try {
+      await db
+        .update(models)
+        .set({ modelKey: 'm-pp', revision: `r1-${randomUUID()}` })
+        .where(eq(models.id, scenario.modelId));
       await db
         .update(executionPlans)
         .set({
           planJson: {
-            modelKey: scenario.modelKey,
+            modelKey: 'm-pp',
             revision: 'r1',
-            layerCount: 15,
+            layerCount: 45,
             stages: [
               {
                 stageIndex: 0,
                 shardKey: 'shard-x',
                 firstLayer: 0,
                 lastLayer: 14,
+                workerGroup: 'rpc',
+              },
+              {
+                stageIndex: 1,
+                shardKey: 'shard-b',
+                firstLayer: 15,
+                lastLayer: 29,
+                workerGroup: 'rpc',
+              },
+              {
+                stageIndex: 2,
+                shardKey: 'shard-c',
+                firstLayer: 30,
+                lastLayer: 44,
                 workerGroup: 'front',
               },
             ],
           },
         })
         .where(eq(executionPlans.id, scenario.planId));
+      // The manifest is populated for the plan's other stages (and one extra
+      // shard), so only the assignment's own `shard-x` lookup misses.
+      await db.insert(modelShards).values([
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-a',
+          firstLayer: 0,
+          lastLayer: 14,
+          sizeBytes: 512 * 1024 * 1024,
+          sha256: 'a'.repeat(64),
+        },
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-b',
+          firstLayer: 15,
+          lastLayer: 29,
+          sizeBytes: 256 * 1024 * 1024,
+          sha256: 'b'.repeat(64),
+        },
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-c',
+          firstLayer: 30,
+          lastLayer: 44,
+          sizeBytes: 256 * 1024 * 1024,
+          sha256: 'c'.repeat(64),
+        },
+      ]);
+      const { jobId, assignmentId } = await createPollableAssignment(scenario, {
+        stageIndex: 0,
+      });
+
+      const poll = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/assignments',
+        headers: {
+          authorization: `Bearer ${await mintSessionToken(scenario.workerIds[0]!)}`,
+        },
+      });
+
+      expect(poll.statusCode).toBe(200);
+      // A missing stage shard is not a reason to omit or throw: the worker
+      // still needs a conservative whole-model total for its policy gate.
+      expect(poll.json()).toEqual({
+        assignments: [
+          {
+            assignmentId,
+            jobId,
+            stageIndex: 0,
+            attempt: 0,
+            model: 'm-pp',
+            estimatedVramMb: 1024,
+          },
+        ],
+      });
+    } finally {
+      await db
+        .delete(modelShards)
+        .where(eq(modelShards.modelId, scenario.modelId));
+      await app.close();
+      await scenario.cleanup();
+    }
+  });
+
+  it('falls back to the whole-model total for a malformed pipeline plan', async () => {
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    try {
+      await db
+        .update(models)
+        .set({ modelKey: 'm-pp', revision: `r1-${randomUUID()}` })
+        .where(eq(models.id, scenario.modelId));
+      // Pipeline-shaped model, but `stages` is not an array. A malformed plan
+      // must degrade to the whole-model fallback instead of throwing.
+      await db
+        .update(executionPlans)
+        .set({
+          planJson: {
+            modelKey: 'm-pp',
+            revision: 'r1',
+            layerCount: 45,
+            stages: 'not-an-array',
+          },
+        })
+        .where(eq(executionPlans.id, scenario.planId));
+      await db.insert(modelShards).values([
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-a',
+          firstLayer: 0,
+          lastLayer: 14,
+          sizeBytes: 512 * 1024 * 1024,
+          sha256: 'a'.repeat(64),
+        },
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-b',
+          firstLayer: 15,
+          lastLayer: 29,
+          sizeBytes: 256 * 1024 * 1024,
+          sha256: 'b'.repeat(64),
+        },
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-c',
+          firstLayer: 30,
+          lastLayer: 44,
+          sizeBytes: 256 * 1024 * 1024,
+          sha256: 'c'.repeat(64),
+        },
+      ]);
       const { jobId, assignmentId } = await createPollableAssignment(scenario);
 
       const poll = await app.inject({
@@ -765,15 +894,22 @@ describe('worker poll view model estimate', () => {
       });
 
       expect(poll.statusCode).toBe(200);
-      const body = poll.json() as {
-        assignments: Array<Record<string, unknown>>;
-      };
-      expect(body.assignments).toEqual([
-        { assignmentId, jobId, stageIndex: 0, attempt: 0 },
-      ]);
-      expect(body.assignments[0]).not.toHaveProperty('model');
-      expect(body.assignments[0]).not.toHaveProperty('estimatedVramMb');
+      expect(poll.json()).toEqual({
+        assignments: [
+          {
+            assignmentId,
+            jobId,
+            stageIndex: 0,
+            attempt: 0,
+            model: 'm-pp',
+            estimatedVramMb: 1024,
+          },
+        ],
+      });
     } finally {
+      await db
+        .delete(modelShards)
+        .where(eq(modelShards.modelId, scenario.modelId));
       await app.close();
       await scenario.cleanup();
     }

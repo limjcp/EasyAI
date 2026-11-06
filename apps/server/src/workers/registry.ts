@@ -597,7 +597,12 @@ export interface ClaimableAssignment {
    * unknown model stays fail-open in the worker's policy gate.
    */
   model?: string;
-  /** Weights-only estimate: `ceil(sum(model_shards.size_bytes) / 1 MiB)`. */
+  /**
+   * Weights-only VRAM estimate in MiB. Pipeline assignments get the estimate
+   * for their own stage's shard; everything else — non-pipeline plans, unknown
+   * stage indexes, a missing stage shard row, or a malformed plan — gets the
+   * whole-model total (`ceil(sum(model_shards.size_bytes) / 1 MiB)`).
+   */
   estimatedVramMb?: number;
 }
 
