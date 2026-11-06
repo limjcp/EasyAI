@@ -52,6 +52,15 @@ const WORKER_MODE_ENV = 'WORKER_EXECUTED_JOBS';
 /** Exactly `MOCK_TOKENS` in `apps/server/src/jobs/mockExecutor.ts`. */
 const CANNED_WORDS = ['Hello', 'from', 'the', 'mock', 'executor'];
 
+/** Worker VRAM budget declared in `startWorker`; the fake GPU reports it free. */
+const E2E_VRAM_MB = 2_000;
+/**
+ * Deterministic `nvidia-smi` row for the in-process worker. Without it the
+ * capability re-report depends on the host GPU; with it the startup degraded
+ * profile and the resolved re-report are exercised on every machine.
+ */
+const E2E_GPU_ROW = `EasyAI Test GPU, 000.00, 8192, ${E2E_VRAM_MB}`;
+
 /** The job's per-stage deadline; the kill case must settle inside it. */
 const STAGE_DEADLINE_MS = 30_000;
 /** Brief's max window for the kill case to reach a terminal state. */
@@ -146,7 +155,7 @@ async function startWorker(input: {
     role: 'single',
     modelKeys: [scenario.modelKey],
     // The scenario plan requires 1000 MB/stage; the scheduler adds 15%.
-    vramMb: 2_000,
+    vramMb: E2E_VRAM_MB,
   };
 
   const stopped = runWorker(config, backend, undefined, {
@@ -154,6 +163,9 @@ async function startWorker(input: {
     pollIntervalMs: 50,
     heartbeatIntervalMs: 10_000,
     logger,
+    // Startup posts the degraded profile; this probe resolves immediately so
+    // the one-shot resolved-GPU re-report is deterministic on every host.
+    profileDeps: { execSmi: () => E2E_GPU_ROW },
   });
   // The loop may fail before registering; keep the rejection handled and let
   // `workerIdOrFailure` report it with context.
@@ -404,12 +416,23 @@ describe('worker end-to-end execution', () => {
       expect(registered?.protocolVersion).toBe('1.0');
       expect(registered?.lastSeenAt).toBeInstanceOf(Date);
 
+      // Hardware profiles are append-only. The worker posts capabilities
+      // twice: once degraded at startup and once when the background probe
+      // resolves. Accept one-or-more rows, but the newest row must carry the
+      // resolved GPU telemetry and the live worker's advertised VRAM budget.
       const profiles = await db
         .select()
         .from(hardwareProfiles)
-        .where(eq(hardwareProfiles.workerId, workerId));
-      expect(profiles).toHaveLength(1);
-      expect(profiles[0]?.backendCapabilities).toMatchObject({
+        .where(eq(hardwareProfiles.workerId, workerId))
+        .orderBy(desc(hardwareProfiles.observedAt));
+      expect(profiles.length).toBeGreaterThanOrEqual(1);
+      const latestProfile = profiles[0];
+      expect(latestProfile?.gpuJson).toMatchObject({
+        telemetry: 'available',
+        model: 'EasyAI Test GPU',
+        vramAvailableMb: E2E_VRAM_MB,
+      });
+      expect(latestProfile?.backendCapabilities).toMatchObject({
         models: [scenario.modelKey],
       });
 

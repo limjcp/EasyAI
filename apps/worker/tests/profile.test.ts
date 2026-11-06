@@ -1,8 +1,12 @@
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { cpus, tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { collectProfile } from '../src/profile.js';
+import {
+  collectProfile,
+  type SmiExecFileOptions,
+} from '../src/profile.js';
 
 /**
  * Hardware-profile tests (native worker app, Task 1; async probe, Task 2).
@@ -12,9 +16,10 @@ import { collectProfile } from '../src/profile.js';
  * deterministically. CPU/RAM/OS come from the real `node:os` module except in
  * the injected-`os` test, which pins those values too.
  *
- * The probe is asynchronous and bounded: a never-settling `execSmi` resolves
- * as "no GPU" after `nvidiaSmiTimeoutMs`, and the real `execFile` path kills
- * its child on timeout (proven with a fake child, never a real hung process).
+ * The probe is asynchronous and bounded: a child whose callback never fires
+ * resolves as "no GPU" after `nvidiaSmiTimeoutMs`, and the real `execFile`
+ * path is proven against a real long-running Node child — the test observes
+ * that pid disappear from the OS process table after the timeout kill.
  */
 
 const FIXTURE_SMI_ONE_GPU = [
@@ -196,14 +201,29 @@ describe('collectProfile', () => {
     ].join('');
 
     try {
+      let seenOptions: SmiExecFileOptions | undefined;
       const started = Date.now();
       const profile = await collectProfile({
         nvidiaSmiTimeoutMs: 1_000,
         smiCommand: { file: process.execPath, args: ['-e', script] },
+        // Keep the real child/real execFile path, but observe the spawn
+        // options the production probe passes.
+        execFileImpl: (file, args, options, callback) => {
+          seenOptions = options;
+          return execFile(file, [...args], options, callback);
+        },
       });
 
       expect('unknown' in profile.gpu).toBe(true);
       expect(Date.now() - started).toBeLessThan(5_000);
+      expect(seenOptions).toMatchObject({
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      // The probe owns the bound (its timer kills the child), so the spawn
+      // itself carries no second `timeout` option.
+      expect(seenOptions).not.toHaveProperty('timeout');
 
       // The child wrote its pid before sleeping.
       let pid: number | undefined;

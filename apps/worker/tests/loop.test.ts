@@ -319,6 +319,85 @@ describe('runWorker loop', () => {
     });
   });
 
+  it('re-posts capabilities at most once across repeated recoveries', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const gpuRow = 'NVIDIA GeForce RTX 4090, 555.00, 24576, 20000';
+    // Degraded → recovered → degraded → recovered again → degraded.
+    const results = ['', gpuRow, '', gpuRow, ''];
+    let probes = 0;
+    let heartbeats = 0;
+    client.onCall = (name) => {
+      if (name !== 'heartbeat') {
+        return;
+      }
+      heartbeats += 1;
+      if (heartbeats >= 12) {
+        controller.abort();
+      }
+    };
+
+    await runWorker(await testConfig(), new CannedBackend(), client, {
+      signal: controller.signal,
+      pollIntervalMs: 5,
+      heartbeatIntervalMs: 5,
+      hardwareRefreshMs: 1,
+      logger: silentLogger,
+      profileDeps: {
+        execSmi: () => {
+          const result = results[probes] ?? '';
+          probes += 1;
+          return Promise.resolve(result);
+        },
+      },
+    });
+
+    // Both unknown→available transitions happened...
+    expect(probes).toBeGreaterThanOrEqual(5);
+    // ...but the second recovery must not re-post: exactly two POSTs total
+    // (initial degraded report + the first resolved-GPU re-report).
+    expect(client.capabilitiesReports).toHaveLength(2);
+    expect(client.capabilitiesReports[1]?.gpuJson).toMatchObject({
+      telemetry: 'available',
+      vramAvailableMb: 20_000,
+    });
+  });
+
+  it('does not re-post capabilities after the run aborts', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const poll = vi.spyOn(client, 'pollAssignments');
+    let resolveProbe: (stdout: string) => void = () => {};
+    const probe = new Promise<string>((resolve) => {
+      resolveProbe = resolve;
+    });
+    client.onCall = (name) => {
+      if (name === 'poll') {
+        controller.abort();
+      }
+    };
+
+    await runWorker(await testConfig(), new CannedBackend(), client, {
+      signal: controller.signal,
+      pollIntervalMs: 5,
+      logger: silentLogger,
+      profileDeps: {
+        nvidiaSmiTimeoutMs: 10_000,
+        execSmi: () => probe,
+      },
+    });
+
+    // The run aborted before any probe result existed: one degraded report.
+    expect(poll).toHaveBeenCalled();
+    expect(client.capabilitiesReports).toHaveLength(1);
+
+    // Resolve the probe after shutdown: the abort guard must suppress the
+    // otherwise-eligible re-post.
+    resolveProbe('NVIDIA GeForce RTX 4090, 555.00, 24576, 20000');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(client.capabilitiesReports).toHaveLength(1);
+  });
+
   it('warns once per degraded transition, not once per heartbeat', async () => {
     const client = new StubClient();
     const controller = new AbortController();
