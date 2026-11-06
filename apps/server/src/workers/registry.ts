@@ -12,6 +12,7 @@ import {
   workers,
 } from '../db/schema.js';
 import { mintRefreshToken, mintSessionToken, verifyRefreshToken } from '../auth/workerAuth.js';
+import { isPipelinePlan } from '../jobs/service.js';
 import { getRedis } from '../redis/client.js';
 import {
   CAPACITY_TTL_SECONDS,
@@ -690,6 +691,46 @@ async function throwAssignmentTransitionError(
 }
 
 /**
+ * VRAM estimate for one assignment's own pipeline stage. Returns `undefined`
+ * unless the plan is pipeline-parallel, the stage index exists, the stage
+ * declares a shard key, and that shard's size is known — in which case the
+ * caller falls back to the whole-model total or to its fail-open "unknown"
+ * path. Malformed plans must never throw: the poll payload is best-effort.
+ */
+function stageEstimateMb(
+  planJson: unknown,
+  stageIndex: number,
+  modelId: string,
+  shardSizes: ReadonlyMap<string, number>,
+): number | undefined {
+  if (!isPipelinePlan(planJson)) {
+    return undefined;
+  }
+  const stages = (planJson as Record<string, unknown>).stages;
+  if (!Array.isArray(stages)) {
+    return undefined;
+  }
+  for (const raw of stages) {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      continue;
+    }
+    const stage = raw as Record<string, unknown>;
+    if (stage.stageIndex !== stageIndex) {
+      continue;
+    }
+    const shardKey = stage.shardKey;
+    if (typeof shardKey !== 'string' || shardKey.length === 0) {
+      return undefined;
+    }
+    const sizeBytes = shardSizes.get(`${modelId}:${shardKey}`);
+    return sizeBytes === undefined
+      ? undefined
+      : Math.ceil(sizeBytes / BYTES_PER_MIB);
+  }
+  return undefined;
+}
+
+/**
  * Poll view: this worker's ASSIGNED/ACCEPTED/READY assignments belonging to
  * each job's current (highest) replan attempt.
  */
@@ -739,36 +780,56 @@ export async function listClaimableAssignments(
     return [];
   }
 
-  // Read-time join only (no migration): each job's model key plus its
-  // weights-only shard total. Missing shards leave both optional fields off.
+  // Read-time join only (no migration): each job's model key, its execution
+  // plan (needed for the per-stage estimate), and its weights-only shard
+  // total. Missing shards leave both optional fields off.
   const claimableJobIds = [...new Set(claimable.map((row) => row.jobId))];
+  const claimableAssignmentIds = claimable.map((row) => row.assignmentId);
   const jobModels = await db
     .select({
       jobId: inferenceJobs.id,
       modelId: inferenceJobs.modelId,
       modelKey: models.modelKey,
+      planJson: executionPlans.planJson,
     })
     .from(inferenceJobs)
     .innerJoin(models, eq(models.id, inferenceJobs.modelId))
-    .where(inArray(inferenceJobs.id, claimableJobIds));
+    .innerJoin(jobAssignments, eq(jobAssignments.jobId, inferenceJobs.id))
+    .innerJoin(
+      executionPlans,
+      eq(executionPlans.id, jobAssignments.executionPlanId),
+    )
+    .where(
+      and(
+        inArray(inferenceJobs.id, claimableJobIds),
+        inArray(jobAssignments.id, claimableAssignmentIds),
+      ),
+    );
   const jobModelById = new Map(jobModels.map((row) => [row.jobId, row]));
 
+  // One batched read for both lookups: `${modelId}:${shardKey}` sizes for the
+  // per-stage estimate and per-model totals for the whole-model fallback.
   const modelIds = [...new Set(jobModels.map((row) => row.modelId))];
+  const shardSizes = new Map<string, number>();
   const shardTotals = new Map<string, number>();
   if (modelIds.length > 0) {
-    const totals = await db
+    const shards = await db
       .select({
         modelId: modelShards.modelId,
-        totalBytes: sql<string | null>`sum(${modelShards.sizeBytes})`,
+        shardKey: modelShards.shardKey,
+        sizeBytes: modelShards.sizeBytes,
       })
       .from(modelShards)
-      .where(inArray(modelShards.modelId, modelIds))
-      .groupBy(modelShards.modelId);
-    for (const row of totals) {
-      if (row.totalBytes === null) {
+      .where(inArray(modelShards.modelId, modelIds));
+    for (const shard of shards) {
+      if (shard.sizeBytes === null) {
         continue;
       }
-      shardTotals.set(row.modelId, Number(row.totalBytes));
+      shardSizes.set(`${shard.modelId}:${shard.shardKey}`, shard.sizeBytes);
+      shardTotals.set(
+        shard.modelId,
+        (shardTotals.get(shard.modelId) ?? 0) + shard.sizeBytes,
+      );
     }
   }
 
@@ -777,10 +838,19 @@ export async function listClaimableAssignments(
     const totalBytes = jobModel
       ? shardTotals.get(jobModel.modelId)
       : undefined;
-    const estimatedVramMb =
+    const wholeModelEstimateMb =
       totalBytes === undefined
         ? undefined
         : Math.ceil(totalBytes / BYTES_PER_MIB);
+    const estimatedVramMb =
+      jobModel === undefined
+        ? undefined
+        : (stageEstimateMb(
+            jobModel.planJson,
+            row.stageIndex,
+            jobModel.modelId,
+            shardSizes,
+          ) ?? wholeModelEstimateMb);
     return {
       assignmentId: row.assignmentId,
       jobId: row.jobId,

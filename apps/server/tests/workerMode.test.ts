@@ -189,23 +189,28 @@ async function latestJobId(scenario: JobsScenario): Promise<string> {
 /** Job plus a claimable assignment for the scenario's first worker. */
 async function createPollableAssignment(
   scenario: JobsScenario,
+  options: { stageIndex?: number; jobId?: string } = {},
 ): Promise<{ jobId: string; assignmentId: string }> {
-  const [job] = await db
-    .insert(inferenceJobs)
-    .values({ userId: scenario.userId, modelId: scenario.modelId })
-    .returning({ id: inferenceJobs.id });
-  if (!job) {
-    throw new Error('job insert failed');
+  let jobId = options.jobId;
+  if (jobId === undefined) {
+    const [job] = await db
+      .insert(inferenceJobs)
+      .values({ userId: scenario.userId, modelId: scenario.modelId })
+      .returning({ id: inferenceJobs.id });
+    if (!job) {
+      throw new Error('job insert failed');
+    }
+    jobId = job.id;
+    scenario.trackJob(jobId);
   }
-  scenario.trackJob(job.id);
 
   const [assignment] = await db
     .insert(jobAssignments)
     .values({
-      jobId: job.id,
+      jobId,
       workerId: scenario.workerIds[0]!,
       executionPlanId: scenario.planId,
-      stageIndex: 0,
+      stageIndex: options.stageIndex ?? 0,
       attempt: 0,
       status: 'ASSIGNED',
     })
@@ -213,7 +218,7 @@ async function createPollableAssignment(
   if (!assignment) {
     throw new Error('assignment insert failed');
   }
-  return { jobId: job.id, assignmentId: assignment.id };
+  return { jobId, assignmentId: assignment.id };
 }
 
 /** Wait until `executeJob` has transitioned the job to STREAMING. */
@@ -590,6 +595,165 @@ describe('worker poll view model estimate', () => {
     const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
     const app = buildApp();
     try {
+      const { jobId, assignmentId } = await createPollableAssignment(scenario);
+
+      const poll = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/assignments',
+        headers: {
+          authorization: `Bearer ${await mintSessionToken(scenario.workerIds[0]!)}`,
+        },
+      });
+
+      expect(poll.statusCode).toBe(200);
+      const body = poll.json() as {
+        assignments: Array<Record<string, unknown>>;
+      };
+      expect(body.assignments).toEqual([
+        { assignmentId, jobId, stageIndex: 0, attempt: 0 },
+      ]);
+      expect(body.assignments[0]).not.toHaveProperty('model');
+      expect(body.assignments[0]).not.toHaveProperty('estimatedVramMb');
+    } finally {
+      await app.close();
+      await scenario.cleanup();
+    }
+  });
+
+  it('reports each pipeline stage its own shard estimate', async () => {
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 3 });
+    const app = buildApp();
+    try {
+      await db
+        .update(models)
+        .set({ modelKey: 'm-pp', revision: `r1-${randomUUID()}` })
+        .where(eq(models.id, scenario.modelId));
+      await db
+        .update(executionPlans)
+        .set({
+          planJson: {
+            modelKey: 'm-pp',
+            revision: 'r1',
+            layerCount: 45,
+            stages: [
+              {
+                stageIndex: 0,
+                shardKey: 'shard-a',
+                firstLayer: 0,
+                lastLayer: 14,
+                workerGroup: 'rpc',
+              },
+              {
+                stageIndex: 1,
+                shardKey: 'shard-b',
+                firstLayer: 15,
+                lastLayer: 29,
+                workerGroup: 'rpc',
+              },
+              {
+                stageIndex: 2,
+                shardKey: 'shard-c',
+                firstLayer: 30,
+                lastLayer: 44,
+                workerGroup: 'front',
+              },
+            ],
+          },
+        })
+        .where(eq(executionPlans.id, scenario.planId));
+      await db.insert(modelShards).values([
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-a',
+          firstLayer: 0,
+          lastLayer: 14,
+          sizeBytes: 512 * 1024 * 1024,
+          sha256: 'a'.repeat(64),
+        },
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-b',
+          firstLayer: 15,
+          lastLayer: 29,
+          sizeBytes: 256 * 1024 * 1024,
+          sha256: 'b'.repeat(64),
+        },
+        {
+          modelId: scenario.modelId,
+          shardKey: 'shard-c',
+          firstLayer: 30,
+          lastLayer: 44,
+          sizeBytes: 256 * 1024 * 1024,
+          sha256: 'c'.repeat(64),
+        },
+      ]);
+      const stage0 = await createPollableAssignment(scenario, {
+        stageIndex: 0,
+      });
+      await createPollableAssignment(scenario, {
+        stageIndex: 1,
+        jobId: stage0.jobId,
+      });
+      await createPollableAssignment(scenario, {
+        stageIndex: 2,
+        jobId: stage0.jobId,
+      });
+
+      const poll = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/assignments',
+        headers: {
+          authorization: `Bearer ${await mintSessionToken(scenario.workerIds[0]!)}`,
+        },
+      });
+
+      expect(poll.statusCode).toBe(200);
+      const body = poll.json() as {
+        assignments: Array<Record<string, unknown>>;
+      };
+      expect(
+        body.assignments.map((assignment) => assignment.stageIndex),
+      ).toEqual([0, 1, 2]);
+      // The model total is 1024 MiB. Each stage must report only its own
+      // shard, so the old whole-model value must not appear anywhere.
+      expect(
+        body.assignments.map((assignment) => assignment.estimatedVramMb),
+      ).toEqual([512, 256, 256]);
+      expect(
+        body.assignments.map((assignment) => assignment.model),
+      ).toEqual(['m-pp', 'm-pp', 'm-pp']);
+    } finally {
+      await db
+        .delete(modelShards)
+        .where(eq(modelShards.modelId, scenario.modelId));
+      await app.close();
+      await scenario.cleanup();
+    }
+  });
+
+  it('omits the estimate when the stage shard has no manifest row', async () => {
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    try {
+      await db
+        .update(executionPlans)
+        .set({
+          planJson: {
+            modelKey: scenario.modelKey,
+            revision: 'r1',
+            layerCount: 15,
+            stages: [
+              {
+                stageIndex: 0,
+                shardKey: 'shard-x',
+                firstLayer: 0,
+                lastLayer: 14,
+                workerGroup: 'front',
+              },
+            ],
+          },
+        })
+        .where(eq(executionPlans.id, scenario.planId));
       const { jobId, assignmentId } = await createPollableAssignment(scenario);
 
       const poll = await app.inject({
