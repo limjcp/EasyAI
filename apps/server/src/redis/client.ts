@@ -339,8 +339,15 @@ function memoryFallbackAllowed(): boolean {
   return process.env.NODE_ENV !== 'production';
 }
 
-async function connectIoredis(): Promise<RedisStore> {
+interface ConnectIoredisOptions {
+  commandTimeout?: number;
+}
+
+async function connectIoredis(
+  options: ConnectIoredisOptions = {},
+): Promise<RedisStore> {
   const client = new Redis(config.REDIS_URL, {
+    ...options,
     lazyConnect: true,
     connectTimeout: 1000,
     maxRetriesPerRequest: 1,
@@ -384,6 +391,16 @@ export async function getRedis(): Promise<RedisStore> {
 }
 
 /**
+ * ioredis gives up on a single command after this long. Token reads block for
+ * `TOKEN_STREAM_READ_TIMEOUT_MS` (500 ms, defined in `jobs/tokenStream.ts`), so
+ * this leaves a margin for the block-timeout reply while still bounding a
+ * half-open socket that would otherwise leave `XREAD BLOCK` pending past the
+ * stage deadline and stall iterator finalization. The constant is duplicated
+ * to avoid a client <-> tokenStream import cycle.
+ */
+const STREAM_READER_COMMAND_TIMEOUT_MS = 1_500;
+
+/**
  * Dedicated connection for blocking `XREAD` calls.
  *
  * A blocked read monopolizes its ioredis connection, so using the shared store
@@ -397,29 +414,58 @@ export async function getRedis(): Promise<RedisStore> {
  */
 export async function getStreamReader(): Promise<RedisStore> {
   if (usingMemoryFallback) {
+    // One store: streams are process-local maps. Deliberately not memoized in
+    // `readerPromise`, which must never own the store's lifetime.
     return getRedis();
   }
-  if (!readerPromise) {
-    readerPromise = (async () => {
-      try {
-        return await connectIoredis();
-      } catch (error) {
-        if (!memoryFallbackAllowed()) {
-          // Leave the memoized promise null so a later call can retry.
-          readerPromise = null;
-          throw new Error(
-            `Redis stream reader unavailable at ${config.REDIS_URL}; ` +
-              'refusing in-memory fallback',
-            { cause: error },
-          );
-        }
-        // The store owns the fallback decision; reuse its instance so stream
-        // reads observe the same process-local maps as writes.
-        return getRedis();
-      }
-    })();
+  if (readerPromise) {
+    return readerPromise;
   }
-  return readerPromise;
+
+  const attempt = connectIoredis({
+    commandTimeout: STREAM_READER_COMMAND_TIMEOUT_MS,
+  }).catch(async (error: unknown) => {
+    if (usingMemoryFallback) {
+      // `getRedis()` fell back while this connect was in flight; share its
+      // in-memory store so reads see the same maps as writes.
+      return getRedis();
+    }
+    if (!memoryFallbackAllowed()) {
+      throw new Error(
+        `Redis stream reader unavailable at ${config.REDIS_URL}; ` +
+          'refusing in-memory fallback',
+        { cause: error },
+      );
+    }
+    // Let the store make the fallback decision (the reader may be the first
+    // caller). Adopt its store only when it actually fell back: returning a
+    // live shared connection here would memoize it as the reader and silently
+    // restore blocking-on-shared behaviour for the rest of the process.
+    const shared = await getRedis();
+    if (usingMemoryFallback) {
+      return shared;
+    }
+    throw new Error(
+      `Redis stream reader unavailable at ${config.REDIS_URL}; ` +
+        'refusing to share the store connection',
+      { cause: error },
+    );
+  });
+
+  readerPromise = attempt;
+  try {
+    const reader = await attempt;
+    if (usingMemoryFallback) {
+      // Never memoize the aliased in-memory store: closeStreamReader() must
+      // not own a connection that `getRedis()` still exposes.
+      readerPromise = null;
+    }
+    return reader;
+  } catch (error) {
+    // Do not memoize a failed attempt; the next call retries.
+    readerPromise = null;
+    throw error;
+  }
 }
 
 /** True when the process is using the in-memory fallback. */
@@ -436,6 +482,12 @@ export async function closeStreamReader(): Promise<void> {
   }
   try {
     const reader = await pending;
+    if (usingMemoryFallback) {
+      // In memory mode the reader aliases the shared store. `closeRedis()`
+      // owns that instance; closing it here would clear maps that other
+      // `getRedis()` callers still use.
+      return;
+    }
     await reader.close();
   } catch {
     // The connection failed earlier; nothing to close.
