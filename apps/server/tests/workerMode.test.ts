@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { mintSessionToken } from '../src/auth/workerAuth.js';
 import { closeDb, db } from '../src/db/client.js';
@@ -51,10 +51,20 @@ vi.mock('../src/jobs/promptHold.js', async (importOriginal) => {
 });
 
 /**
- * `cancelJob` runs for real unless a test asks for a cancel failure; the call
- * counter proves the rollback path actually invoked it.
+ * `cancelJob` runs for real unless a test pins one call open with a manually
+ * settled promise. `calls` proves the rollback path invoked it, and the
+ * deferred handle lets a test prove the route awaits it before responding.
  */
-const cancelState = vi.hoisted(() => ({ fail: false, calls: 0 }));
+interface DeferredCancel {
+  resolve: () => void;
+  reject: () => void;
+}
+
+const cancelState = vi.hoisted(() => ({
+  calls: 0,
+  deferNext: false,
+  deferred: null as DeferredCancel | null,
+}));
 
 vi.mock('../src/jobs/service.js', async (importOriginal) => {
   const actual =
@@ -63,12 +73,32 @@ vi.mock('../src/jobs/service.js', async (importOriginal) => {
     ...actual,
     cancelJob: async (jobId: string) => {
       cancelState.calls += 1;
-      if (cancelState.fail) {
-        throw new Error('simulated cancel failure');
+      if (cancelState.deferNext) {
+        cancelState.deferNext = false;
+        type CancelResult = Awaited<ReturnType<typeof actual.cancelJob>>;
+        return new Promise<CancelResult>((resolve, reject) => {
+          cancelState.deferred = {
+            resolve: () => resolve(undefined as unknown as CancelResult),
+            reject: () => reject(new Error('simulated cancel failure')),
+          };
+        });
       }
       return actual.cancelJob(jobId);
     },
   };
+});
+
+/**
+ * A hard test timeout skips a test's `finally`, so reset the shared stubs here
+ * too; otherwise an armed flag could alter later tests. Settling any leftover
+ * deferred cancel also unblocks a route awaiting it.
+ */
+afterEach(() => {
+  promptHoldState.failWrite = false;
+  cancelState.deferNext = false;
+  const deferred = cancelState.deferred;
+  cancelState.deferred = null;
+  deferred?.resolve();
 });
 
 /**
@@ -574,10 +604,22 @@ describe('gateway worker-executed mode', () => {
     }
   }, 20_000);
 
+  // Streaming commits SSE headers before the hold write, so `stream: true`
+  // returns an SSE error frame instead of 503 by design for now.
   it('cancels the job and releases the hold when the prompt cannot be staged', async () => {
     env[WORKER_MODE_ENV] = 'true';
     const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
-    const app = buildApp();
+    // A capturing logger makes the failure entry observable without stdout.
+    const logLines: string[] = [];
+    const app = Fastify({
+      logger: {
+        level: 'info',
+        stream: { write: (line: string) => logLines.push(line) },
+      },
+    });
+    registerChatRoutes(app);
+    const marker = `hold-failure-${randomUUID()}`;
+    const promptText = `${marker} must never be logged`;
     let jobId: string | null = null;
     try {
       promptHoldState.failWrite = true;
@@ -587,9 +629,7 @@ describe('gateway worker-executed mode', () => {
         headers: { authorization: `Bearer ${scenario.apiKeySecret}` },
         payload: {
           model: scenario.modelKey,
-          messages: [
-            { role: 'user', content: `unstaged prompt ${randomUUID()}` },
-          ],
+          messages: [{ role: 'user', content: promptText }],
           max_tokens: 64,
         },
       });
@@ -626,6 +666,26 @@ describe('gateway worker-executed mode', () => {
         .where(eq(creditAccounts.id, scenario.accountId));
       expect(Number(account?.reservedUnits)).toBe(0);
 
+      // The failure is logged with its job id, never with the prompt.
+      expect(logLines.length).toBeGreaterThan(0);
+      const entries = logLines
+        .map((line) => {
+          try {
+            return JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+        })
+        .filter((entry): entry is Record<string, unknown> => entry !== null);
+      const failures = entries.filter(
+        (entry) => entry.event === 'prompt_hold_failed',
+      );
+      expect(failures).toHaveLength(1);
+      expect(failures[0]?.jobId).toBe(jobId);
+      const logs = logLines.join('');
+      expect(logs).not.toContain(marker);
+      expect(logs).not.toContain(promptText);
+
       // The write failed, so nothing may remain under the hold key.
       expect(await readPromptHold(jobId)).toBeNull();
     } finally {
@@ -642,11 +702,15 @@ describe('gateway worker-executed mode', () => {
     const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
     const app = buildApp();
     let jobId: string | null = null;
+    let responsePromise: Promise<{
+      statusCode: number;
+      json: () => unknown;
+    }> | null = null;
     try {
       promptHoldState.failWrite = true;
-      cancelState.fail = true;
       cancelState.calls = 0;
-      const response = await app.inject({
+      cancelState.deferNext = true;
+      responsePromise = app.inject({
         method: 'POST',
         url: '/v1/chat/completions',
         headers: { authorization: `Bearer ${scenario.apiKeySecret}` },
@@ -659,8 +723,33 @@ describe('gateway worker-executed mode', () => {
         },
       });
 
-      // The rollback was attempted, and its failure did not mask the 503.
+      // The route must await the cancel before replying: while the mocked
+      // promise is unsettled no response may exist, which is what pins
+      // `await cancelJob(...)` against a `void cancelJob(...)` regression.
+      const cancelDeadline = Date.now() + 2_000;
+      while (cancelState.calls === 0 && Date.now() < cancelDeadline) {
+        await sleep(5);
+      }
       expect(cancelState.calls).toBe(1);
+      expect(cancelState.deferred).not.toBeNull();
+
+      let responseSettled = false;
+      void responsePromise.then(
+        () => {
+          responseSettled = true;
+        },
+        () => {
+          responseSettled = true;
+        },
+      );
+      await sleep(50);
+      expect(responseSettled).toBe(false);
+
+      // Rejecting the deferred simulates a failing cancel; the failure must
+      // not mask the 503.
+      cancelState.deferred?.reject();
+      cancelState.deferred = null;
+      const response = await responsePromise;
       expect(response.statusCode).toBe(503);
       expect(response.statusCode).not.toBe(500);
       expect(response.json()).toEqual({
@@ -674,8 +763,14 @@ describe('gateway worker-executed mode', () => {
       expect(await jobStatus(jobId)).toBe('READY');
       expect(await readPromptHold(jobId)).toBeNull();
     } finally {
-      cancelState.fail = false;
       promptHoldState.failWrite = false;
+      cancelState.deferNext = false;
+      const deferred = cancelState.deferred;
+      cancelState.deferred = null;
+      deferred?.resolve();
+      if (responsePromise) {
+        await responsePromise.catch(() => undefined);
+      }
       await cleanupRedis(jobId);
       await app.close();
       await scenario.cleanup();
