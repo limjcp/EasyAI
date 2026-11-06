@@ -360,15 +360,22 @@ class HardwareProfileCache {
   readonly #deps: ProfileDeps;
   readonly #refreshMs: number;
   readonly #logger: WorkerLogger;
+  readonly #onGpuAvailable: ((profile: HardwareProfile) => void) | undefined;
   #profile: HardwareProfile;
   #refreshedAt: number | null = null;
   #refreshing: Promise<void> | null = null;
   #gpuState: 'unknown' | 'available' | 'unavailable' = 'unknown';
 
-  constructor(deps: ProfileDeps, refreshMs: number, logger: WorkerLogger) {
+  constructor(
+    deps: ProfileDeps,
+    refreshMs: number,
+    logger: WorkerLogger,
+    onGpuAvailable?: (profile: HardwareProfile) => void,
+  ) {
     this.#deps = deps;
     this.#refreshMs = refreshMs;
     this.#logger = logger;
+    this.#onGpuAvailable = onGpuAvailable;
     // CPU/RAM/OS are free and synchronous; only the GPU waits on a child.
     this.#profile = { ...collectBaseProfile(deps), gpu: { unknown: true } };
   }
@@ -413,13 +420,16 @@ class HardwareProfileCache {
     if (state === this.#gpuState) {
       return;
     }
-    const degraded = state === 'unavailable';
     this.#gpuState = state;
-    if (degraded) {
+    if (state === 'unavailable') {
       this.#logger.warn(
         '[worker] GPU telemetry unavailable; using the cached hardware sample',
       );
+      return;
     }
+    // First time real GPU telemetry arrives: the caller may re-report
+    // capabilities now that the degraded placeholder can be replaced.
+    this.#onGpuAvailable?.(profile);
   }
 }
 
@@ -538,11 +548,6 @@ export async function runWorker(
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   const heartbeatIntervalMs =
     options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
-  const hardware = new HardwareProfileCache(
-    options.profileDeps ?? {},
-    options.hardwareRefreshMs ?? HARDWARE_REFRESH_MS,
-    logger,
-  );
 
   const ownController = options.signal ? null : new AbortController();
   const stopSignal = options.signal ?? ownController!.signal;
@@ -556,6 +561,35 @@ export async function runWorker(
     options.controlStdin === true && ownController !== null
       ? installStdinControl(ownController, logger)
       : () => {};
+
+  // Startup reports capabilities from the degraded cache immediately. Once a
+  // background probe yields real GPU telemetry the report is sent exactly
+  // once more: with `WORKER_VRAM_MB` unset the first report carries 0 VRAM
+  // and would leave the GPU worker permanently ineligible. Later refreshes
+  // must not re-post.
+  let capabilitiesReposted = false;
+  const hardware = new HardwareProfileCache(
+    options.profileDeps ?? {},
+    options.hardwareRefreshMs ?? HARDWARE_REFRESH_MS,
+    logger,
+    (profile) => {
+      if (capabilitiesReposted || stopSignal.aborted) {
+        return;
+      }
+      capabilitiesReposted = true;
+      // Fire-and-forget: the poll loop must not wait for this post.
+      void client
+        .reportCapabilities(capabilitiesFrom(config, profile))
+        .then(() => {
+          logger.info('[worker] capabilities re-reported with GPU telemetry');
+        })
+        .catch((error: unknown) => {
+          logger.warn(
+            `[worker] capability re-report failed: ${describeError(error)}`,
+          );
+        });
+    },
+  );
 
   // Sidecar status (native worker app, Task 3). The loop owns the counters and
   // the IDLE/EXECUTING transition; every change is pushed to the status server
@@ -658,13 +692,14 @@ export async function runWorker(
       }
     }
 
-    // Startup must not wait for the GPU: the probe is kicked in the background
-    // and capabilities go out immediately with a degraded/unknown GPU entry.
-    hardware.refresh();
+    // Startup must not wait for the GPU: capabilities go out immediately with
+    // a degraded/unknown GPU entry, then the probe runs in the background and
+    // re-reports once it resolves (see the cache callback above).
     await client.reportCapabilities(
       await sampleCapabilities(config, hardware.current()),
     );
     logger.info('[worker] capabilities reported');
+    hardware.refresh();
 
     let heartbeatInFlight = false;
     const heartbeat = async (): Promise<void> => {

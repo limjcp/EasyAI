@@ -1,10 +1,8 @@
-import { cpus } from 'node:os';
-import { describe, expect, it, vi } from 'vitest';
-import {
-  collectProfile,
-  type SmiExecFile,
-  type SmiExecFileOptions,
-} from '../src/profile.js';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cpus, tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { collectProfile } from '../src/profile.js';
 
 /**
  * Hardware-profile tests (native worker app, Task 1; async probe, Task 2).
@@ -177,31 +175,64 @@ describe('collectProfile', () => {
     const started = Date.now();
     const profile = await collectProfile({
       nvidiaSmiTimeoutMs: 50,
-      execSmi: () => new Promise<string>(() => {}),
+      // The async child never invokes its callback: this is the wedged
+      // nvidia-smi path, not a synchronous throw that the old parser hid.
+      execFileImpl: () => ({ kill: () => true }),
     });
     expect('unknown' in profile.gpu).toBe(true);
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
-  it('kills the child when the async execFile probe times out', async () => {
-    const kill = vi.fn(() => true);
-    let seenOptions: SmiExecFileOptions | undefined;
-    const fakeExecFile: SmiExecFile = (_file, _args, options) => {
-      seenOptions = options;
-      // Never invokes the callback: this stands in for a wedged nvidia-smi.
-      return { kill };
-    };
+  it('terminates a real child process when the nvidia-smi probe times out', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'easyai-smi-kill-'));
+    const pidFile = path.join(dir, 'pid');
+    // Long-running real child: it records its pid, then sleeps far past the
+    // probe timeout. `smiCommand` swaps nvidia-smi for this Node process.
+    const script = [
+      "require('node:fs').writeFileSync(",
+      JSON.stringify(pidFile),
+      ', String(process.pid));',
+      'setTimeout(() => {}, 10000);',
+    ].join('');
 
-    const started = Date.now();
-    const profile = await collectProfile({
-      nvidiaSmiTimeoutMs: 50,
-      execFileImpl: fakeExecFile,
-    });
+    try {
+      const started = Date.now();
+      const profile = await collectProfile({
+        nvidiaSmiTimeoutMs: 1_000,
+        smiCommand: { file: process.execPath, args: ['-e', script] },
+      });
 
-    expect('unknown' in profile.gpu).toBe(true);
-    expect(kill).toHaveBeenCalledWith('SIGKILL');
-    expect(seenOptions).toMatchObject({ windowsHide: true });
-    // Bounded: the timeout, not the wedged child, decides the outcome.
-    expect(Date.now() - started).toBeLessThan(1_000);
+      expect('unknown' in profile.gpu).toBe(true);
+      expect(Date.now() - started).toBeLessThan(5_000);
+
+      // The child wrote its pid before sleeping.
+      let pid: number | undefined;
+      const readDeadline = Date.now() + 1_000;
+      while (pid === undefined && Date.now() < readDeadline) {
+        try {
+          pid = Number((await readFile(pidFile, 'utf8')).trim());
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+      expect(pid).toBeDefined();
+      expect(Number.isInteger(pid) && pid! > 0).toBe(true);
+
+      // Real termination, observed through the OS process table: the probe's
+      // SIGKILL/TerminateProcess must leave no live process behind.
+      let alive = true;
+      const killDeadline = Date.now() + 3_000;
+      while (alive && Date.now() < killDeadline) {
+        try {
+          process.kill(pid!, 0);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        } catch {
+          alive = false;
+        }
+      }
+      expect(alive).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

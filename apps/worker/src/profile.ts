@@ -65,6 +65,18 @@ export interface SmiChild {
   kill(signal?: NodeJS.Signals | number): boolean;
 }
 
+/** The command the probe spawns. Injectable so tests can use a real child. */
+export interface SmiCommand {
+  file: string;
+  args: readonly string[];
+}
+
+/** Production probe: the vendor tool with the privacy-scoped query. */
+const DEFAULT_SMI_COMMAND: SmiCommand = {
+  file: 'nvidia-smi',
+  args: SMI_QUERY_ARGS,
+};
+
 /** The `execFile` options the probe passes (no timeout: the probe owns it). */
 export interface SmiExecFileOptions {
   encoding: 'utf8';
@@ -92,6 +104,8 @@ export interface ProfileDeps {
   execSmi?: () => string | Promise<string>;
   /** Low-level child runner for the default probe; defaults to `execFile`. */
   execFileImpl?: SmiExecFile;
+  /** Command for the default probe; defaults to `nvidia-smi` + `SMI_QUERY_ARGS`. */
+  smiCommand?: SmiCommand;
   /** Hard bound on one probe; defaults to `NVIDIA_SMI_TIMEOUT_MS` (1.5 s). */
   nvidiaSmiTimeoutMs?: number;
   /** OS source; defaults to `node:os`. */
@@ -129,9 +143,11 @@ const defaultExecFile: SmiExecFile = (file, args, options, callback) => {
 function probeNvidiaSmi(
   execFileImpl: SmiExecFile,
   timeoutMs: number,
+  command: SmiCommand,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let child: SmiChild | undefined;
     let timer: NodeJS.Timeout | undefined;
 
     const finish = (error: Error | null, stdout: string): void => {
@@ -149,31 +165,32 @@ function probeNvidiaSmi(
       }
     };
 
-    let child: SmiChild;
+    // Arm the timer before spawning so a seam that invokes its callback
+    // synchronously still clears this handle (no stray 1.5 s timer).
+    timer = setTimeout(() => {
+      try {
+        child?.kill('SIGKILL');
+      } catch {
+        // The child may already be gone; the timeout still stands.
+      }
+      const error: NodeJS.ErrnoException = new Error(
+        `${command.file} timed out after ${timeoutMs} ms`,
+      );
+      error.code = 'ETIMEDOUT';
+      finish(error, '');
+    }, timeoutMs);
+    timer.unref();
+
     try {
       child = execFileImpl(
-        'nvidia-smi',
-        SMI_QUERY_ARGS,
+        command.file,
+        command.args,
         { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
         (error, stdout) => finish(error, stdout),
       );
     } catch (error) {
       finish(asError(error), '');
-      return;
     }
-
-    timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // The child may already be gone; the timeout still stands.
-      }
-      const error: NodeJS.ErrnoException = new Error(
-        `nvidia-smi timed out after ${timeoutMs} ms`,
-      );
-      error.code = 'ETIMEDOUT';
-      finish(error, '');
-    }, timeoutMs);
   });
 }
 
@@ -268,6 +285,7 @@ async function collectGpu(
         ? await probeNvidiaSmi(
             deps.execFileImpl ?? defaultExecFile,
             timeoutMs,
+            deps.smiCommand ?? DEFAULT_SMI_COMMAND,
           )
         : await withTimeout(Promise.resolve().then(deps.execSmi), timeoutMs);
     return parseSmiOutput(stdout);

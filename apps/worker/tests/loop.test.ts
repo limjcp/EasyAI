@@ -223,33 +223,150 @@ describe('runWorker loop', () => {
     expect(client.batches).toHaveLength(1);
   });
 
-  it('polls even when the hardware probe hangs', async () => {
+  it('polls while the hardware probe is still pending', async () => {
     const client = new StubClient();
     const controller = new AbortController();
     const poll = vi.spyOn(client, 'pollAssignments');
+    let resolveProbe: (stdout: string) => void = () => {};
+    const probe = new Promise<string>((resolve) => {
+      resolveProbe = resolve;
+    });
+    let probeSettled = false;
+    probe.then(
+      () => {
+        probeSettled = true;
+      },
+      () => {
+        probeSettled = true;
+      },
+    );
+    let polledWhilePending = false;
     client.onCall = (name) => {
-      if (name === 'poll') {
-        controller.abort();
+      if (name !== 'poll') {
+        return;
       }
+      // The probe is still unresolved at the moment of the first poll.
+      polledWhilePending = !probeSettled;
+      controller.abort();
+      // Release the deferred probe so its timeout timer is cleared.
+      resolveProbe('');
     };
 
-    const started = Date.now();
     await runWorker(await testConfig(), new CannedBackend(), client, {
       signal: controller.signal,
       pollIntervalMs: 5,
       logger: silentLogger,
       profileDeps: {
-        // Never settles; the probe timeout is the only bound.
-        nvidiaSmiTimeoutMs: 50,
-        execSmi: () => new Promise<string>(() => {}),
+        // Long enough that it can only fire if startup awaited the probe;
+        // the resolved-first-poll assertion below would fail in that case.
+        nvidiaSmiTimeoutMs: 10_000,
+        execSmi: () => probe,
       },
     });
 
     expect(poll).toHaveBeenCalled();
-    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(polledWhilePending).toBe(true);
+  });
 
-    // Let the bounded probe settle so no timer outlives this test.
-    await new Promise((resolve) => setTimeout(resolve, 80));
+  it('re-reports capabilities exactly once when the GPU probe first resolves', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    let probes = 0;
+    let heartbeats = 0;
+    client.onCall = (name) => {
+      if (name !== 'heartbeat') {
+        return;
+      }
+      heartbeats += 1;
+      if (heartbeats >= 6) {
+        controller.abort();
+      }
+    };
+
+    await runWorker(
+      await testConfig({ vramMb: 12_000 }),
+      new CannedBackend(),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs: 5,
+        heartbeatIntervalMs: 5,
+        hardwareRefreshMs: 5,
+        logger: silentLogger,
+        profileDeps: {
+          execSmi: () => {
+            probes += 1;
+            return Promise.resolve(
+              'NVIDIA GeForce RTX 4090, 555.00, 24576, 20000',
+            );
+          },
+        },
+      },
+    );
+
+    // Several refreshes ran, but capabilities were posted exactly twice: the
+    // initial degraded report plus one resolved-GPU re-report.
+    expect(probes).toBeGreaterThanOrEqual(2);
+    expect(heartbeats).toBeGreaterThanOrEqual(2);
+    expect(client.capabilitiesReports).toHaveLength(2);
+    expect(client.capabilitiesReports[0]?.gpuJson).toMatchObject({
+      telemetry: 'unavailable',
+      vramAvailableMb: 12_000,
+    });
+    expect(client.capabilitiesReports[1]?.gpuJson).toMatchObject({
+      telemetry: 'available',
+      vramAvailableMb: 20_000,
+    });
+  });
+
+  it('warns once per degraded transition, not once per heartbeat', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const warnings: string[] = [];
+    const logger: WorkerLogger = {
+      info: () => {},
+      warn: (message) => warnings.push(message),
+      error: () => {},
+    };
+    const gpuRow = 'NVIDIA GeForce RTX 4090, 555.00, 24576, 20000';
+    // Degraded ×3, recovered, degraded again, then repeated degraded.
+    const results = ['', '', '', gpuRow, '', ''];
+    let probes = 0;
+    let heartbeats = 0;
+    client.onCall = (name) => {
+      if (name !== 'heartbeat') {
+        return;
+      }
+      heartbeats += 1;
+      if (heartbeats >= 10) {
+        controller.abort();
+      }
+    };
+
+    await runWorker(await testConfig(), new CannedBackend(), client, {
+      signal: controller.signal,
+      pollIntervalMs: 5,
+      heartbeatIntervalMs: 5,
+      hardwareRefreshMs: 1,
+      logger,
+      profileDeps: {
+        execSmi: () => {
+          const result = results[probes] ?? '';
+          probes += 1;
+          return Promise.resolve(result);
+        },
+      },
+    });
+
+    expect(probes).toBeGreaterThanOrEqual(6);
+    expect(heartbeats).toBeGreaterThanOrEqual(6);
+    // Three degraded refreshes warn once; recovery is silent; the second
+    // degradation warns once more; later degraded refreshes stay silent.
+    expect(
+      warnings.filter((message) =>
+        message.includes('GPU telemetry unavailable'),
+      ),
+    ).toHaveLength(2);
   });
 
   it('refreshes the cached hardware sample at most once per interval', async () => {
