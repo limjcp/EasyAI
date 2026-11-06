@@ -7,7 +7,13 @@ import {
   readTokenStream,
 } from '../src/jobs/tokenStream.js';
 import type { TokenChunk } from '../src/jobs/types.js';
-import { closeRedis, getRedis } from '../src/redis/client.js';
+import {
+  closeRedis,
+  closeStreamReader,
+  getRedis,
+  getStreamReader,
+  isUsingMemoryRedis,
+} from '../src/redis/client.js';
 import { tokensKey } from '../src/redis/keys.js';
 
 /**
@@ -150,5 +156,46 @@ describe('token stream transport', () => {
       code: 'INTERNAL',
       statusCode: 500,
     });
+  });
+});
+
+describe('stream reader connection', () => {
+  it('uses a distinct connection for blocking reads in real-redis mode', async () => {
+    const reader = await getStreamReader();
+    const shared = await getRedis();
+    if (isUsingMemoryRedis()) {
+      // One store: streams live in the in-memory instance's maps, so a second
+      // instance would silently read nothing.
+      expect(reader).toBe(shared);
+    } else {
+      expect(reader).not.toBe(shared);
+    }
+  });
+
+  it('still terminates on STREAM_EOF after the switch', async () => {
+    const assignmentId = newAssignmentId();
+    await appendTokenChunks(assignmentId, [
+      { token: 'Hello', index: 0 },
+      { token: 'from', index: 1 },
+      { token: STREAM_EOF, index: 2 },
+    ]);
+
+    // Writes go through the shared store, reads through the dedicated reader.
+    await expect(collect(executorFor(), assignmentId)).resolves.toEqual([
+      { token: 'Hello', index: 0 },
+      { token: 'from', index: 1 },
+    ]);
+  });
+
+  it('closes both connections idempotently and reconnects afterwards', async () => {
+    await closeStreamReader();
+    await closeStreamReader();
+    await closeRedis();
+    await closeRedis();
+
+    const reader = await getStreamReader();
+    await expect(reader.ping()).resolves.toBe('PONG');
+    const shared = await getRedis();
+    await expect(shared.ping()).resolves.toBe('PONG');
   });
 });

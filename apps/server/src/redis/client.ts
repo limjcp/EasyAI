@@ -324,6 +324,7 @@ class IoRedisStore implements RedisStore {
 }
 
 let storePromise: Promise<RedisStore> | null = null;
+let readerPromise: Promise<RedisStore> | null = null;
 let usingMemoryFallback = false;
 
 /**
@@ -382,13 +383,68 @@ export async function getRedis(): Promise<RedisStore> {
   return storePromise;
 }
 
+/**
+ * Dedicated connection for blocking `XREAD` calls.
+ *
+ * A blocked read monopolizes its ioredis connection, so using the shared store
+ * would queue every heartbeat, cancel and `XADD` behind it. This connection is
+ * only ever handed to `StreamTokenExecutor` for `xRead`; all other commands
+ * stay on `getRedis()`.
+ *
+ * In-memory mode must return the same store as `getRedis()`: streams live in
+ * that instance's maps, and a second `InMemoryRedis` would silently read
+ * nothing.
+ */
+export async function getStreamReader(): Promise<RedisStore> {
+  if (usingMemoryFallback) {
+    return getRedis();
+  }
+  if (!readerPromise) {
+    readerPromise = (async () => {
+      try {
+        return await connectIoredis();
+      } catch (error) {
+        if (!memoryFallbackAllowed()) {
+          // Leave the memoized promise null so a later call can retry.
+          readerPromise = null;
+          throw new Error(
+            `Redis stream reader unavailable at ${config.REDIS_URL}; ` +
+              'refusing in-memory fallback',
+            { cause: error },
+          );
+        }
+        // The store owns the fallback decision; reuse its instance so stream
+        // reads observe the same process-local maps as writes.
+        return getRedis();
+      }
+    })();
+  }
+  return readerPromise;
+}
+
 /** True when the process is using the in-memory fallback. */
 export function isUsingMemoryRedis(): boolean {
   return usingMemoryFallback;
 }
 
-/** Closes the shared connection; safe to call repeatedly. */
+/** Closes the blocking-read connection; safe to call repeatedly. */
+export async function closeStreamReader(): Promise<void> {
+  const pending = readerPromise;
+  readerPromise = null;
+  if (!pending) {
+    return;
+  }
+  try {
+    const reader = await pending;
+    await reader.close();
+  } catch {
+    // The connection failed earlier; nothing to close.
+  }
+}
+
+/** Closes the reader first, then the shared store; safe to call repeatedly. */
 export async function closeRedis(): Promise<void> {
+  await closeStreamReader();
   const pending = storePromise;
   storePromise = null;
   usingMemoryFallback = false;

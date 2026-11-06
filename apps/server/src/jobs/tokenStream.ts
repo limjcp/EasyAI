@@ -9,7 +9,7 @@
  * never writes it to Postgres.
  */
 
-import { getRedis } from '../redis/client.js';
+import { getRedis, getStreamReader } from '../redis/client.js';
 import { tokensKey } from '../redis/keys.js';
 import {
   JobError,
@@ -32,8 +32,9 @@ export const STREAM_EOF = '\u0004<EOF>';
 export const TOKEN_STREAM_MAX_LEN = 8_192;
 
 /**
- * Default `XREAD BLOCK` window. Short windows keep the shared Redis
- * connection responsive for cancel polling and heartbeats; `executeJob`
+ * Default `XREAD BLOCK` window. Reads run on a dedicated connection so they
+ * never stall heartbeats, cancels or `XADD`; the short window bounds how
+ * quickly the executor observes cancellation between reads. `executeJob`
  * enforces the real per-stage deadline.
  */
 export const TOKEN_STREAM_READ_TIMEOUT_MS = 500;
@@ -91,7 +92,9 @@ function parseChunk(entry: {
 }
 
 /**
- * Read the next entry after `lastId`, blocking up to `timeoutMs`.
+ * Read the next entry after `lastId`, blocking up to `timeoutMs`. This is the
+ * only blocking call in the control plane, so it uses the dedicated stream
+ * reader connection rather than the shared store.
  *
  * Returns `null` when the block times out, so callers can re-check their own
  * deadline/cancellation between reads. Redis may deliver several buffered
@@ -106,7 +109,7 @@ export async function readTokenStream(
   if (!Number.isInteger(timeoutMs) || timeoutMs < 0) {
     throw new TypeError('timeoutMs must be a non-negative integer');
   }
-  const redis = await getRedis();
+  const redis = await getStreamReader();
   const entries = await redis.xRead(tokensKey(assignmentId), lastId, timeoutMs);
   if (!entries || entries.length === 0) {
     return null;
