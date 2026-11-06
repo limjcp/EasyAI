@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { mintSessionToken } from '../src/auth/workerAuth.js';
 import { closeDb, db } from '../src/db/client.js';
@@ -24,6 +24,52 @@ import {
   createJobsScenario,
   type JobsScenario,
 } from './helpers/jobsScenario.js';
+
+/**
+ * The hold-write failure path needs a Redis outage that is inconvenient to
+ * simulate for real, so only `writePromptHold` is swapped for a controllable
+ * stub. `readPromptHold` and every other export stay real.
+ */
+const promptHoldState = vi.hoisted(() => ({ failWrite: false }));
+
+vi.mock('../src/jobs/promptHold.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../src/jobs/promptHold.js')>();
+  return {
+    ...actual,
+    writePromptHold: async (
+      jobId: string,
+      prompt: string,
+      ttlSeconds: number,
+    ): Promise<void> => {
+      if (promptHoldState.failWrite) {
+        throw new Error('simulated prompt hold write failure');
+      }
+      return actual.writePromptHold(jobId, prompt, ttlSeconds);
+    },
+  };
+});
+
+/**
+ * `cancelJob` runs for real unless a test asks for a cancel failure; the call
+ * counter proves the rollback path actually invoked it.
+ */
+const cancelState = vi.hoisted(() => ({ fail: false, calls: 0 }));
+
+vi.mock('../src/jobs/service.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../src/jobs/service.js')>();
+  return {
+    ...actual,
+    cancelJob: async (jobId: string) => {
+      cancelState.calls += 1;
+      if (cancelState.fail) {
+        throw new Error('simulated cancel failure');
+      }
+      return actual.cancelJob(jobId);
+    },
+  };
+});
 
 /**
  * Gateway worker-executed mode (worker-execution plan, Task 3).
@@ -523,6 +569,115 @@ describe('gateway worker-executed mode', () => {
       await cleanupRedis(jobId);
       await workerApp.close();
       await chatApp.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+
+  it('cancels the job and releases the hold when the prompt cannot be staged', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    let jobId: string | null = null;
+    try {
+      promptHoldState.failWrite = true;
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/chat/completions',
+        headers: { authorization: `Bearer ${scenario.apiKeySecret}` },
+        payload: {
+          model: scenario.modelKey,
+          messages: [
+            { role: 'user', content: `unstaged prompt ${randomUUID()}` },
+          ],
+          max_tokens: 64,
+        },
+      });
+
+      expect(response.statusCode).toBe(503);
+      expect(
+        (response.json() as { error: { code: string } }).error.code,
+      ).toBe('PROMPT_HOLD_UNAVAILABLE');
+
+      // The job must not stay claimable-but-unexecutable until its deadline.
+      jobId = await latestJobId(scenario);
+      scenario.trackJob(jobId);
+      expect(await jobStatus(jobId)).toBe('CANCELLED');
+
+      // The credit hold is settled by the cancel, and no usage is charged.
+      const ledger = await db
+        .select({
+          transactionType: creditTransactions.transactionType,
+          referenceId: creditTransactions.referenceId,
+        })
+        .from(creditTransactions)
+        .where(eq(creditTransactions.accountId, scenario.accountId));
+      const jobEntries = ledger.filter((row) => row.referenceId === jobId);
+      expect(jobEntries.map((row) => row.transactionType)).toEqual(
+        expect.arrayContaining(['HOLD', 'HOLD_RELEASE']),
+      );
+      expect(
+        jobEntries.some((row) => row.transactionType === 'USAGE'),
+      ).toBe(false);
+
+      const [account] = await db
+        .select({ reservedUnits: creditAccounts.reservedUnits })
+        .from(creditAccounts)
+        .where(eq(creditAccounts.id, scenario.accountId));
+      expect(Number(account?.reservedUnits)).toBe(0);
+
+      // The write failed, so nothing may remain under the hold key.
+      expect(await readPromptHold(jobId)).toBeNull();
+    } finally {
+      promptHoldState.failWrite = false;
+      await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+
+  it('still returns 503 when the cancellation itself fails', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    let jobId: string | null = null;
+    try {
+      promptHoldState.failWrite = true;
+      cancelState.fail = true;
+      cancelState.calls = 0;
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/chat/completions',
+        headers: { authorization: `Bearer ${scenario.apiKeySecret}` },
+        payload: {
+          model: scenario.modelKey,
+          messages: [
+            { role: 'user', content: `unstaged prompt ${randomUUID()}` },
+          ],
+          max_tokens: 64,
+        },
+      });
+
+      // The rollback was attempted, and its failure did not mask the 503.
+      expect(cancelState.calls).toBe(1);
+      expect(response.statusCode).toBe(503);
+      expect(response.statusCode).not.toBe(500);
+      expect(response.json()).toEqual({
+        error: { code: 'PROMPT_HOLD_UNAVAILABLE' },
+      });
+
+      jobId = await latestJobId(scenario);
+      scenario.trackJob(jobId);
+      // The simulated cancel failed before touching the row, so the job keeps
+      // its hold; only the response contract is under test here.
+      expect(await jobStatus(jobId)).toBe('READY');
+      expect(await readPromptHold(jobId)).toBeNull();
+    } finally {
+      cancelState.fail = false;
+      promptHoldState.failWrite = false;
+      await cleanupRedis(jobId);
+      await app.close();
       await scenario.cleanup();
       delete env[WORKER_MODE_ENV];
     }

@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type {
+  FastifyBaseLogger,
+  FastifyInstance,
+  FastifyReply,
+  FastifyRequest,
+} from 'fastify';
 import { z } from 'zod';
 import { authenticateUser } from '../auth/middleware.js';
 import { formatChunk, formatDone, formatError } from '../gateway/sse.js';
 import { writePromptHold } from '../jobs/promptHold.js';
 import {
   JobError,
+  cancelJob,
   executeJob,
   requestCancellation,
   runChatCompletion,
@@ -186,14 +192,24 @@ async function releasePromptHold(jobId: string): Promise<void> {
 async function executeWorkerJob(
   input: ChatCompletionInput,
   deps: JobDeps,
+  log: Pick<FastifyBaseLogger, 'warn'>,
 ): Promise<JobOutcome> {
   const submitted = await submitJob(input, deps);
   deps.onSubmitted?.(submitted);
-  await writePromptHold(
-    submitted.jobId,
-    submitted.prompt,
-    PROMPT_HOLD_TTL_SECONDS,
-  );
+  try {
+    await writePromptHold(
+      submitted.jobId,
+      submitted.prompt,
+      PROMPT_HOLD_TTL_SECONDS,
+    );
+  } catch {
+    // Submission already reserved credits. Without a prompt hold no worker can
+    // accept the job, so cancel it durably (which releases the hold) before
+    // replying. A cancel failure must not mask the 503.
+    log.warn({ jobId: submitted.jobId, event: 'prompt_hold_failed' });
+    await cancelJob(submitted.jobId).catch(() => {});
+    throw new JobError(503, 'PROMPT_HOLD_UNAVAILABLE');
+  }
   try {
     return await executeJob(submitted, {
       ...deps,
@@ -313,7 +329,7 @@ async function streamCompletion(
       },
     };
     if (workerExecutedJobsEnabled()) {
-      await executeWorkerJob(input, deps);
+      await executeWorkerJob(input, deps, reply.log);
     } else {
       await streamChatCompletion(input, deps);
     }
@@ -391,7 +407,7 @@ export function registerChatRoutes(app: FastifyInstance): void {
 
           try {
             const result = workerExecutedJobsEnabled()
-              ? await executeWorkerJob(input, {})
+              ? await executeWorkerJob(input, {}, request.log)
               : await runChatCompletion(input);
             return reply.code(200).send({
               id: `chatcmpl-${result.jobId}`,
