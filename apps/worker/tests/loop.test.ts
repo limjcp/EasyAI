@@ -223,6 +223,69 @@ describe('runWorker loop', () => {
     expect(client.batches).toHaveLength(1);
   });
 
+  it('polls even when the hardware probe hangs', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    const poll = vi.spyOn(client, 'pollAssignments');
+    client.onCall = (name) => {
+      if (name === 'poll') {
+        controller.abort();
+      }
+    };
+
+    const started = Date.now();
+    await runWorker(await testConfig(), new CannedBackend(), client, {
+      signal: controller.signal,
+      pollIntervalMs: 5,
+      logger: silentLogger,
+      profileDeps: {
+        // Never settles; the probe timeout is the only bound.
+        nvidiaSmiTimeoutMs: 50,
+        execSmi: () => new Promise<string>(() => {}),
+      },
+    });
+
+    expect(poll).toHaveBeenCalled();
+    expect(Date.now() - started).toBeLessThan(1_000);
+
+    // Let the bounded probe settle so no timer outlives this test.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+
+  it('refreshes the cached hardware sample at most once per interval', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    let probes = 0;
+    let heartbeats = 0;
+    client.onCall = (name) => {
+      if (name !== 'heartbeat') {
+        return;
+      }
+      heartbeats += 1;
+      if (heartbeats >= 2) {
+        controller.abort();
+      }
+    };
+
+    await runWorker(await testConfig(), new CannedBackend(), client, {
+      signal: controller.signal,
+      pollIntervalMs: 5,
+      heartbeatIntervalMs: 5,
+      hardwareRefreshMs: 60_000,
+      logger: silentLogger,
+      profileDeps: {
+        execSmi: () => {
+          probes += 1;
+          return Promise.resolve('');
+        },
+      },
+    });
+
+    // Two heartbeats inside the 60 s window share one probe result.
+    expect(heartbeats).toBeGreaterThanOrEqual(2);
+    expect(probes).toBe(1);
+  });
+
   it('rejects a stale accept result without generating or completing', async () => {
     const client = new StubClient();
     const controller = new AbortController();
@@ -1075,7 +1138,7 @@ describe('WorkerClient', () => {
 
 describe('sampleCapabilities', () => {
   it('reports the pipeline role and front build', async () => {
-    const report = sampleCapabilities(
+    const report = await sampleCapabilities(
       await testConfig({
         role: 'front',
         backend: 'llamacpp',

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { cpus, freemem, platform, release, totalmem } from 'node:os';
 
 /**
@@ -15,7 +15,9 @@ import { cpus, freemem, platform, release, totalmem } from 'node:os';
  *
  * Failure policy: GPU discovery is optional telemetry. A missing binary,
  * timeout, malformed output or any other error yields `{ unknown: true }` and
- * never throws — a worker must be able to enroll on a GPU-less host.
+ * never rejects — a worker must be able to enroll on a GPU-less host. The probe
+ * is asynchronous (`execFile`, never `execFileSync`) and hard-bounded so a
+ * wedged `nvidia-smi` cannot block the event loop or stall startup.
  */
 
 /** `nvidia-smi` fields in the order the CSV row is parsed. */
@@ -24,8 +26,12 @@ const SMI_QUERY_ARGS = [
   '--format=csv,noheader,nounits',
 ] as const;
 
-/** Hard bound on the `nvidia-smi` call so a wedged driver cannot stall enroll. */
-const SMI_TIMEOUT_MS = 5_000;
+/**
+ * Default hard bound on one `nvidia-smi` call. Short enough that a wedged
+ * driver is indistinguishable from "no GPU" for a worker that samples on a
+ * 10 s heartbeat.
+ */
+export const NVIDIA_SMI_TIMEOUT_MS = 1_500;
 
 export interface GpuProfile {
   vendor: string;
@@ -54,12 +60,40 @@ export interface ProfileOs {
   release(): string;
 }
 
+/** The child handle the async probe needs from `execFile`. */
+export interface SmiChild {
+  kill(signal?: NodeJS.Signals | number): boolean;
+}
+
+/** The `execFile` options the probe passes (no timeout: the probe owns it). */
+export interface SmiExecFileOptions {
+  encoding: 'utf8';
+  windowsHide: boolean;
+  stdio: ['ignore', 'pipe', 'ignore'];
+}
+
+/**
+ * Low-level `execFile` seam. Injectable so the timeout-kill test can use a
+ * fake child instead of spawning a real wedged `nvidia-smi`.
+ */
+export type SmiExecFile = (
+  file: string,
+  args: readonly string[],
+  options: SmiExecFileOptions,
+  callback: (error: Error | null, stdout: string) => void,
+) => SmiChild;
+
 export interface ProfileDeps {
   /**
-   * Runs `nvidia-smi` and returns its stdout. Tests inject a fixture or a
-   * thrower; the default shells out with a 5 s timeout.
+   * Runs `nvidia-smi` and returns its stdout. Tests inject a fixture, a
+   * thrower, or a promise that never settles (bounded by
+   * `nvidiaSmiTimeoutMs`); the default runs the real async `execFile` probe.
    */
-  execSmi?: () => string;
+  execSmi?: () => string | Promise<string>;
+  /** Low-level child runner for the default probe; defaults to `execFile`. */
+  execFileImpl?: SmiExecFile;
+  /** Hard bound on one probe; defaults to `NVIDIA_SMI_TIMEOUT_MS` (1.5 s). */
+  nvidiaSmiTimeoutMs?: number;
   /** OS source; defaults to `node:os`. */
   os?: ProfileOs;
   /** Runtime string; defaults to `process.version`. */
@@ -74,17 +108,99 @@ const defaultOs: ProfileOs = {
   release,
 };
 
+/** Narrows `unknown` to `Error` for the probe's error channel. */
+function asError(value: unknown): Error {
+  return value instanceof Error ? value : new Error(String(value));
+}
+
+const defaultExecFile: SmiExecFile = (file, args, options, callback) => {
+  // `execFile` (not `exec`) avoids a shell, so no user input is interpolated
+  // into a command line. The probe enforces the timeout and kills the child
+  // itself, so no Node-side `timeout` option is passed here.
+  return execFile(file, [...args], options, callback);
+};
+
 /**
- * Default GPU probe. `execFileSync` (not `exec`) avoids a shell, so no user
- * input is ever interpolated into a command line, and enforces the timeout.
+ * Runs one `nvidia-smi` call asynchronously. On timeout the child is killed
+ * with SIGKILL (Node maps it to TerminateProcess on Windows, which cannot be
+ * ignored) and the promise rejects with `ETIMEDOUT`. It never uses
+ * `execFileSync`, so the event loop keeps turning even if the driver wedges.
  */
-function defaultExecSmi(): string {
-  return execFileSync('nvidia-smi', [...SMI_QUERY_ARGS], {
-    encoding: 'utf8',
-    timeout: SMI_TIMEOUT_MS,
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'ignore'],
+function probeNvidiaSmi(
+  execFileImpl: SmiExecFile,
+  timeoutMs: number,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+
+    const finish = (error: Error | null, stdout: string): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      if (error !== null) {
+        reject(error);
+      } else {
+        resolve(stdout);
+      }
+    };
+
+    let child: SmiChild;
+    try {
+      child = execFileImpl(
+        'nvidia-smi',
+        SMI_QUERY_ARGS,
+        { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+        (error, stdout) => finish(error, stdout),
+      );
+    } catch (error) {
+      finish(asError(error), '');
+      return;
+    }
+
+    timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // The child may already be gone; the timeout still stands.
+      }
+      const error: NodeJS.ErrnoException = new Error(
+        `nvidia-smi timed out after ${timeoutMs} ms`,
+      );
+      error.code = 'ETIMEDOUT';
+      finish(error, '');
+    }, timeoutMs);
   });
+}
+
+/** Rejects `promise` with `ETIMEDOUT` if it has not settled in `timeoutMs`. */
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const error: NodeJS.ErrnoException = new Error(
+            `hardware probe timed out after ${timeoutMs} ms`,
+          );
+          error.code = 'ETIMEDOUT';
+          reject(error);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 const MIB = 1024 * 1024;
@@ -139,18 +255,37 @@ function parseSmiOutput(stdout: string): GpuProfile | { unknown: true } {
   return first ?? { unknown: true };
 }
 
-function collectGpu(execSmi: () => string): GpuProfile | { unknown: true } {
+async function collectGpu(
+  deps: ProfileDeps,
+): Promise<GpuProfile | { unknown: true }> {
+  const timeoutMs = deps.nvidiaSmiTimeoutMs ?? NVIDIA_SMI_TIMEOUT_MS;
+
   try {
-    return parseSmiOutput(execSmi());
+    // The default probe bounds and kills its own child. An injected `execSmi`
+    // is bounded here so a promise that never settles cannot hang a caller.
+    const stdout =
+      deps.execSmi === undefined
+        ? await probeNvidiaSmi(
+            deps.execFileImpl ?? defaultExecFile,
+            timeoutMs,
+          )
+        : await withTimeout(Promise.resolve().then(deps.execSmi), timeoutMs);
+    return parseSmiOutput(stdout);
   } catch {
-    // Missing binary (ENOENT), timeout (ETIMEDOUT), non-zero exit, parse
-    // throw — GPU telemetry is optional, so all of them degrade to unknown.
+    // Missing binary (ENOENT), timeout (ETIMEDOUT), non-zero exit, malformed
+    // output — GPU telemetry is optional, so all of them degrade to unknown.
     return { unknown: true };
   }
 }
 
-/** Collects the host hardware profile. Never throws. */
-export function collectProfile(deps: ProfileDeps = {}): HardwareProfile {
+/**
+ * CPU, RAM, OS and runtime without touching the GPU. Callers that must not
+ * wait for a probe (startup capability reporting) use this and pair it with a
+ * placeholder `{ unknown: true }` GPU.
+ */
+export function collectBaseProfile(
+  deps: Pick<ProfileDeps, 'os' | 'runtime'> = {},
+): Omit<HardwareProfile, 'gpu'> {
   const os = deps.os ?? defaultOs;
   const cpuList = os.cpus();
   const firstCpu = cpuList[0];
@@ -165,12 +300,26 @@ export function collectProfile(deps: ProfileDeps = {}): HardwareProfile {
         : 'unknown',
       logicalCores: cpuList.length,
     },
-    gpu: collectGpu(deps.execSmi ?? defaultExecSmi),
     ram: {
       totalMiB: Math.max(0, Math.round(os.totalmem() / MIB)),
       freeMiB: Math.max(0, Math.round(os.freemem() / MIB)),
     },
     os: `${os.platform()}/${os.release()}`,
     runtime: deps.runtime ?? process.version,
+  };
+}
+
+/** Collects the host hardware profile. Never rejects. */
+export async function collectProfile(
+  deps: ProfileDeps = {},
+): Promise<HardwareProfile> {
+  const gpu = await collectGpu(deps);
+  const base = collectBaseProfile(deps);
+  return {
+    cpu: base.cpu,
+    gpu,
+    ram: base.ram,
+    os: base.os,
+    runtime: base.runtime,
   };
 }

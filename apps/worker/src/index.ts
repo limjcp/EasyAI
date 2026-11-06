@@ -36,7 +36,12 @@ import {
   installStdinControl,
 } from './control.js';
 import { assertOllamaReachable } from './preflight.js';
-import { collectProfile } from './profile.js';
+import {
+  collectBaseProfile,
+  collectProfile,
+  type HardwareProfile,
+  type ProfileDeps,
+} from './profile.js';
 import { establishSession, refreshTokenWriter } from './session.js';
 import {
   isAssignmentWithinPolicy,
@@ -140,6 +145,11 @@ const MIB = 1024 * 1024;
 export const HEARTBEAT_INTERVAL_MS = 10_000;
 /** Idle poll cadence. */
 export const POLL_INTERVAL_MS = 1_000;
+/**
+ * Minimum spacing between asynchronous GPU-probe refreshes. Heartbeats read
+ * the cached profile, so a wedged `nvidia-smi` is probed at most this often.
+ */
+export const HARDWARE_REFRESH_MS = 30_000;
 
 export interface WorkerLogger {
   info(message: string): void;
@@ -178,6 +188,13 @@ export interface RunWorkerOptions {
   signal?: AbortSignal;
   pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
+  /**
+   * Cached GPU-probe refresh interval. Heartbeats reuse the last sample for
+   * this long before a new probe is started in the background.
+   */
+  hardwareRefreshMs?: number;
+  /** Probe seams (`execSmi`, `execFileImpl`, timeout, `os`, `runtime`). */
+  profileDeps?: ProfileDeps;
   logger?: WorkerLogger;
   /**
    * Builds the front worker's backend for a pipeline accept. Tests inject a
@@ -239,15 +256,17 @@ function statusModel(config: WorkerConfig): string | undefined {
 }
 
 /**
- * Heartbeat hardware sample. RAM comes from the live profile; VRAM is the
- * GPU's free memory when `nvidia-smi` answered, else the operator-declared
- * budget (`0` makes high-VRAM plans ineligible). Utilization and temperature
- * have no portable source this slice and stay at 0.
+ * Builds a heartbeat sample from an already-collected profile. Synchronous so
+ * the heartbeat loop can read its cache without ever awaiting a probe. RAM is
+ * the profile's free memory; VRAM is the GPU's free memory when `nvidia-smi`
+ * answered, else the operator-declared budget (`0` makes high-VRAM plans
+ * ineligible). Utilization and temperature have no portable source this slice
+ * and stay at 0.
  */
-export function sampleHardware(
-  config: Pick<WorkerConfig, 'vramMb'> = {},
+function hardwareSampleFrom(
+  config: Pick<WorkerConfig, 'vramMb'>,
+  profile: HardwareProfile,
 ): HardwareSample {
-  const profile = collectProfile();
   return {
     availableRamMb: profile.ram.freeMiB,
     availableVramMb:
@@ -259,8 +278,20 @@ export function sampleHardware(
   };
 }
 
-export function sampleCapabilities(config: WorkerConfig): CapabilitiesReport {
-  const profile = collectProfile();
+/**
+ * One-shot heartbeat sample. Collects a fresh profile first; the poll loop
+ * uses `hardwareSampleFrom` with its cached profile instead so it never waits.
+ */
+export async function sampleHardware(
+  config: Pick<WorkerConfig, 'vramMb'> = {},
+): Promise<HardwareSample> {
+  return hardwareSampleFrom(config, await collectProfile());
+}
+
+function capabilitiesFrom(
+  config: WorkerConfig,
+  profile: HardwareProfile,
+): CapabilitiesReport {
   const memory = process.memoryUsage();
   const vramMb = config.vramMb ?? 0;
   return {
@@ -302,6 +333,94 @@ export function sampleCapabilities(config: WorkerConfig): CapabilitiesReport {
       processRssMb: Math.max(0, Math.round(memory.rss / MIB)),
     },
   };
+}
+
+/**
+ * Capability report for enrollment. Awaits the hardware probe unless the
+ * caller already has a profile (startup passes the degraded cache snapshot so
+ * it never waits for `nvidia-smi`).
+ */
+export async function sampleCapabilities(
+  config: WorkerConfig,
+  profile?: HardwareProfile,
+): Promise<CapabilitiesReport> {
+  return capabilitiesFrom(config, profile ?? (await collectProfile()));
+}
+
+/**
+ * Cached hardware view shared by capability reporting and heartbeats.
+ *
+ * `current()` is synchronous and never touches a subprocess. `refresh()`
+ * starts an asynchronous probe at most once per `refreshMs`; while a probe is
+ * in flight, or if it fails, the previous profile stays in place. A worker
+ * with a wedged `nvidia-smi` therefore keeps heartbeating with a degraded GPU
+ * (operator VRAM budget) instead of stalling the event loop.
+ */
+class HardwareProfileCache {
+  readonly #deps: ProfileDeps;
+  readonly #refreshMs: number;
+  readonly #logger: WorkerLogger;
+  #profile: HardwareProfile;
+  #refreshedAt: number | null = null;
+  #refreshing: Promise<void> | null = null;
+  #gpuState: 'unknown' | 'available' | 'unavailable' = 'unknown';
+
+  constructor(deps: ProfileDeps, refreshMs: number, logger: WorkerLogger) {
+    this.#deps = deps;
+    this.#refreshMs = refreshMs;
+    this.#logger = logger;
+    // CPU/RAM/OS are free and synchronous; only the GPU waits on a child.
+    this.#profile = { ...collectBaseProfile(deps), gpu: { unknown: true } };
+  }
+
+  /** The last profile. Never probes, so heartbeat stays non-blocking. */
+  current(): HardwareProfile {
+    return this.#profile;
+  }
+
+  /**
+   * Kicks one probe when the refresh window allows it. Deliberately returns
+   * `void`: callers (heartbeat) must not await the child process.
+   */
+  refresh(): void {
+    if (this.#refreshing !== null) {
+      return;
+    }
+    const now = Date.now();
+    if (
+      this.#refreshedAt !== null &&
+      now - this.#refreshedAt < this.#refreshMs
+    ) {
+      return;
+    }
+    this.#refreshedAt = now;
+    this.#refreshing = collectProfile(this.#deps)
+      .then((profile) => {
+        this.#profile = profile;
+        this.#noteGpuTelemetry(profile);
+      })
+      .catch(() => {
+        // `collectProfile` never rejects; keep the last sample if it ever does.
+      })
+      .finally(() => {
+        this.#refreshing = null;
+      });
+  }
+
+  /** Warns once per transition into degraded GPU telemetry, not per sample. */
+  #noteGpuTelemetry(profile: HardwareProfile): void {
+    const state = 'unknown' in profile.gpu ? 'unavailable' : 'available';
+    if (state === this.#gpuState) {
+      return;
+    }
+    const degraded = state === 'unavailable';
+    this.#gpuState = state;
+    if (degraded) {
+      this.#logger.warn(
+        '[worker] GPU telemetry unavailable; using the cached hardware sample',
+      );
+    }
+  }
 }
 
 /**
@@ -419,6 +538,11 @@ export async function runWorker(
   const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   const heartbeatIntervalMs =
     options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
+  const hardware = new HardwareProfileCache(
+    options.profileDeps ?? {},
+    options.hardwareRefreshMs ?? HARDWARE_REFRESH_MS,
+    logger,
+  );
 
   const ownController = options.signal ? null : new AbortController();
   const stopSignal = options.signal ?? ownController!.signal;
@@ -534,7 +658,12 @@ export async function runWorker(
       }
     }
 
-    await client.reportCapabilities(sampleCapabilities(config));
+    // Startup must not wait for the GPU: the probe is kicked in the background
+    // and capabilities go out immediately with a degraded/unknown GPU entry.
+    hardware.refresh();
+    await client.reportCapabilities(
+      await sampleCapabilities(config, hardware.current()),
+    );
     logger.info('[worker] capabilities reported');
 
     let heartbeatInFlight = false;
@@ -544,7 +673,13 @@ export async function runWorker(
       }
       heartbeatInFlight = true;
       try {
-        await client.heartbeat(sampleHardware(config));
+        // Cache-only sample: `refresh()` may start a probe but is never
+        // awaited, so a wedged `nvidia-smi` cannot delay the heartbeat or the
+        // poll loop (Task 2).
+        hardware.refresh();
+        await client.heartbeat(
+          hardwareSampleFrom(config, hardware.current()),
+        );
       } catch (error) {
         logger.warn(`[worker] heartbeat failed: ${describeError(error)}`);
       } finally {
@@ -556,7 +691,9 @@ export async function runWorker(
     }, heartbeatIntervalMs);
     heartbeatTimer.unref();
 
-    await heartbeat();
+    // Fire-and-forget: a heartbeat failure is logged inside `heartbeat` and
+    // must never gate the first `pollAssignments` call.
+    void heartbeat();
 
     /**
      * The existing single-worker machinery, unchanged: generate → post batches
