@@ -360,7 +360,7 @@ class HardwareProfileCache {
   readonly #deps: ProfileDeps;
   readonly #refreshMs: number;
   readonly #logger: WorkerLogger;
-  readonly #onGpuAvailable: ((profile: HardwareProfile) => void) | undefined;
+  readonly #onProfile: ((profile: HardwareProfile) => void) | undefined;
   #profile: HardwareProfile;
   #refreshedAt: number | null = null;
   #refreshing: Promise<void> | null = null;
@@ -370,12 +370,12 @@ class HardwareProfileCache {
     deps: ProfileDeps,
     refreshMs: number,
     logger: WorkerLogger,
-    onGpuAvailable?: (profile: HardwareProfile) => void,
+    onProfile?: (profile: HardwareProfile) => void,
   ) {
     this.#deps = deps;
     this.#refreshMs = refreshMs;
     this.#logger = logger;
-    this.#onGpuAvailable = onGpuAvailable;
+    this.#onProfile = onProfile;
     // CPU/RAM/OS are free and synchronous; only the GPU waits on a child.
     this.#profile = { ...collectBaseProfile(deps), gpu: { unknown: true } };
   }
@@ -405,6 +405,9 @@ class HardwareProfileCache {
       .then((profile) => {
         this.#profile = profile;
         this.#noteGpuTelemetry(profile);
+        // Notify on every completed probe, not only on a GPU transition, so a
+        // resolved-GPU report that failed can be retried by the next probe.
+        this.#onProfile?.(profile);
       })
       .catch(() => {
         // `collectProfile` never rejects; keep the last sample if it ever does.
@@ -425,11 +428,7 @@ class HardwareProfileCache {
       this.#logger.warn(
         '[worker] GPU telemetry unavailable; using the cached hardware sample',
       );
-      return;
     }
-    // First time real GPU telemetry arrives: the caller may re-report
-    // capabilities now that the degraded placeholder can be replaced.
-    this.#onGpuAvailable?.(profile);
   }
 }
 
@@ -562,32 +561,23 @@ export async function runWorker(
       ? installStdinControl(ownController, logger)
       : () => {};
 
-  // Startup reports capabilities from the degraded cache immediately. Once a
-  // background probe yields real GPU telemetry the report is sent exactly
-  // once more: with `WORKER_VRAM_MB` unset the first report carries 0 VRAM
-  // and would leave the GPU worker permanently ineligible. Later refreshes
-  // must not re-post.
-  let capabilitiesReposted = false;
+  // The startup report carries the degraded cache snapshot (GPU unknown), so
+  // its `vramAvailableMb` is 0 unless the operator set `WORKER_VRAM_MB`. That
+  // profile leaves a GPU worker ineligible in the scheduler, so a report with
+  // real telemetry must eventually land. Both probe resolution and every
+  // heartbeat tick attempt it until the server confirms one; a failed POST
+  // leaves the flag unset.
+  let capabilitiesConfirmed = false;
+  let capabilityReportInFlight = false;
+  // Replaced below in the loop body, before the first `hardware.refresh()`.
+  let reportResolvedCapabilities: () => void = () => {};
+
   const hardware = new HardwareProfileCache(
     options.profileDeps ?? {},
     options.hardwareRefreshMs ?? HARDWARE_REFRESH_MS,
     logger,
-    (profile) => {
-      if (capabilitiesReposted || stopSignal.aborted) {
-        return;
-      }
-      capabilitiesReposted = true;
-      // Fire-and-forget: the poll loop must not wait for this post.
-      void client
-        .reportCapabilities(capabilitiesFrom(config, profile))
-        .then(() => {
-          logger.info('[worker] capabilities re-reported with GPU telemetry');
-        })
-        .catch((error: unknown) => {
-          logger.warn(
-            `[worker] capability re-report failed: ${describeError(error)}`,
-          );
-        });
+    () => {
+      reportResolvedCapabilities();
     },
   );
 
@@ -692,9 +682,45 @@ export async function runWorker(
       }
     }
 
+    /**
+     * Posts capabilities from a profile that carries real GPU telemetry.
+     * Called when a probe resolves and from every heartbeat tick; the flag is
+     * set only after a POST resolves, so a 5xx, network blip, or auth-refresh
+     * race is retried instead of latching the degraded profile forever.
+     * Fire-and-forget: a slow POST must never stall the heartbeat.
+     */
+    reportResolvedCapabilities = (): void => {
+      if (
+        capabilitiesConfirmed ||
+        capabilityReportInFlight ||
+        stopSignal.aborted
+      ) {
+        return;
+      }
+      const profile = hardware.current();
+      if ('unknown' in profile.gpu) {
+        return;
+      }
+      capabilityReportInFlight = true;
+      void client
+        .reportCapabilities(capabilitiesFrom(config, profile))
+        .then(() => {
+          capabilitiesConfirmed = true;
+          logger.info('[worker] capabilities confirmed with GPU telemetry');
+        })
+        .catch((error: unknown) => {
+          logger.warn(
+            `[worker] capability re-report failed: ${describeError(error)}`,
+          );
+        })
+        .finally(() => {
+          capabilityReportInFlight = false;
+        });
+    };
+
     // Startup must not wait for the GPU: capabilities go out immediately with
     // a degraded/unknown GPU entry, then the probe runs in the background and
-    // re-reports once it resolves (see the cache callback above).
+    // reports again when it resolves.
     await client.reportCapabilities(
       await sampleCapabilities(config, hardware.current()),
     );
@@ -712,6 +738,7 @@ export async function runWorker(
         // awaited, so a wedged `nvidia-smi` cannot delay the heartbeat or the
         // poll loop (Task 2).
         hardware.refresh();
+        reportResolvedCapabilities();
         await client.heartbeat(
           hardwareSampleFrom(config, hardware.current()),
         );

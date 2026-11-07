@@ -106,6 +106,10 @@ class StubClient implements WorkerLoopClient {
   polls: AssignmentSummary[] = [];
   pollResults: AssignmentSummary[][] = [];
   acceptResult: AcceptResult = acceptedResult;
+  /** Rejects this many resolved-GPU capability posts (HTTP 500 semantics). */
+  capabilitiesFailures = 0;
+  /** Resolved-GPU posts wait on this before recording success, when set. */
+  capabilitiesGate: Promise<void> | null = null;
   onComplete: (() => void) | null = null;
   onReject: (() => void) | null = null;
   onCall: ((name: string) => void) | null = null;
@@ -124,6 +128,15 @@ class StubClient implements WorkerLoopClient {
     this.calls.push('capabilities');
     this.capabilitiesReports.push(report);
     this.onCall?.('capabilities');
+    if (report.gpuJson?.telemetry === 'available') {
+      if (this.capabilitiesFailures > 0) {
+        this.capabilitiesFailures -= 1;
+        throw new Error('capabilities rejected (500)');
+      }
+      if (this.capabilitiesGate !== null) {
+        await this.capabilitiesGate;
+      }
+    }
     return {};
   }
 
@@ -396,6 +409,105 @@ describe('runWorker loop', () => {
     resolveProbe('NVIDIA GeForce RTX 4090, 555.00, 24576, 20000');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(client.capabilitiesReports).toHaveLength(1);
+  });
+
+  it('retries the resolved-GPU capabilities post until the server confirms it', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    // The first resolved-GPU POST fails the way a 5xx would.
+    client.capabilitiesFailures = 1;
+    let heartbeats = 0;
+    client.onCall = (name) => {
+      if (name !== 'heartbeat') {
+        return;
+      }
+      heartbeats += 1;
+      if (heartbeats >= 8) {
+        controller.abort();
+      }
+    };
+
+    await runWorker(
+      await testConfig({ vramMb: 12_000 }),
+      new CannedBackend(),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs: 5,
+        heartbeatIntervalMs: 5,
+        hardwareRefreshMs: 5,
+        logger: silentLogger,
+        profileDeps: {
+          execSmi: () =>
+            Promise.resolve('NVIDIA GeForce RTX 4090, 555.00, 24576, 20000'),
+        },
+      },
+    );
+
+    const resolved = client.capabilitiesReports.filter(
+      (report) => report.gpuJson?.telemetry === 'available',
+    );
+    // Initial degraded report, one failed resolved-GPU post, one retry.
+    expect(client.capabilitiesReports[0]?.gpuJson).toMatchObject({
+      telemetry: 'unavailable',
+      vramAvailableMb: 12_000,
+    });
+    expect(resolved).toHaveLength(2);
+    expect(resolved[1]?.gpuJson).toMatchObject({
+      telemetry: 'available',
+      vramAvailableMb: 20_000,
+    });
+    // The retry succeeded, so the flag is confirmed: later heartbeats sent no
+    // third report even though the run kept ticking before the abort.
+    expect(client.capabilitiesReports).toHaveLength(3);
+  });
+
+  it('starts no further capabilities post after abort during the retry', async () => {
+    const client = new StubClient();
+    const controller = new AbortController();
+    // First resolved-GPU post fails; the retry hangs until after shutdown.
+    client.capabilitiesFailures = 1;
+    let releaseRetry: () => void = () => {};
+    client.capabilitiesGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    let heartbeats = 0;
+    let reportsAtAbort = -1;
+    client.onCall = (name) => {
+      if (name !== 'heartbeat') {
+        return;
+      }
+      heartbeats += 1;
+      if (heartbeats >= 6) {
+        reportsAtAbort = client.capabilitiesReports.length;
+        controller.abort();
+      }
+    };
+
+    await runWorker(await testConfig(), new CannedBackend(), client, {
+      signal: controller.signal,
+      pollIntervalMs: 5,
+      heartbeatIntervalMs: 5,
+      hardwareRefreshMs: 5,
+      logger: silentLogger,
+      profileDeps: {
+        execSmi: () =>
+          Promise.resolve('NVIDIA GeForce RTX 4090, 555.00, 24576, 20000'),
+      },
+    });
+
+    // Degraded report, failed resolved-GPU post, in-flight retry.
+    expect(reportsAtAbort).toBe(3);
+    expect(
+      client.capabilitiesReports.filter(
+        (report) => report.gpuJson?.telemetry === 'available',
+      ),
+    ).toHaveLength(2);
+
+    // The retry resolves after shutdown; no further POST may be started.
+    releaseRetry();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(client.capabilitiesReports).toHaveLength(reportsAtAbort);
   });
 
   it('warns once per degraded transition, not once per heartbeat', async () => {
