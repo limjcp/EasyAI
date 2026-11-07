@@ -42,7 +42,9 @@ mod tests {
     #[test]
     fn five_restarts_match_the_documented_bound() {
         let total: u64 = (1..=DEFAULT_MAX_RESTARTS)
-            .map(|restart| backoff_delay_ms(restart, DEFAULT_BACKOFF_BASE_MS, DEFAULT_BACKOFF_MAX_MS))
+            .map(|restart| {
+                backoff_delay_ms(restart, DEFAULT_BACKOFF_BASE_MS, DEFAULT_BACKOFF_MAX_MS)
+            })
             .sum();
         assert_eq!(total, 250 + 500 + 1_000 + 2_000 + 4_000);
     }

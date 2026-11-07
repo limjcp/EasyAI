@@ -99,7 +99,10 @@ fn spawnSidecar(
         // leave an orphan sidecar behind when the operator re-spawns.
         let previous = {
             let mut supervisors = lock(&state.supervisors);
-            supervisors.drain().map(|(_, supervisor)| supervisor).collect::<Vec<_>>()
+            supervisors
+                .drain()
+                .map(|(_, supervisor)| supervisor)
+                .collect::<Vec<_>>()
         };
         for supervisor in previous {
             supervisor.kill(DEFAULT_GRACE_MS);
@@ -256,8 +259,12 @@ fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError
 
 #[cfg(not(debug_assertions))]
 fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError> {
-    let exe = std::env::current_exe()
-        .map_err(|error| CoreError::new("SIDECAR_NOT_FOUND", format!("cannot locate app exe: {error}")))?;
+    let exe = std::env::current_exe().map_err(|error| {
+        CoreError::new(
+            "SIDECAR_NOT_FOUND",
+            format!("cannot locate app exe: {error}"),
+        )
+    })?;
     let dir = exe
         .parent()
         .ok_or_else(|| CoreError::new("SIDECAR_NOT_FOUND", "app exe has no directory"))?

@@ -69,12 +69,12 @@ fn spawn(
     supervisors: &mut HashMap<String, Arc<Supervisor>>,
     command: Command,
 ) -> Result<Value, Value> {
-    let program = command
-        .program
-        .ok_or_else(|| json!({"ok": false, "code": "BAD_COMMAND", "message": "program required"}))?;
-    let data_dir = command
-        .data_dir
-        .ok_or_else(|| json!({"ok": false, "code": "BAD_COMMAND", "message": "dataDir required"}))?;
+    let program = command.program.ok_or_else(
+        || json!({"ok": false, "code": "BAD_COMMAND", "message": "program required"}),
+    )?;
+    let data_dir = command.data_dir.ok_or_else(
+        || json!({"ok": false, "code": "BAD_COMMAND", "message": "dataDir required"}),
+    )?;
 
     let policy = read_policy(std::path::Path::new(&data_dir)).map_err(|error: PolicyError| {
         json!({"ok": false, "code": "POLICY_INVALID", "message": error.to_string()})

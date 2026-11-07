@@ -85,12 +85,8 @@ mod imp {
 
     #[link(name = "bcrypt")]
     extern "system" {
-        fn BCryptGenRandom(
-            algorithm: *mut c_void,
-            buffer: *mut u8,
-            length: u32,
-            flags: u32,
-        ) -> i32;
+        fn BCryptGenRandom(algorithm: *mut c_void, buffer: *mut u8, length: u32, flags: u32)
+            -> i32;
     }
 
     const PROCESS_TERMINATE: u32 = 0x0001;
@@ -132,7 +128,7 @@ mod imp {
         // SAFETY: OpenProcess returns a handle we must close; all paths below
         // close it exactly once.
         let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
-        if handle == ptr::null_mut() {
+        if handle.is_null() {
             return false;
         }
         // SAFETY: handle is a live process handle with PROCESS_TERMINATE.

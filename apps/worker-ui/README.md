@@ -57,9 +57,11 @@ The sidecar is a copy of the current Node runtime with an SEA blob built from
 `apps/worker/src/sidecar.ts`, so env config, the loopback `/status` endpoint,
 stdin shutdown, and signal handling are the same `apps/worker` code the tests
 exercise. `tauri.conf.json` wires it as `externalBin` and keeps the NSIS
-`currentUser` install mode (no admin, no autostart registration). The build
-script smoke-runs the packaged executable (first-run credential error) and the
-installer is renamed to `EasyAI-Setup.exe` by `scripts/name-installer.mjs`.
+`currentUser` install mode (no admin). Autostart is stored as a preference now
+and is honoured by the OS-level autostart registration coming with the signed
+installer (Slice E). The build script smoke-runs the packaged executable
+(first-run credential error) and the installer is renamed to `EasyAI-Setup.exe`
+by `scripts/name-installer.mjs`.
 
 Uninstall removes `%APPDATA%\EasyAI\device-key.json`, `refresh-token`, and
 `policy.json`; `src-tauri/windows/hooks.nsh` asks before deleting the model
@@ -147,6 +149,11 @@ apps/worker-ui/
   `autostart`. `activeHours` is
   `{ "start": "HH:MM", "end": "HH:MM", "days"?: [1..7] }` (ISO weekdays,
   1 = Monday; start > end crosses midnight; days absent/empty = every day).
+  The model-cache quota (`modelStorageQuotaBytes`) is the app's own budget for
+  downloaded model files: the app evicts cached models against it. It is not a
+  guarantee about free disk space on the machine. `autostart` is stored as a
+  preference now and is honoured by the OS-level autostart registration coming
+  with the signed installer (Slice E).
 - Spawn gate: `enabled: false`, outside `activeHours`, or not idle enough for
   `idleOnlyMinutes` refuses to spawn (and refuses resume).
 - Restart: 5 restarts after the initial launch with exponential backoff

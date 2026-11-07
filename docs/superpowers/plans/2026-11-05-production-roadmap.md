@@ -136,6 +136,9 @@ the public. Work: code signing (needs a certificate — budget decision),
 auto-update channel with signature verification, macOS build, and a read-only
 mobile-friendly dashboard (control surface only — phones do not compute).
 
+- Honour the stored autostart preference (login registration + removal on
+  uninstall).
+
 **Exit criteria:** signed installer, verified auto-update from the previous
 version, macOS artifact, dashboard usable on a phone.
 

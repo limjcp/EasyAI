@@ -450,7 +450,12 @@ impl Supervisor {
     fn spawn_child(self: &Arc<Self>, inner: &mut Inner) -> std::io::Result<Child> {
         let attempt = inner.attempts.saturating_add(1);
         let log_path = paths::log_path(&self.config.data_dir, attempt);
-        let log = Arc::new(Mutex::new(OpenOptions::new().create(true).append(true).open(&log_path)?));
+        let log = Arc::new(Mutex::new(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)?,
+        ));
 
         let token = platform::random_token_hex();
         // C-1: the enroll token is single-use and must never be replayed. Only
@@ -712,9 +717,7 @@ fn evaluate_gate(
     };
     match policy::gate(policy, now, idle_ms) {
         GateDecision::Allow => Ok(()),
-        decision @ GateDecision::Disabled => {
-            Err(SpawnError::Disabled(decision.message()))
-        }
+        decision @ GateDecision::Disabled => Err(SpawnError::Disabled(decision.message())),
         decision @ GateDecision::OutsideActiveHours => {
             Err(SpawnError::OutsideActiveHours(decision.message()))
         }
@@ -733,9 +736,7 @@ fn request_graceful(inner: &mut Inner) {
 }
 
 fn append_log(log: &Mutex<File>, text: &str) {
-    let mut file = log
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut file = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let _ = file.write_all(text.as_bytes());
     let _ = file.flush();
 }
@@ -803,7 +804,6 @@ fn build_child_env_for_attempt(
 /// Convenience for the Tauri layer: `GET /status` without a live supervisor is
 /// not possible (the token dies with the process), so callers use
 /// [`Supervisor::status`].
-#[must_use]
 pub fn probe(port: u16, token: &str) -> Result<SidecarStatus, String> {
     http::get_status(port, token, Duration::from_millis(STATUS_TIMEOUT_MS))
 }
@@ -814,11 +814,20 @@ mod tests {
 
     #[test]
     fn parses_only_the_status_handshake_line() {
-        assert_eq!(parse_status_port_line("EASYAI_STATUS_PORT=51234\n"), Some(51_234));
+        assert_eq!(
+            parse_status_port_line("EASYAI_STATUS_PORT=51234\n"),
+            Some(51_234)
+        );
         assert_eq!(parse_status_port_line("  EASYAI_STATUS_PORT=1  "), Some(1));
         assert_eq!(parse_status_port_line("EASYAI_STATUS_PORT=0"), None);
-        assert_eq!(parse_status_port_line("EASYAI_STATUS_PORT=not-a-port"), None);
-        assert_eq!(parse_status_port_line("[worker] EASYAI_STATUS_PORT=1"), None);
+        assert_eq!(
+            parse_status_port_line("EASYAI_STATUS_PORT=not-a-port"),
+            None
+        );
+        assert_eq!(
+            parse_status_port_line("[worker] EASYAI_STATUS_PORT=1"),
+            None
+        );
         assert_eq!(parse_status_port_line("EASYAI_STATUS_PORT=70000"), None);
         assert_eq!(parse_status_port_line(""), None);
     }

@@ -83,10 +83,7 @@ pub fn logs_dir(data_dir: &Path) -> PathBuf {
 /// so a repeated revoke is safe.
 pub fn wipe_credentials(data_dir: &Path) -> io::Result<()> {
     let mut first_error = None;
-    for path in [
-        refresh_token_path(data_dir),
-        device_key_path(data_dir),
-    ] {
+    for path in [refresh_token_path(data_dir), device_key_path(data_dir)] {
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -193,11 +190,7 @@ pub const LOG_TAIL_MAX_BYTES: usize = 1024 * 1024;
 /// Canonicalizing both sides rejects `..`, absolute paths elsewhere, and
 /// symlinks that escape the folder. The read is capped at
 /// [`LOG_TAIL_MAX_BYTES`] regardless of what the caller asks for.
-pub fn read_log_tail(
-    data_dir: &Path,
-    requested: &Path,
-    max_bytes: usize,
-) -> io::Result<String> {
+pub fn read_log_tail(data_dir: &Path, requested: &Path, max_bytes: usize) -> io::Result<String> {
     let logs = logs_dir(data_dir).canonicalize()?;
     let file = requested.canonicalize()?;
     if file.parent() != Some(logs.as_path()) {

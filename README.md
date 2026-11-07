@@ -200,11 +200,15 @@ token.
 **Limits.** The Limits screen maps the frozen policy to the worker:
 model runner (Canned, Ollama, subprocess, llama.cpp), Ollama model/host, VRAM
 budget, model-cache quota, idle-only minutes, active hours, and the autostart
-preference. Saving re-spawns the sidecar so the running process matches the
-form. `enabled`, idle time, and active hours are enforced by the desktop core
-before a spawn; the server never overrides local limits. **Autostart is stored
-as a preference only in this version; the app does not register itself to start
-at Windows sign-in.** The NSIS installer has no autostart step either.
+preference. The model-cache quota (`modelStorageQuotaBytes`) is the app's own
+budget for downloaded model files: the app evicts cached models against it. It
+is not a guarantee about free disk space on the machine. Saving re-spawns the
+sidecar so the running process matches the form. `enabled`, idle time, and
+active hours are enforced by the desktop core before a spawn; the server never
+overrides local limits. **Autostart is stored as a preference now and is
+honoured by the OS-level autostart registration coming with the signed
+installer (Slice E). The current installer does not register the app at Windows
+sign-in.**
 
 **Pause/resume.** Use the tray menu or Status screen. Pause stops the sidecar
 gracefully (in-flight work drains), and Resume starts it again without the

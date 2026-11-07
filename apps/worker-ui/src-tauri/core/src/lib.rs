@@ -27,10 +27,10 @@ pub use paths::{
     policy_path, read_log_tail, read_policy, refresh_token_path, wipe_credentials, write_policy,
     DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
 };
-pub use revoke::{revoke_worker, RevokeError, REVOKE_TIMEOUT_MS};
 pub use policy::{
     gate, ActiveHours, ActiveHoursWindow, GateDecision, LocalMoment, Policy, PolicyError,
 };
+pub use revoke::{revoke_worker, RevokeError, REVOKE_TIMEOUT_MS};
 pub use status::{SidecarStatus, StatusView};
 pub use supervisor::{
     build_child_env, parse_status_port_line, ControlStatus, IdleSource, SpawnError, Supervisor,

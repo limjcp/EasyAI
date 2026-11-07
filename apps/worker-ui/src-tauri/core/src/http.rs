@@ -78,8 +78,7 @@ pub fn get_status(port: u16, token: &str, timeout: Duration) -> Result<SidecarSt
     }
 
     let chunked = head.lines().any(|line| {
-        line.to_ascii_lowercase()
-            .starts_with("transfer-encoding:")
+        line.to_ascii_lowercase().starts_with("transfer-encoding:")
             && line.to_ascii_lowercase().contains("chunked")
     });
     let body = if chunked {
@@ -183,10 +182,11 @@ mod tests {
             let (mut stream, _) = listener.accept().expect("accept");
             let mut raw = vec![0u8; 4096];
             let read = stream.read(&mut raw).expect("read request");
-            let response = format!(
-                "{status_line}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-            );
-            stream.write_all(response.as_bytes()).expect("write response");
+            let response =
+                format!("{status_line}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+            stream
+                .write_all(response.as_bytes())
+                .expect("write response");
             String::from_utf8_lossy(&raw[..read]).into_owned()
         });
         (port, handle)
@@ -199,8 +199,14 @@ mod tests {
         post_revoke(port, "tok", Duration::from_secs(2)).expect("revoke");
 
         let request = handle.join().expect("stub thread");
-        assert!(request.starts_with("POST /revoke HTTP/1.1\r\n"), "{request}");
-        assert!(request.contains("Authorization: Bearer tok\r\n"), "{request}");
+        assert!(
+            request.starts_with("POST /revoke HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(
+            request.contains("Authorization: Bearer tok\r\n"),
+            "{request}"
+        );
     }
 
     #[test]

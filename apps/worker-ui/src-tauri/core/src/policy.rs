@@ -151,7 +151,10 @@ pub enum GateDecision {
     /// Outside the configured `activeHours` window.
     OutsideActiveHours,
     /// `idleOnlyMinutes` is set and the machine is not idle enough.
-    NotIdle { idle_minutes: Option<u64>, required_minutes: u32 },
+    NotIdle {
+        idle_minutes: Option<u64>,
+        required_minutes: u32,
+    },
 }
 
 impl GateDecision {
@@ -284,7 +287,10 @@ mod tests {
         assert!(policy.enabled);
         assert_eq!(policy.backend, "ollama");
         assert_eq!(policy.ollama_model.as_deref(), Some("lfm3:latest"));
-        assert_eq!(policy.ollama_host.as_deref(), Some("http://127.0.0.1:11434"));
+        assert_eq!(
+            policy.ollama_host.as_deref(),
+            Some("http://127.0.0.1:11434")
+        );
         assert_eq!(policy.vram_budget_mib, 12_000);
         assert_eq!(policy.model_storage_quota_bytes, 42_949_672_960);
         assert_eq!(policy.idle_only_minutes, 5);

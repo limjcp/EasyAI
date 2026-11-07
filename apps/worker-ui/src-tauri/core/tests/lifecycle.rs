@@ -116,11 +116,7 @@ fn spawn_reports_idle_then_kill_returns_down() {
     options.env.insert("BACKEND".into(), "canned".into());
 
     let session = Session::spawn(options);
-    let view = wait_for_state(
-        &session.supervisor,
-        &["IDLE"],
-        Duration::from_secs(15),
-    );
+    let view = wait_for_state(&session.supervisor, &["IDLE"], Duration::from_secs(15));
     assert_eq!(view.jobs_completed, 7);
     assert_eq!(view.tokens_produced, 11);
     assert_eq!(view.restarts, 0);
@@ -171,11 +167,7 @@ fn crash_loop_stops_after_exactly_five_restarts() {
     options.args.push(spawn_log.display().to_string());
 
     let session = Session::spawn(options);
-    let view = wait_for_state(
-        &session.supervisor,
-        &["ERROR"],
-        Duration::from_secs(20),
-    );
+    let view = wait_for_state(&session.supervisor, &["ERROR"], Duration::from_secs(20));
     assert_eq!(view.state, "ERROR");
     assert_eq!(view.restarts, 5);
     assert!(view
@@ -186,7 +178,10 @@ fn crash_loop_stops_after_exactly_five_restarts() {
 
     let control = session.supervisor.control_status();
     assert_eq!(control.state, "ERROR");
-    assert_eq!(control.restarts, 5, "five restarts after the initial launch");
+    assert_eq!(
+        control.restarts, 5,
+        "five restarts after the initial launch"
+    );
     assert_eq!(control.attempts, 6, "initial launch + five restarts");
     assert!(control.pid.is_none());
 
@@ -213,15 +208,13 @@ fn restart_strips_the_single_use_enroll_token() {
     options.args.push("--exit-immediately".into());
     options.args.push("--spawn-log".into());
     options.args.push(spawn_log.display().to_string());
-    options.env.insert("ENROLL_TOKEN".into(), "seed-enroll-task6".into());
+    options
+        .env
+        .insert("ENROLL_TOKEN".into(), "seed-enroll-task6".into());
     options.max_restarts = 2;
 
     let session = Session::spawn(options);
-    wait_for_state(
-        &session.supervisor,
-        &["ERROR"],
-        Duration::from_secs(20),
-    );
+    wait_for_state(&session.supervisor, &["ERROR"], Duration::from_secs(20));
 
     // C-1: the single-use token is only allowed on the initial launch; both
     // automatic restarts must fall back to the persisted refresh token.
@@ -252,7 +245,9 @@ fn resume_strips_the_single_use_enroll_token() {
     let mut options = stub_options(&dir.0.join("EasyAI"));
     options.args.push("--spawn-log".into());
     options.args.push(spawn_log.display().to_string());
-    options.env.insert("ENROLL_TOKEN".into(), "seed-enroll-task6".into());
+    options
+        .env
+        .insert("ENROLL_TOKEN".into(), "seed-enroll-task6".into());
 
     let session = Session::spawn(options);
     wait_for_state(&session.supervisor, &["IDLE"], Duration::from_secs(15));
@@ -429,25 +424,23 @@ fn real_sidecar_reports_unreachable_ollama_as_a_prerequisite() {
     );
 
     let mut options = SupervisorOptions::new("node", dir.0.join("EasyAI"));
-    options.args = vec![
-        "--import".into(),
-        "tsx".into(),
-        "src/index.ts".into(),
-    ];
+    options.args = vec!["--import".into(), "tsx".into(), "src/index.ts".into()];
     options.cwd = Some(worker);
     // No retries: the first exit is the observable under test.
     options.max_restarts = 0;
     options.env.insert("BACKEND".into(), "ollama".into());
-    options.env.insert("OLLAMA_MODEL".into(), "lfm3:latest".into());
-    options.env.insert("OLLAMA_HOST".into(), "http://127.0.0.1:9".into());
-    options.env.insert("ENROLL_TOKEN".into(), "seed-enroll-task4".into());
+    options
+        .env
+        .insert("OLLAMA_MODEL".into(), "lfm3:latest".into());
+    options
+        .env
+        .insert("OLLAMA_HOST".into(), "http://127.0.0.1:9".into());
+    options
+        .env
+        .insert("ENROLL_TOKEN".into(), "seed-enroll-task4".into());
 
     let session = Session::spawn(options);
-    let view = wait_for_state(
-        &session.supervisor,
-        &["ERROR"],
-        Duration::from_secs(30),
-    );
+    let view = wait_for_state(&session.supervisor, &["ERROR"], Duration::from_secs(30));
     let control = session.supervisor.control_status();
     let last_error = control.last_error.unwrap_or_default();
     assert!(

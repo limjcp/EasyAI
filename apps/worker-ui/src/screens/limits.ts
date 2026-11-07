@@ -41,6 +41,10 @@ export function mountLimits(controller: Controller): void {
   const activeEnd = element<HTMLInputElement>(document, '#policy-active-end');
   const dayBoxes = elements<HTMLInputElement>(document, '.policy-day');
   const autostart = element<HTMLInputElement>(document, '#policy-autostart');
+  // Stored-only preference: OS-level login registration arrives with the
+  // signed installer (Slice E), so the control stays disabled but the saved
+  // value is still shown and persisted.
+  autostart.disabled = true;
   const save = element<HTMLButtonElement>(document, '#policy-save');
   const saveNote = element<HTMLParagraphElement>(document, '#policy-save-note');
   const errorLine = element<HTMLParagraphElement>(document, '#policy-error');
