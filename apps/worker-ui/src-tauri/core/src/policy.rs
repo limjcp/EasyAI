@@ -40,8 +40,8 @@ pub struct Policy {
     pub idle_only_minutes: u32,
     /// Optional daily spawn window.
     pub active_hours: Option<ActiveHours>,
-    /// Launch at login. The Tauri shell owns the OS registration; the core
-    /// stores the preference only.
+    /// Launch at login. The Tauri shell will own the OS registration (Slice E);
+    /// the core stores the preference only.
     pub autostart: bool,
 }
 
