@@ -8,8 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "pnpm --filter ./apps/server --filter ./apps/worker test",
-    "typecheck": "pnpm --filter ./apps/server typecheck",
+    "test": "pnpm -r --filter ./apps/server --filter ./apps/worker --filter ./apps/worker-ui test",
+    "typecheck": "pnpm -r --filter ./apps/server --filter ./apps/worker --filter ./apps/worker-ui typecheck",
     "worker": "pnpm --filter @easyai/worker start",
     "db:migrate": "pnpm --filter ./apps/server db:migrate",
     "db:seed": "pnpm --filter ./apps/server db:seed"
