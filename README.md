@@ -151,8 +151,9 @@ genuine model tokens and bills the completion tokens.
 - `WORKER_MODELS` is the comma-separated model inventory the worker advertises
   in `backendCapabilities.models`. The scheduler's capability filter is
   fail-closed, so a worker that does not list the model is never assigned.
-- `WORKER_VRAM_MB` is the operator-declared VRAM budget (GPU telemetry is a
-  later milestone). Eligibility adds a 15% safety margin over the plan's
+- `WORKER_VRAM_MB` is the operator-declared VRAM budget used when GPU
+  telemetry is unavailable; when `nvidia-smi` answers, the worker reports free
+  VRAM instead. Eligibility adds a 15% safety margin over the plan's
   `required_vram_mb`, so the seeded `m27` plan's 9,500 MB stages need at least
   10,925 MB — hence 12,000 above.
 - The seeded `m27/r1` plan has three stages and the scheduler places one stage
@@ -200,9 +201,10 @@ token.
 **Limits.** The Limits screen maps the frozen policy to the worker:
 model runner (Canned, Ollama, subprocess, llama.cpp), Ollama model/host, VRAM
 budget, model-cache quota, idle-only minutes, active hours, and the autostart
-preference. The model-cache quota (`modelStorageQuotaBytes`) is the app's own
-budget for downloaded model files: the app evicts cached models against it. It
-is not a guarantee about free disk space on the machine. Saving re-spawns the
+preference. The model-cache quota (`modelStorageQuotaBytes`) is the configured
+budget for downloaded model files. It is not enforced yet: the app does not
+currently evict cached models. It is not a guarantee about free disk space on
+the machine. Saving re-spawns the
 sidecar so the running process matches the form. `enabled`, idle time, and
 active hours are enforced by the desktop core before a spawn; the server never
 overrides local limits. **Autostart is stored as a preference now and is

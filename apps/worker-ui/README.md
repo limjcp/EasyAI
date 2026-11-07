@@ -149,9 +149,10 @@ apps/worker-ui/
   `autostart`. `activeHours` is
   `{ "start": "HH:MM", "end": "HH:MM", "days"?: [1..7] }` (ISO weekdays,
   1 = Monday; start > end crosses midnight; days absent/empty = every day).
-  The model-cache quota (`modelStorageQuotaBytes`) is the app's own budget for
-  downloaded model files: the app evicts cached models against it. It is not a
-  guarantee about free disk space on the machine. `autostart` is stored as a
+  The model-cache quota (`modelStorageQuotaBytes`) is the configured budget for
+  downloaded model files. It is not enforced yet: the app does not currently
+  evict cached models. It is not a guarantee about free disk space on the
+  machine. `autostart` is stored as a
   preference now and is honoured by the OS-level autostart registration coming
   with the signed installer (Slice E).
 - Spawn gate: `enabled: false`, outside `activeHours`, or not idle enough for

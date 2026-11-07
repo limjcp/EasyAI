@@ -138,6 +138,9 @@ mobile-friendly dashboard (control surface only — phones do not compute).
 
 - Honour the stored autostart preference (login registration + removal on
   uninstall).
+- Enforce the model-cache quota: evict cached model files down to
+  `modelStorageQuotaBytes` (today the budget is configured and shown, not
+  applied).
 
 **Exit criteria:** signed installer, verified auto-update from the previous
 version, macOS artifact, dashboard usable on a phone.
