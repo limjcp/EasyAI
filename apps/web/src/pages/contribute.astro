@@ -1,0 +1,629 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import QualificationModule from '../components/QualificationModule.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+
+const requirements = [
+  { label: 'Operating system', value: 'Windows 10/11 64-bit' },
+  { label: 'System RAM', value: '8 GB minimum' },
+  { label: 'Graphics', value: '4 GB VRAM or CPU' },
+  { label: 'Disk space', value: '~5 GB available (LFM3 + app)' },
+  { label: 'Network', value: 'Broadband; unmetered preferred' },
+];
+
+const controls = [
+  {
+    title: 'Pause any time',
+    detail: 'Stop accepting jobs without uninstalling the app. The worker leaves the scheduling pool.',
+  },
+  {
+    title: 'CPU, GPU, and RAM limits',
+    detail: 'Set the ceilings the worker must stay under. The app enforces them on the machine.',
+  },
+  {
+    title: 'Idle-only option',
+    detail: 'Accept work only while the PC is idle, so daily tasks keep their headroom.',
+  },
+  {
+    title: 'Schedule windows',
+    detail: 'Choose the hours the worker may accept jobs. Outside them, it stays offline.',
+  },
+  {
+    title: 'Uninstall and clear',
+    detail: 'Remove the app and its local data. The invite and enrollment token are not reused.',
+  },
+  {
+    title: 'Electricity stays yours',
+    detail: 'A working GPU or CPU draws more power. You cover the electricity; credits are not live.',
+  },
+];
+
+const faqs = [
+  {
+    question: 'Do I need a dedicated GPU?',
+    answer:
+      'No. LFM3-1.7B runs on CPU with 8 GB RAM and 4+ cores. A 4–7 GB GPU moves the estimate to the entry tier. CPU workers run at lower throughput and lower priority.',
+  },
+  {
+    question: 'Can I contribute from a laptop?',
+    answer:
+      'Sometimes. A laptop with 8 GB RAM and 4+ cores can host LFM3, but thermals and power limits matter. The browser estimate is coarse; the native app confirms the machine.',
+  },
+  {
+    question: 'Does the browser check certify my PC?',
+    answer:
+      'No. It estimates a tier from browser signals. Exact VRAM and model load are checked by the Windows app after install, and that check can revise the tier.',
+  },
+];
+---
+
+<BaseLayout
+  title="Contribute a PC"
+  description="Run a local check to estimate whether your PC can host an EasyAI worker. The check runs in your browser; nothing is uploaded until you ask for an invite."
+  canonicalPath="/contribute"
+>
+  <section class="hero" aria-labelledby="contribute-title">
+    <div class="container hero__grid">
+      <div class="hero__copy">
+        <p class="eyebrow">Contribute</p>
+        <h1 id="contribute-title">See what your PC can do</h1>
+        <p class="lede">
+          The network runs on PCs like yours. The local check estimates a hardware tier, then tells
+          you what that tier can host today.
+        </p>
+
+        <ul class="hero__points">
+          <li>Windows 10/11 64-bit today. macOS and Linux are not supported yet.</li>
+          <li>8 GB RAM minimum; a 4 GB GPU helps, and a 4-core CPU can still contribute.</li>
+          <li>You choose CPU, GPU, RAM, and schedule limits. The worker enforces them locally.</li>
+        </ul>
+
+        <p class="hero__privacy">
+          The check runs locally. Nothing is uploaded until you ask for an invite.
+        </p>
+        <p class="hero__note">Contribution is invite-only. There is no public signup.</p>
+      </div>
+
+      <div class="hero__module">
+        <QualificationModule />
+      </div>
+    </div>
+  </section>
+
+  <section class="section requirements" aria-labelledby="requirements-title">
+    <div class="container">
+      <SectionLabel label="Requirements" />
+      <div class="section-head">
+        <h2 id="requirements-title">What a worker PC needs</h2>
+        <p class="lede">
+          Minimums are per worker, not per request. The native app re-checks them before install.
+        </p>
+      </div>
+
+      <div class="requirements__grid">
+        <div class="requirements__table-wrap">
+          <table class="requirements__table">
+            <caption class="visually-hidden">Minimum worker PC requirements</caption>
+            <tbody>
+              {
+                requirements.map((row) => (
+                  <tr>
+                    <th scope="row">{row.label}</th>
+                    <td>{row.value}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <aside class="requirements__aside" aria-label="Before you install">
+          <p class="requirements__aside-title">Before you install</p>
+          <p>
+            An invite names the model the worker will serve. The Windows app confirms the GPU,
+            memory, and model load before the worker can accept jobs.
+          </p>
+          <a class="button button--secondary" href="#qualify">Run the local check</a>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="section invite" id="invite" aria-labelledby="invite-title">
+    <div class="container invite__grid">
+      <div class="invite__copy">
+        <SectionLabel label="Invite and install" />
+        <h2 id="invite-title">Install after an invite</h2>
+        <p class="lede">
+          Invited contributors receive the Windows installer and a one-time enrollment token by
+          email. The installer is not publicly linked until it is code-signed.
+        </p>
+        <p class="invite__no-download">
+          There is no public installer download, no account signup, and no API key creation on this
+          page.
+        </p>
+      </div>
+
+      <div class="invite__panel">
+        <p class="invite__panel-title">What the invite covers</p>
+        <ul>
+          <li>The model and role the worker will serve.</li>
+          <li>A one-time enrollment token, bound to the install.</li>
+          <li>The limits the worker must respect on the machine.</li>
+        </ul>
+        <p class="invite__panel-note">
+          Do not forward the email or share the token. The operator sends both manually.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section controls" aria-labelledby="controls-title">
+    <div class="container">
+      <SectionLabel label="Control and safety" />
+      <div class="section-head">
+        <h2 id="controls-title">You keep control</h2>
+        <p class="lede">
+          The worker runs only while its limits allow it. You can stop at any time.
+        </p>
+      </div>
+
+      <ul class="controls__grid">
+        {
+          controls.map((control) => (
+            <li class="controls__card">
+              <h3>{control.title}</h3>
+              <p>{control.detail}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+
+  <section class="section faq" aria-labelledby="faq-title">
+    <div class="container faq__grid">
+      <div>
+        <SectionLabel label="Questions" />
+        <h2 id="faq-title">Before you start</h2>
+        <p class="faq__more">
+          More answers in the <a href="/faq">FAQ</a>.
+        </p>
+      </div>
+
+      <div class="faq__list">
+        {
+          faqs.map((faq) => (
+            <details class="faq__item">
+              <summary>{faq.question}</summary>
+              <p>{faq.answer}</p>
+            </details>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <script>
+    import { startQualification } from '../scripts/qualify';
+
+    const root = document.querySelector<HTMLElement>('[data-qualify]');
+    if (root) startQualification(root);
+  </script>
+</BaseLayout>
+
+<style>
+  /* Hero */
+  .hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding-block: var(--space-10) var(--space-9);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .hero::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    pointer-events: none;
+  }
+
+  .hero__grid {
+    display: grid;
+    gap: var(--space-8);
+    align-items: start;
+  }
+
+  .hero__copy {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-5);
+    min-width: 0;
+  }
+
+  .hero__copy .eyebrow {
+    margin-bottom: 0;
+  }
+
+  .hero h1 {
+    max-width: 14ch;
+  }
+
+  .hero__points {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .hero__points li {
+    position: relative;
+    padding-left: var(--space-5);
+  }
+
+  .hero__points li::before {
+    content: '';
+    position: absolute;
+    top: 0.55em;
+    left: 0;
+    width: 10px;
+    height: 1px;
+    background: var(--accent);
+  }
+
+  .hero__privacy {
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+    border-left: var(--rail-width) solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .hero__note {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .hero__module {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Shared section headers */
+  .section-head {
+    display: grid;
+    gap: var(--space-4);
+    margin-bottom: var(--space-8);
+  }
+
+  .section-head h2 {
+    max-width: 22ch;
+  }
+
+  .section-head .lede {
+    max-width: 54ch;
+  }
+
+  /* Requirements */
+  .requirements {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .requirements__grid {
+    display: grid;
+    gap: var(--space-6);
+  }
+
+  .requirements__table-wrap {
+    overflow-x: auto;
+  }
+
+  .requirements__table {
+    width: 100%;
+    max-width: 720px;
+    border-collapse: collapse;
+    text-align: left;
+  }
+
+  .requirements__table th,
+  .requirements__table td {
+    padding: var(--space-4) var(--space-3) var(--space-4) 0;
+    border-bottom: var(--border-width) solid var(--line);
+    vertical-align: top;
+  }
+
+  .requirements__table th {
+    width: 40%;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .requirements__table td {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .requirements__aside {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface-sunken);
+  }
+
+  .requirements__aside-title {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .requirements__aside p {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  /* Invite */
+  .invite {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--surface-sunken);
+  }
+
+  .invite__grid {
+    display: grid;
+    gap: var(--space-7);
+    align-items: start;
+  }
+
+  .invite h2 {
+    max-width: 18ch;
+    margin-top: var(--space-4);
+  }
+
+  .invite .lede {
+    margin-top: var(--space-4);
+    max-width: 56ch;
+  }
+
+  .invite__no-download {
+    max-width: 56ch;
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .invite__panel {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .invite__panel-title {
+    padding-bottom: var(--space-3);
+    border-bottom: var(--border-width) solid var(--line);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .invite__panel ul {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .invite__panel li {
+    position: relative;
+    padding-left: var(--space-5);
+  }
+
+  .invite__panel li::before {
+    content: '';
+    position: absolute;
+    top: 0.55em;
+    left: 0;
+    width: 10px;
+    height: 1px;
+    background: var(--accent);
+  }
+
+  .invite__panel-note {
+    padding-top: var(--space-3);
+    border-top: var(--border-width) solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  /* Controls */
+  .controls__grid {
+    display: grid;
+    gap: var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .controls__card {
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .controls__card h3 {
+    font-size: var(--text-h4);
+    line-height: var(--leading-h4);
+    letter-spacing: -0.01em;
+  }
+
+  .controls__card p {
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  /* FAQ */
+  .faq {
+    border-top: var(--border-width) solid var(--line);
+  }
+
+  .faq__grid {
+    display: grid;
+    gap: var(--space-7);
+    align-items: start;
+  }
+
+  .faq h2 {
+    max-width: 16ch;
+  }
+
+  .faq__more {
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .faq__list {
+    border-top: var(--border-width) solid var(--line-strong);
+  }
+
+  .faq__item {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .faq__item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: 56px;
+    padding-block: var(--space-3);
+    font-size: var(--text-body);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .faq__item summary::after {
+    content: '+';
+    flex: none;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 1.125rem;
+  }
+
+  .faq__item[open] summary::after {
+    content: '−';
+  }
+
+  .faq__item summary:hover {
+    color: var(--accent);
+  }
+
+  .faq__item p {
+    max-width: 62ch;
+    padding-bottom: var(--space-4);
+    color: var(--muted);
+    font-size: 0.9375rem;
+    line-height: 1.65;
+  }
+
+  /* Layout */
+  @media (min-width: 768px) {
+    .hero {
+      padding-block: var(--space-12) var(--space-10);
+    }
+
+    .controls__grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 900px) {
+    .section-head {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      align-items: end;
+      gap: var(--space-9);
+      margin-bottom: var(--space-10);
+    }
+
+    .requirements__grid {
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+      gap: var(--space-8);
+    }
+
+    .invite__grid {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: var(--space-10);
+    }
+
+    .faq__grid {
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+      gap: var(--space-10);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .hero__grid {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      align-items: center;
+      gap: var(--space-10);
+    }
+
+    .controls__grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 767px) {
+    .requirements__aside .button {
+      width: 100%;
+    }
+  }
+</style>

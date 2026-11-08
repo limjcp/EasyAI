@@ -1,0 +1,333 @@
+---
+// The qualification controller fills this card in place. Keep the data hooks
+// stable: `apps/web/src/scripts/qualify/index.ts` selects them directly.
+---
+
+<section
+  class="tier-result"
+  data-tier-result
+  data-tone="eligible"
+  aria-labelledby="qualify-result-title"
+>
+  <header class="tier-result__header">
+    <div>
+      <p class="tier-result__eyebrow" data-result-tier>Entry GPU</p>
+      <h2 class="tier-result__title" id="qualify-result-title" tabindex="-1" data-result-heading>
+        Your result
+      </h2>
+    </div>
+    <span class="tier-result__flag" data-result-flag>Estimated</span>
+  </header>
+
+  <div class="tier-result__model">
+    <p class="tier-result__label">Best fit</p>
+    <p class="tier-result__model-name" data-result-model>LFM3-1.7B</p>
+    <p class="tier-result__model-note" data-result-model-note></p>
+  </div>
+
+  <div class="tier-result__confidence" data-result-confidence>
+    <p class="tier-result__confidence-line">
+      <span class="tier-result__badge">Estimated</span>
+      <span>from browser signals; the native app is authoritative.</span>
+    </p>
+    <p class="tier-result__low" data-result-low hidden>
+      Low confidence: the browser could not confirm a precise memory value.
+    </p>
+  </div>
+
+  <div
+    class="tier-result__meter"
+    data-result-meter
+    role="meter"
+    aria-valuemin="0"
+    aria-valuemax="100"
+    aria-valuenow="0"
+    aria-label="Capacity estimate"
+  >
+    <div class="tier-result__meter-head">
+      <span>Capacity estimate</span>
+      <span class="tier-result__meter-value" data-result-meter-label>—</span>
+    </div>
+    <div class="tier-result__meter-track" aria-hidden="true">
+      <span class="tier-result__meter-fill" data-result-meter-fill></span>
+    </div>
+  </div>
+
+  <div class="tier-result__specs">
+    <p class="tier-result__label">Detected specs</p>
+    <dl data-result-specs></dl>
+  </div>
+
+  <p class="tier-result__note" data-result-note></p>
+
+  <div class="tier-result__actions" data-result-actions></div>
+
+  <p class="tier-result__fine" data-result-fine>
+    Nothing was uploaded. The native worker app is authoritative.
+  </p>
+</section>
+
+<style>
+  .tier-result {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    min-width: 0;
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-left: var(--rail-width) solid var(--line-strong);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .tier-result[data-tone='eligible'] {
+    border-left-color: var(--accent);
+  }
+
+  .tier-result[data-tone='limited'] {
+    border-left-color: var(--warn-line);
+  }
+
+  .tier-result[data-tone='error'] {
+    border-left-color: var(--danger);
+  }
+
+  .tier-result__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .tier-result__eyebrow {
+    margin-bottom: var(--space-1);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .tier-result[data-tone='eligible'] .tier-result__eyebrow {
+    color: var(--accent);
+  }
+
+  .tier-result[data-tone='limited'] .tier-result__eyebrow {
+    color: var(--warn-ink);
+  }
+
+  .tier-result[data-tone='error'] .tier-result__eyebrow {
+    color: var(--danger);
+  }
+
+  .tier-result__title {
+    font-size: var(--text-h3);
+    line-height: var(--leading-h3);
+    letter-spacing: -0.01em;
+  }
+
+  .tier-result__title:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 4px;
+  }
+
+  .tier-result__flag {
+    flex: none;
+    padding: 5px 8px;
+    border: var(--border-width) solid var(--warn-line);
+    border-radius: var(--radius-chip);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .tier-result__model {
+    padding-block: var(--space-4);
+    border-block: var(--border-width) solid var(--line);
+  }
+
+  .tier-result__label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .tier-result__model-name {
+    margin-top: var(--space-1);
+    font-family: var(--font-mono);
+    font-size: 1.375rem;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+  }
+
+  .tier-result__model-note {
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .tier-result__confidence {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) solid var(--warn-line);
+    border-radius: var(--radius-input);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .tier-result__confidence-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .tier-result__badge {
+    padding: 2px 6px;
+    border: var(--border-width) solid currentColor;
+    border-radius: var(--radius-tag);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .tier-result__low {
+    font-weight: 500;
+  }
+
+  .tier-result__meter {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .tier-result__meter[hidden] {
+    display: none;
+  }
+
+  .tier-result__meter-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .tier-result__meter-value {
+    text-align: right;
+    text-transform: none;
+  }
+
+  .tier-result__meter-track {
+    overflow: hidden;
+    height: 8px;
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+  }
+
+  .tier-result__meter-fill {
+    display: block;
+    width: 0;
+    height: 100%;
+    background: var(--accent);
+    transition: width var(--motion-slow) var(--ease-standard);
+  }
+
+  .tier-result[data-tone='limited'] .tier-result__meter-fill {
+    background: var(--warn-ink);
+  }
+
+  .tier-result[data-tone='muted'] .tier-result__meter-fill {
+    background: var(--faint);
+  }
+
+  .tier-result[data-tone='error'] .tier-result__meter-fill {
+    background: var(--danger);
+  }
+
+  .tier-result__specs dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+    margin: var(--space-3) 0 0;
+  }
+
+  .tier-result__specs :global(dl > div) {
+    min-width: 0;
+  }
+
+  .tier-result__specs :global(dt) {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .tier-result__specs :global(dd) {
+    margin-top: 2px;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .tier-result__note {
+    padding-top: var(--space-4);
+    border-top: var(--border-width) solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .tier-result__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  .tier-result__fine {
+    color: var(--faint);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  @media (max-width: 480px) {
+    .tier-result {
+      padding: var(--space-5);
+    }
+
+    .tier-result__specs dl {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

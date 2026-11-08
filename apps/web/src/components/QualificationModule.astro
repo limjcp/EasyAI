@@ -1,0 +1,641 @@
+---
+import TierResultCard from './TierResultCard.astro';
+---
+
+<section class="qualify" id="qualify" data-qualify aria-label="PC qualification check">
+  <div class="qualify__panel" data-qualify-panel aria-busy="false">
+    <p
+      class="visually-hidden"
+      data-qualify-announcer
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    ></p>
+
+    <div class="qualify__state" data-qualify-state="ready">
+      <p class="eyebrow qualify__eyebrow">Local check</p>
+      <h2 class="qualify__title">Check this PC</h2>
+      <p class="qualify__lede">
+        Four quick steps estimate the tier this PC can host. The check runs in your browser.
+      </p>
+
+      <div class="qualify__reads">
+        <p class="qualify__reads-title">We read</p>
+        <ul>
+          <li>Browser</li>
+          <li>Graphics adapter or CPU</li>
+          <li>Memory estimate</li>
+          <li>Operating system</li>
+        </ul>
+      </div>
+
+      <div class="qualify__actions">
+        <button class="button button--primary" type="button" data-qualify-start>
+          Start the check
+        </button>
+      </div>
+
+      <p class="qualify__privacy">
+        The check runs locally. Nothing is uploaded until you ask for an invite.
+      </p>
+      <p class="qualify__disclosure">
+        The browser can't read exact VRAM. The Windows app confirms it after install.
+      </p>
+
+      <details class="qualify__details">
+        <summary>What we detect</summary>
+        <p>
+          Browser and operating system, a graphics adapter string or CPU core count, an approximate
+          memory size, and WebGPU/WebGL support. No hardware strings leave this page.
+        </p>
+      </details>
+
+      <p class="qualify__notice" data-qualify-notice hidden></p>
+
+      <div class="qualify__last" data-qualify-last hidden>
+        <p>Last check: <span data-qualify-last-text></span></p>
+        <button class="button button--quiet" type="button" data-qualify-clear>
+          Clear my result
+        </button>
+      </div>
+    </div>
+
+    <div class="qualify__state" data-qualify-state="scanning" hidden>
+      <p class="eyebrow qualify__eyebrow">Scanning</p>
+      <h2 class="qualify__title">Checking this PC</h2>
+      <p class="qualify__lede">Four local steps. No network requests and no uploads.</p>
+
+      <ol class="qualify__steps">
+        <li class="qualify__step" data-qualify-step="1" data-step-state="pending">
+          <span class="qualify__step-index" aria-hidden="true">01</span>
+          <span class="qualify__step-name">Browser and operating system</span>
+          <span class="qualify__step-status" data-step-status>Pending</span>
+        </li>
+        <li class="qualify__step" data-qualify-step="2" data-step-state="pending">
+          <span class="qualify__step-index" aria-hidden="true">02</span>
+          <span class="qualify__step-name">Graphics adapter</span>
+          <span class="qualify__step-status" data-step-status>Pending</span>
+        </li>
+        <li class="qualify__step" data-qualify-step="3" data-step-state="pending">
+          <span class="qualify__step-index" aria-hidden="true">03</span>
+          <span class="qualify__step-name">Memory and CPU</span>
+          <span class="qualify__step-status" data-step-status>Pending</span>
+        </li>
+        <li class="qualify__step" data-qualify-step="4" data-step-state="pending">
+          <span class="qualify__step-index" aria-hidden="true">04</span>
+          <span class="qualify__step-name">Benchmark setup</span>
+          <span class="qualify__step-status" data-step-status>Pending</span>
+        </li>
+      </ol>
+
+      <progress data-qualify-progress max="4" value="0" aria-label="Check progress">
+        0 of 4 steps
+      </progress>
+
+      <div class="qualify__actions">
+        <button class="button button--secondary" type="button" data-qualify-cancel>Cancel</button>
+      </div>
+    </div>
+
+    <div class="qualify__state" data-qualify-state="benchmarking" hidden>
+      <p class="eyebrow qualify__eyebrow">Benchmarking</p>
+      <h2 class="qualify__title">Running the local benchmark</h2>
+      <p class="qualify__lede">
+        A fixed workload runs in a local worker. No network requests, no model weights, no uploads.
+      </p>
+
+      <div class="qualify__trace" aria-hidden="true">
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
+      </div>
+
+      <p class="qualify__elapsed">
+        <span class="tabular" data-qualify-elapsed>Elapsed 0s</span>
+        <span aria-hidden="true">·</span>
+        <span>Up to 20 seconds. You can cancel at any time.</span>
+      </p>
+      <p class="qualify__pause-note">
+        This check pauses if the tab is hidden for more than 5 seconds.
+      </p>
+
+      <div class="qualify__actions">
+        <button class="button button--secondary" type="button" data-qualify-cancel>Cancel</button>
+      </div>
+    </div>
+
+    <div class="qualify__state" data-qualify-state="paused" hidden>
+      <p class="eyebrow qualify__eyebrow">Paused</p>
+      <h2 class="qualify__title">Check paused</h2>
+      <p class="qualify__lede">
+        The tab was hidden for more than 5 seconds, so the local check stopped. Nothing was uploaded.
+      </p>
+
+      <div class="qualify__actions">
+        <button class="button button--primary" type="button" data-qualify-resume>
+          Resume check
+        </button>
+        <button class="button button--secondary" type="button" data-qualify-cancel>Cancel</button>
+      </div>
+    </div>
+
+    <div class="qualify__state" data-qualify-state="result" hidden>
+      <TierResultCard />
+    </div>
+
+    <div class="qualify__state" data-qualify-state="manual" hidden>
+      <p class="eyebrow qualify__eyebrow">Manual route</p>
+      <h2 class="qualify__title" tabindex="-1" data-manual-heading>Enter specs manually</h2>
+      <p class="qualify__lede">
+        Use the numbers you know. This is a low-confidence estimate; the Windows app re-checks the
+        machine after install.
+      </p>
+
+      <form class="qualify__form" data-manual-form novalidate>
+        <div class="qualify__field">
+          <label for="manual-ram">System RAM (GB)</label>
+          <input
+            id="manual-ram"
+            name="ram"
+            type="number"
+            min="1"
+            max="2048"
+            step="1"
+            value="16"
+            inputmode="numeric"
+            aria-describedby="manual-error"
+            required
+          />
+        </div>
+
+        <div class="qualify__field">
+          <label for="manual-vram">GPU memory</label>
+          <select id="manual-vram" name="vram">
+            <option value="unknown" selected>Not sure</option>
+            <option value="none">No dedicated GPU</option>
+            <option value="2">2 GB</option>
+            <option value="4">4 GB</option>
+            <option value="6">6 GB</option>
+            <option value="8">8 GB</option>
+            <option value="10">10 GB</option>
+            <option value="12">12 GB</option>
+            <option value="16">16 GB</option>
+            <option value="20">20 GB</option>
+            <option value="24">24 GB</option>
+          </select>
+        </div>
+
+        <div class="qualify__field">
+          <label for="manual-cores">CPU cores</label>
+          <input
+            id="manual-cores"
+            name="cores"
+            type="number"
+            min="1"
+            max="512"
+            step="1"
+            value="8"
+            inputmode="numeric"
+            aria-describedby="manual-error"
+            required
+          />
+        </div>
+
+        <div class="qualify__field">
+          <label for="manual-platform">Operating system</label>
+          <select id="manual-platform" name="platform">
+            <option value="windows" selected>Windows</option>
+            <option value="macos">macOS</option>
+            <option value="linux">Linux</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+
+        <div class="qualify__field">
+          <label for="manual-device">Device</label>
+          <select id="manual-device" name="device">
+            <option value="desktop" selected>Desktop or laptop</option>
+            <option value="phone">Phone or tablet</option>
+          </select>
+        </div>
+
+        <p class="qualify__error" id="manual-error" data-manual-error role="alert" hidden></p>
+
+        <div class="qualify__actions">
+          <button class="button button--primary" type="submit">Show my estimate</button>
+          <button class="button button--quiet" type="button" data-qualify-manual-back>
+            Back to the check
+          </button>
+        </div>
+      </form>
+
+      <p class="qualify__disclosure">
+        Nothing is stored on a server. A coarse tier and timestamp may be saved in this browser
+        after a result appears.
+      </p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .qualify {
+    min-width: 0;
+    scroll-margin-top: var(--scroll-padding);
+  }
+
+  .qualify__panel {
+    min-width: 0;
+    min-height: 420px;
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+
+  .qualify__state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+  }
+
+  .qualify__eyebrow {
+    margin-bottom: 0;
+  }
+
+  .qualify__title {
+    font-size: var(--text-h3);
+    line-height: var(--leading-h3);
+    letter-spacing: -0.01em;
+  }
+
+  .qualify__title:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 4px;
+  }
+
+  .qualify__lede {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .qualify__reads {
+    width: 100%;
+    padding: var(--space-4);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface-sunken);
+  }
+
+  .qualify__reads-title {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .qualify__reads ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2) var(--space-4);
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .qualify__reads li::before {
+    content: '—';
+    margin-right: var(--space-2);
+    color: var(--faint);
+  }
+
+  .qualify__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    width: 100%;
+  }
+
+  .qualify__privacy {
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+    border-left: var(--rail-width) solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .qualify__disclosure {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .qualify__details {
+    width: 100%;
+    padding-top: var(--space-3);
+    border-top: var(--border-width) solid var(--line);
+  }
+
+  .qualify__details summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .qualify__details summary:hover {
+    color: var(--ink);
+  }
+
+  .qualify__details p {
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .qualify__notice {
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-input);
+    background: var(--surface-sunken);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .qualify__last {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    width: 100%;
+    padding-top: var(--space-3);
+    border-top: var(--border-width) solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .qualify__last .button {
+    min-height: 44px;
+  }
+
+  /* Scanning */
+  .qualify__steps {
+    display: grid;
+    gap: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border-top: var(--border-width) solid var(--line);
+    list-style: none;
+  }
+
+  .qualify__step {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 48px;
+    padding-block: var(--space-2);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .qualify__step-index {
+    color: var(--faint);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .qualify__step-name {
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .qualify__step-status {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .qualify__step[data-step-state='active'] .qualify__step-name {
+    font-weight: 600;
+  }
+
+  .qualify__step[data-step-state='active'] .qualify__step-status {
+    color: var(--accent);
+  }
+
+  .qualify__step[data-step-state='done'] .qualify__step-status {
+    color: var(--accent);
+  }
+
+  .qualify__step[data-step-state='error'] .qualify__step-status {
+    color: var(--danger);
+  }
+
+  .qualify__panel progress {
+    width: 100%;
+    height: 8px;
+    overflow: hidden;
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+    appearance: none;
+  }
+
+  .qualify__panel progress::-webkit-progress-bar {
+    background: var(--surface-sunken);
+  }
+
+  .qualify__panel progress::-webkit-progress-value {
+    background: var(--accent);
+    transition: width var(--motion-base) var(--ease-standard);
+  }
+
+  .qualify__panel progress::-moz-progress-bar {
+    background: var(--accent);
+  }
+
+  /* Benchmarking */
+  .qualify__trace {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    width: 100%;
+    height: 56px;
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface-sunken);
+  }
+
+  .qualify__trace span {
+    flex: 1;
+    height: 30%;
+    border-radius: 2px;
+    background: var(--accent-soft);
+  }
+
+  .qualify__trace span:nth-child(2) {
+    height: 55%;
+  }
+
+  .qualify__trace span:nth-child(3) {
+    height: 40%;
+  }
+
+  .qualify__trace span:nth-child(4) {
+    height: 80%;
+  }
+
+  .qualify__trace span:nth-child(5) {
+    height: 65%;
+  }
+
+  .qualify__trace span:nth-child(6) {
+    height: 45%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .qualify__trace span {
+      animation: qualify-trace 1.6s var(--ease-standard) infinite alternate;
+    }
+
+    .qualify__trace span:nth-child(2) {
+      animation-delay: 120ms;
+    }
+
+    .qualify__trace span:nth-child(3) {
+      animation-delay: 240ms;
+    }
+
+    .qualify__trace span:nth-child(4) {
+      animation-delay: 360ms;
+    }
+
+    .qualify__trace span:nth-child(5) {
+      animation-delay: 480ms;
+    }
+
+    .qualify__trace span:nth-child(6) {
+      animation-delay: 600ms;
+    }
+  }
+
+  @keyframes qualify-trace {
+    from {
+      background: var(--accent-soft);
+    }
+
+    to {
+      background: var(--accent);
+      opacity: 0.7;
+    }
+  }
+
+  .qualify__elapsed {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .qualify__pause-note {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  /* Manual form */
+  .qualify__form {
+    display: grid;
+    gap: var(--space-4);
+    width: 100%;
+  }
+
+  .qualify__field {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .qualify__field label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .qualify__field input,
+  .qualify__field select {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 var(--space-3);
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-input);
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+  }
+
+  .qualify__field input:hover,
+  .qualify__field select:hover {
+    border-color: var(--muted);
+  }
+
+  .qualify__error {
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) solid var(--danger);
+    border-radius: var(--radius-input);
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 768px) {
+    .qualify__panel {
+      padding: var(--space-6);
+    }
+  }
+
+  @media (max-width: 480px) {
+    .qualify__actions .button {
+      width: 100%;
+    }
+
+    .qualify__reads ul {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
