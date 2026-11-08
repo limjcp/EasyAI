@@ -169,20 +169,27 @@ class InMemoryRedis implements RedisStore {
   }
 
   async del(key: string): Promise<void> {
+    // Redis DEL is type-agnostic: a key may be a string entry or a stream, so
+    // both stores must drop it. Leaving the stream behind would make deleted
+    // token streams readable through `xRead`/`xLastEntry`.
     this.entries.delete(key);
+    this.streams.delete(key);
   }
 
   async ttl(key: string): Promise<number> {
     const entry = this.entries.get(key);
-    if (!entry) {
-      return -2;
+    if (entry) {
+      const remainingMs = entry.expiresAtMs - Date.now();
+      if (remainingMs <= 0) {
+        this.entries.delete(key);
+      } else {
+        return Math.ceil(remainingMs / 1000);
+      }
     }
-    const remainingMs = entry.expiresAtMs - Date.now();
-    if (remainingMs <= 0) {
-      this.entries.delete(key);
-      return -2;
-    }
-    return Math.ceil(remainingMs / 1000);
+    // Streams carry no expiry in this fallback, so a live stream key reports
+    // -1 exactly like a Redis key without a TTL; only a key absent from both
+    // maps is -2.
+    return this.streams.has(key) ? -1 : -2;
   }
 
   async xAdd(

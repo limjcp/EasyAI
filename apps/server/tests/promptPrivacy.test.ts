@@ -17,6 +17,7 @@ import { readPromptHold, writePromptHold } from '../src/jobs/promptHold.js';
 import {
   closeRedis,
   getRedis,
+  isUsingMemoryRedis,
   type RedisStore,
 } from '../src/redis/client.js';
 import { promptHoldKey, tokensKey } from '../src/redis/keys.js';
@@ -37,6 +38,12 @@ const PROMPT_KEY_ENV = 'PROMPT_ENCRYPTION_KEY';
 const TEST_PROMPT_KEY = Buffer.alloc(32, 3).toString('base64');
 const WORKER_MODE_ENV = 'WORKER_EXECUTED_JOBS';
 const SAMPLE_ENV = 'VERIFICATION_SAMPLE_RATE';
+/**
+ * The fallback verification run points REDIS_URL at a closed port; the live
+ * ioredis scan test is meaningless there and is skipped (the in-memory test
+ * below covers the fallback).
+ */
+const FORCED_FALLBACK = process.env.REDIS_URL === 'redis://127.0.0.1:1';
 
 let previousPromptKey: string | undefined;
 let previousWorkerMode: string | undefined;
@@ -155,12 +162,16 @@ async function keysContaining(
 }
 
 describe('prompt cipher', () => {
-  it('round-trips a prompt bound to its job id', () => {
+  it('round-trips a prompt bound to its job id with a fresh IV per write', () => {
     const jobId = randomUUID();
     const ciphertext = encryptPrompt('secret prompt 🚀', jobId);
     expect(ciphertext).toMatch(/^v1:/);
     expect(ciphertext).not.toContain('secret prompt');
     expect(decryptPrompt(ciphertext, jobId)).toBe('secret prompt 🚀');
+    // A fresh random IV means identical plaintext never repeats ciphertext.
+    const second = encryptPrompt('secret prompt 🚀', jobId);
+    expect(second).not.toBe(ciphertext);
+    expect(decryptPrompt(second, jobId)).toBe('secret prompt 🚀');
   });
 
   it('fails authentication when the ciphertext moves to another job id', () => {
@@ -304,7 +315,7 @@ describe('prompt cipher startup validation', () => {
 });
 
 describe('redis scanKeys', () => {
-  it('matches seeded keys in memory mode and returns no unrelated keys', async () => {
+  it('matches a single * glob in memory mode and returns no unrelated keys', async () => {
     const previousRedisUrl = process.env.REDIS_URL;
     const previousFallback = process.env.REDIS_ALLOW_MEMORY_FALLBACK;
     process.env.REDIS_URL = 'redis://127.0.0.1:1';
@@ -313,26 +324,114 @@ describe('redis scanKeys', () => {
     try {
       const memory = await import('../src/redis/client.js');
       const store = await memory.getRedis();
+
+      const prefixMatches = [
+        'privacy:scan:a',
+        'privacy:scan:b',
+        'privacy:scan:stream',
+      ];
       await store.setWithTtl('privacy:scan:a', '1', 60);
       await store.setWithTtl('privacy:scan:b', '2', 60);
-      await store.setWithTtl('privacy:other:c', '3', 60);
+      // Same prefix without the separator: `privacy:scan:*` must not match.
+      await store.setWithTtl('privacy:scan', '3', 60);
+      await store.setWithTtl('privacy:other:c', '4', 60);
       await store.xAdd('privacy:scan:stream', { token: 'x' }, 10);
 
       const matching = await store.scanKeys('privacy:scan:*');
-      expect(matching.sort()).toEqual(
-        ['privacy:scan:a', 'privacy:scan:b', 'privacy:scan:stream'].sort(),
-      );
+      expect(matching.sort()).toEqual([...prefixMatches].sort());
+      expect(matching).toHaveLength(3);
+      expect(matching).not.toContain('privacy:scan');
+      expect(matching).not.toContain('privacy:other:c');
+
+      // Suffix glob with three matches plus a trap sharing the suffix text.
+      const suffixMatches = [
+        'privacy:a:tail',
+        'privacy:b:tail',
+        'privacy:c:tail',
+      ];
+      for (const key of suffixMatches) {
+        await store.setWithTtl(key, 'value', 60);
+      }
+      await store.setWithTtl('privacy:d:tailx', 'value', 60);
+      const suffix = await store.scanKeys('*:tail');
+      expect(suffix.sort()).toEqual([...suffixMatches].sort());
+      expect(suffix).toHaveLength(3);
+      expect(suffix).not.toContain('privacy:d:tailx');
+
       expect(await store.scanKeys('*')).toEqual(
         expect.arrayContaining([
-          'privacy:scan:a',
-          'privacy:scan:b',
+          ...prefixMatches,
+          ...suffixMatches,
+          'privacy:scan',
           'privacy:other:c',
         ]),
       );
       expect(await store.scanKeys('privacy:scan:a')).toEqual([
         'privacy:scan:a',
       ]);
-      expect(matching).not.toContain('privacy:other:c');
+      // Patterns beyond a single glob fail loudly rather than mis-matching.
+      await expect(store.scanKeys('privacy:*:*')).rejects.toThrow(
+        /single \* wildcard/,
+      );
+
+      await memory.closeRedis();
+    } finally {
+      restoreEnv('REDIS_URL', previousRedisUrl);
+      restoreEnv('REDIS_ALLOW_MEMORY_FALLBACK', previousFallback);
+      vi.resetModules();
+    }
+  });
+
+  it.skipIf(FORCED_FALLBACK)(
+    'matches keys in the live Redis and removes only its own',
+    async () => {
+      const redis = await getRedis();
+      expect(isUsingMemoryRedis()).toBe(false);
+      const suffix = randomUUID();
+      const base = `privacy:live:${suffix}`;
+      const seeded = [`${base}:a`, `${base}:b`, `${base}:c`];
+      const trap = `${base}-trap`;
+      try {
+        for (const key of seeded) {
+          await redis.setWithTtl(key, '1', 30);
+        }
+        await redis.setWithTtl(trap, '1', 30);
+
+        const found = await redis.scanKeys(`${base}:*`);
+        expect(found.sort()).toEqual([...seeded].sort());
+        expect(found).toHaveLength(3);
+        expect(found).not.toContain(trap);
+      } finally {
+        for (const key of [...seeded, trap]) {
+          await redis.del(key).catch(() => undefined);
+        }
+      }
+    },
+  );
+
+  it('deletes stream keys and reports their TTL state in memory mode', async () => {
+    const previousRedisUrl = process.env.REDIS_URL;
+    const previousFallback = process.env.REDIS_ALLOW_MEMORY_FALLBACK;
+    process.env.REDIS_URL = 'redis://127.0.0.1:1';
+    delete process.env.REDIS_ALLOW_MEMORY_FALLBACK;
+    vi.resetModules();
+    try {
+      const memory = await import('../src/redis/client.js');
+      const store = await memory.getRedis();
+      await store.xAdd('privacy:ttl:stream', { token: 'x' }, 10);
+
+      // A live stream has no expiry (-1) and is visible to xRead/xLastEntry.
+      expect(await store.ttl('privacy:ttl:stream')).toBe(-1);
+      expect(await store.xLastEntry('privacy:ttl:stream')).not.toBeNull();
+      expect(
+        await store.xRead('privacy:ttl:stream', '0', 100),
+      ).not.toBeNull();
+
+      await store.del('privacy:ttl:stream');
+      expect(await store.ttl('privacy:ttl:stream')).toBe(-2);
+      expect(await store.xLastEntry('privacy:ttl:stream')).toBeNull();
+      expect(await store.xRead('privacy:ttl:stream', '0', 20)).toBeNull();
+      expect(await store.scanKeys('privacy:ttl:*')).toEqual([]);
 
       await memory.closeRedis();
     } finally {
@@ -447,8 +546,30 @@ describe('worker-executed prompt privacy', () => {
       expect(tokens.statusCode).toBe(200);
       // The stream exists mid-flight; cleanup below must remove it.
       expect(await redis.xLastEntry(tokensKey(assignmentId))).not.toBeNull();
+      // A live stream has no expiry in either backend, exactly like Redis.
+      expect(await redis.ttl(tokensKey(assignmentId))).toBe(-1);
+      expect(await redis.scanKeys('job:tokens:*')).toContain(
+        tokensKey(assignmentId),
+      );
       expect(await markerInPostgres(marker)).toBeNull();
       expect(await keysContaining(redis, marker)).toEqual([]);
+
+      // GET/scanKeys cannot see stream values, so read every assignment
+      // stream directly: the marker must not ride along in any entry.
+      const liveAssignments = await db
+        .select({ id: jobAssignments.id })
+        .from(jobAssignments)
+        .where(eq(jobAssignments.jobId, jobId));
+      const streamValues: string[] = [];
+      for (const row of liveAssignments) {
+        const entries = await redis.xRead(tokensKey(row.id), '0', 100);
+        for (const entry of entries ?? []) {
+          streamValues.push(...Object.values(entry.fields));
+        }
+      }
+      const streamText = streamValues.join('\n');
+      expect(streamText).toContain(tokenTexts[0]!);
+      expect(streamText).not.toContain(marker);
 
       const complete = await app.inject({
         method: 'POST',
@@ -463,7 +584,10 @@ describe('worker-executed prompt privacy', () => {
         (response.json() as { output: string }).output,
       ).toBe(tokenTexts.join(' '));
 
-      // Terminal cleanup: hold and every assignment stream are gone.
+      // Terminal cleanup: hold and every assignment stream are gone. The
+      // stream check must not rely on GET/TTL over the entry map: streams live
+      // in their own map, so scanKeys + xLastEntry prove real deletion in both
+      // the ioredis and in-memory backends.
       expect(await readPromptHold(jobId)).toBeNull();
       expect(await redis.ttl(promptHoldKey(jobId))).toBe(-2);
       const assignments = await db
@@ -471,9 +595,15 @@ describe('worker-executed prompt privacy', () => {
         .from(jobAssignments)
         .where(eq(jobAssignments.jobId, jobId));
       expect(assignments.length).toBeGreaterThan(0);
+      const remainingStreams = await redis.scanKeys('job:tokens:*');
       for (const row of assignments) {
-        expect(await redis.ttl(tokensKey(row.id))).toBe(-2);
-        keysToClean.add(tokensKey(row.id));
+        const key = tokensKey(row.id);
+        expect(remainingStreams).not.toContain(key);
+        expect(await redis.xLastEntry(key)).toBeNull();
+        // -2 means absent from both the entry and stream maps (ioredis does
+        // the same for a deleted stream key).
+        expect(await redis.ttl(key)).toBe(-2);
+        keysToClean.add(key);
       }
 
       // Log hygiene: neither the prompt nor any token text reaches pino.
