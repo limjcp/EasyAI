@@ -11,6 +11,7 @@ import { authenticateUser } from '../auth/middleware.js';
 import { formatChunk, formatDone, formatError } from '../gateway/sse.js';
 import { writePromptHold } from '../jobs/promptHold.js';
 import {
+  DEFAULT_MAX_OUTPUT_TOKENS,
   JobError,
   cancelJob,
   executeJob,
@@ -25,6 +26,7 @@ import {
 import { StreamTokenExecutor } from '../jobs/tokenStream.js';
 import { getRedis } from '../redis/client.js';
 import { promptHoldKey } from '../redis/keys.js';
+import { onJobCompleted } from '../verification/coordinator.js';
 
 /**
  * Public OpenAI-compatible chat gateway (Task 8).
@@ -211,10 +213,22 @@ async function executeWorkerJob(
     throw new JobError(503, 'PROMPT_HOLD_UNAVAILABLE');
   }
   try {
-    return await executeJob(submitted, {
+    const outcome = await executeJob(submitted, {
       ...deps,
       executor: new StreamTokenExecutor(),
     });
+    // Verification sampling is a detached side effect: it must not delay the
+    // response (or the SSE `[DONE]`), and its failures never surface here.
+    void onJobCompleted({
+      jobId: submitted.jobId,
+      userId: submitted.userId,
+      modelId: submitted.modelId,
+      planId: submitted.planId,
+      prompt: submitted.prompt,
+      maxOutputTokens: input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      output: outcome.output,
+    }).catch(() => {});
+    return outcome;
   } finally {
     await releasePromptHold(submitted.jobId);
   }

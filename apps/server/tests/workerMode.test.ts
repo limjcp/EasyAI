@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { buildApp } from '../src/app.js';
 import { mintSessionToken } from '../src/auth/workerAuth.js';
 import { closeDb, db } from '../src/db/client.js';
@@ -15,6 +23,7 @@ import {
   jobMetrics,
   modelShards,
   models,
+  verificationJobs,
 } from '../src/db/schema.js';
 import { readPromptHold } from '../src/jobs/promptHold.js';
 import {
@@ -25,6 +34,11 @@ import {
 import { registerChatRoutes } from '../src/routes/chat.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { promptHoldKey, tokensKey } from '../src/redis/keys.js';
+import {
+  awaitVerificationIdle,
+  setVerificationDrainForTests,
+  verificationPromptKey,
+} from '../src/verification/coordinator.js';
 import {
   createJobsScenario,
   type JobsScenario,
@@ -118,6 +132,7 @@ afterEach(() => {
 
 const env = process.env;
 const WORKER_MODE_ENV = 'WORKER_EXECUTED_JOBS';
+const VERIFICATION_SAMPLE_ENV = 'VERIFICATION_SAMPLE_RATE';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -431,8 +446,18 @@ async function jobRowsAsText(
   });
 }
 
+/**
+ * These tests are about worker execution, not sampling: pin verification
+ * detection off so a random 1% hash hit cannot add shadow jobs to their
+ * assertions. The sampled-verification case below opts back in locally.
+ */
+beforeAll(() => {
+  env[VERIFICATION_SAMPLE_ENV] = '0';
+});
+
 afterAll(async () => {
   delete env[WORKER_MODE_ENV];
+  delete env[VERIFICATION_SAMPLE_ENV];
   try {
     await closeRedis();
     await closeDb();
@@ -777,6 +802,64 @@ describe('gateway worker-executed mode', () => {
         await responsePromise.catch(() => undefined);
       }
       await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+
+  it('still returns 200 when sampled verification cannot dispatch', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    env[VERIFICATION_SAMPLE_ENV] = '1';
+    setVerificationDrainForTests(true);
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    const redis = await getRedis();
+    let jobId: string | null = null;
+    let shadowJobId: string | null = null;
+    try {
+      const result = await runWorkerModeChat({
+        chatApp: app,
+        workerApp: app,
+        scenario,
+        promptText: `sampled prompt ${randomUUID()}`,
+        chunks: ['sampled', 'verification', 'shadow', 'output'],
+      });
+      jobId = result.jobId;
+
+      // The chat response is independent of the detached verification work.
+      expect(result.statusCode).toBe(200);
+      expect(result.json.output).toBe('sampled verification shadow output');
+      await awaitVerificationIdle();
+
+      const [verification] = await db
+        .select()
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, jobId!));
+      expect(verification).toBeDefined();
+      expect(verification?.verdict).toBe('PENDING');
+      shadowJobId = verification?.shadowJobId ?? null;
+      expect(shadowJobId).toEqual(expect.any(String));
+
+      // The only worker produced the source output, so the shadow is excluded
+      // and dispatch fails; the durable PENDING row must still exist.
+      const [shadow] = await db
+        .select()
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.id, shadowJobId!));
+      expect(shadow?.purpose).toBe('verification');
+      expect(shadow?.status).toBe('FAILED');
+      expect(shadow?.failureCode).toBe('NO_CAPACITY');
+    } finally {
+      if (shadowJobId !== null) {
+        await redis.del(promptHoldKey(shadowJobId));
+      }
+      if (jobId !== null) {
+        await redis.del(verificationPromptKey(jobId));
+      }
+      await cleanupRedis(jobId);
+      setVerificationDrainForTests(false);
+      env[VERIFICATION_SAMPLE_ENV] = '0';
       await app.close();
       await scenario.cleanup();
       delete env[WORKER_MODE_ENV];

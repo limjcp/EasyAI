@@ -305,6 +305,7 @@ function stallingBackend(tokenCount: number): InferenceBackend {
 }
 
 beforeAll(async () => {
+  process.env.VERIFICATION_SAMPLE_RATE = '0';
   previousWorkerMode = process.env[WORKER_MODE_ENV];
   process.env[WORKER_MODE_ENV] = 'true';
   app = buildApp();

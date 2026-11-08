@@ -42,6 +42,7 @@ async function jobRow(jobId: string) {
 }
 
 beforeAll(async () => {
+  process.env.VERIFICATION_SAMPLE_RATE = '0';
   pool = await spawnMockPool(3);
   await waitForHealthyWorkers(3);
 });

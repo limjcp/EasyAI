@@ -505,6 +505,7 @@ async function rpcPeers(options: { deadAdvertisedAddress: boolean }): Promise<
 const PIPELINE_STAGES = SEED_PIPELINE_PLAN_JSON.stages;
 
 beforeAll(async () => {
+  process.env.VERIFICATION_SAMPLE_RATE = '0';
   previousWorkerMode = process.env[WORKER_MODE_ENV];
   process.env[WORKER_MODE_ENV] = 'true';
   await seed();
