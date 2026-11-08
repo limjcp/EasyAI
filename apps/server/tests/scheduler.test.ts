@@ -549,13 +549,20 @@ describe('eligibility', () => {
     expect(viaBoth.map((row) => row.workerId)).toEqual([kept]);
   });
 
-  it('matches the advertised backend/build and fails open when unadvertised', async () => {
+  it('requires the exact advertised backend and build, rejecting omissions', async () => {
     const modelKey = uniqueModelKey('require-backend');
     const canned = await insertWorker({
       capabilities: { models: [modelKey], backend: 'canned' },
     });
     const llamacpp = await insertWorker({
       capabilities: { models: [modelKey], backend: 'llamacpp' },
+    });
+    const matchingBuild = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        backend: 'llamacpp',
+        llamacppBuild: 'b11960',
+      },
     });
     const wrongBuild = await insertWorker({
       capabilities: {
@@ -564,9 +571,24 @@ describe('eligibility', () => {
         llamacppBuild: 'b11900',
       },
     });
-    // No explicit `backend`/`llamacppBuild` keys: the check must fail open.
+    // No explicit `backend`/`llamacppBuild` keys: a set requirement fails closed.
     const unadvertised = await insertWorker({ modelKey });
-    for (const workerId of [canned, llamacpp, wrongBuild, unadvertised]) {
+    // Advertises a build but omits the required `backend` key: also ineligible.
+    const buildOnly = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        backends: ['llama.cpp'],
+        llamacppBuild: 'b11960',
+      },
+    });
+    for (const workerId of [
+      canned,
+      llamacpp,
+      matchingBuild,
+      wrongBuild,
+      unadvertised,
+      buildOnly,
+    ]) {
       await seedHeartbeat(workerId);
     }
 
@@ -576,7 +598,7 @@ describe('eligibility', () => {
       requireBackend: 'llamacpp',
     });
     expect(backendMatched.map((row) => row.workerId).sort()).toEqual(
-      [llamacpp, wrongBuild, unadvertised].sort(),
+      [llamacpp, matchingBuild, wrongBuild].sort(),
     );
 
     const buildMatched = await findEligibleWorkers({
@@ -585,9 +607,7 @@ describe('eligibility', () => {
       requireBackend: 'llamacpp',
       requireLlamacppBuild: 'b11960',
     });
-    expect(buildMatched.map((row) => row.workerId).sort()).toEqual(
-      [llamacpp, unadvertised].sort(),
-    );
+    expect(buildMatched.map((row) => row.workerId)).toEqual([matchingBuild]);
   });
 
   it('excludes quarantined workers and keeps workers without reputation', async () => {

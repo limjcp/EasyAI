@@ -249,9 +249,9 @@ export function matchesCapabilities(
  * Verification pins an exact backend/build. The worker client advertises these
  * as explicit `backend` / `llamacppBuild` keys in the latest hardware profile.
  *
- * A requirement is only a mismatch when the worker advertises the same field
- * with a different value; a worker that does not advertise it stays eligible
- * (fail open), matching the design's shadow-execution fallback.
+ * A requirement is strict: the worker must advertise the exact value. A worker
+ * that omits the field is ineligible (fail closed) so a shadow can never run on
+ * a runtime the source did not attest.
  */
 function matchesBackendRequirement(
   capabilities: Record<string, unknown> | null,
@@ -262,20 +262,13 @@ function matchesBackendRequirement(
     return true;
   }
   if (!capabilities) {
-    return true;
+    return false;
   }
-  if (
-    requireBackend !== undefined &&
-    capabilities.backend !== undefined &&
-    capabilities.backend !== null &&
-    capabilities.backend !== requireBackend
-  ) {
+  if (requireBackend !== undefined && capabilities.backend !== requireBackend) {
     return false;
   }
   if (
     requireLlamacppBuild !== undefined &&
-    capabilities.llamacppBuild !== undefined &&
-    capabilities.llamacppBuild !== null &&
     capabilities.llamacppBuild !== requireLlamacppBuild
   ) {
     return false;
