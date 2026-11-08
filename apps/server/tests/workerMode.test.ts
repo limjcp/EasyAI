@@ -9,6 +9,7 @@ import {
   creditAccounts,
   creditTransactions,
   executionPlans,
+  hardwareProfiles,
   inferenceJobs,
   jobAssignments,
   jobMetrics,
@@ -16,7 +17,11 @@ import {
   models,
 } from '../src/db/schema.js';
 import { readPromptHold } from '../src/jobs/promptHold.js';
-import { buildPrompt } from '../src/jobs/service.js';
+import {
+  buildPrompt,
+  submitPreparedJob,
+  verificationGuardFor,
+} from '../src/jobs/service.js';
 import { registerChatRoutes } from '../src/routes/chat.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { promptHoldKey, tokensKey } from '../src/redis/keys.js';
@@ -1164,4 +1169,116 @@ describe('worker poll view model estimate', () => {
       await scenario.cleanup();
     }
   });
+});
+
+describe('prepared verification jobs', () => {
+  it('dispatches a shadow without credits and guards its replans', async () => {
+    const scenario = await createJobsScenario({ workerCount: 2, stageCount: 1 });
+    try {
+      const sourceWorkerId = scenario.workerIds[0]!;
+      const shadowWorkerId = scenario.workerIds[1]!;
+
+      // The source worker advertises the runtime the shadow must match.
+      await db
+        .update(hardwareProfiles)
+        .set({
+          backendCapabilities: {
+            models: [scenario.modelKey],
+            backends: ['llama.cpp'],
+            backend: 'llamacpp',
+            llamacppBuild: 'test-build',
+          },
+        })
+        .where(eq(hardwareProfiles.workerId, sourceWorkerId));
+
+      // The source job and its completed assignment; the shadow references it.
+      const [source] = await db
+        .insert(inferenceJobs)
+        .values({
+          userId: scenario.userId,
+          modelId: scenario.modelId,
+          status: 'COMPLETED',
+          completedAt: new Date(),
+        })
+        .returning({ id: inferenceJobs.id });
+      if (!source) {
+        throw new Error('source job insert failed');
+      }
+      scenario.trackJob(source.id);
+      await db.insert(jobAssignments).values({
+        jobId: source.id,
+        workerId: sourceWorkerId,
+        executionPlanId: scenario.planId,
+        stageIndex: 0,
+        attempt: 0,
+        status: 'COMPLETED',
+      });
+
+      const prompt = 'Contact alice@example.com about the shadow output.';
+      const shadowJobId = randomUUID();
+      const submitted = await submitPreparedJob({
+        jobId: shadowJobId,
+        userId: scenario.userId,
+        modelId: scenario.modelId,
+        planId: scenario.planId,
+        prompt,
+        maxOutputTokens: 64,
+        purpose: 'verification',
+        verificationOfJobId: source.id,
+        excludeWorkerIds: [sourceWorkerId],
+      });
+      scenario.trackJob(shadowJobId);
+
+      // The prompt is byte-for-byte the caller's string: no redaction/rebuild.
+      expect(submitted.prompt).toBe(prompt);
+      expect(submitted.holdUnits).toBe(0);
+      expect(submitted.attempt).toBe(0);
+      expect(submitted.planId).toBe(scenario.planId);
+      expect(submitted.modelKey).toBe(scenario.modelKey);
+      expect(submitted.assignments).toHaveLength(1);
+      expect(submitted.assignments[0]?.workerId).toBe(shadowWorkerId);
+
+      const [job] = await db
+        .select()
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.id, shadowJobId));
+      expect(job?.purpose).toBe('verification');
+      expect(job?.verificationOfJobId).toBe(source.id);
+      expect(['RESERVED', 'ASSIGNED', 'READY']).toContain(job?.status);
+
+      const assignments = await db
+        .select()
+        .from(jobAssignments)
+        .where(eq(jobAssignments.jobId, shadowJobId));
+      expect(assignments).toHaveLength(1);
+      expect(assignments[0]?.workerId).toBe(shadowWorkerId);
+
+      // No credit side effects: the ledger has no reference to the shadow and
+      // the user's pre-existing account is untouched.
+      const shadowTransactions = await db
+        .select({ id: creditTransactions.id })
+        .from(creditTransactions)
+        .where(eq(creditTransactions.referenceId, shadowJobId));
+      expect(shadowTransactions).toHaveLength(0);
+      const [account] = await db
+        .select()
+        .from(creditAccounts)
+        .where(eq(creditAccounts.id, scenario.accountId));
+      expect(Number(account?.availableUnits)).toBe(scenario.initialUnits);
+      expect(Number(account?.reservedUnits)).toBe(0);
+
+      // Replan safety (R-C1-9): a shadow replan keeps the source exclusion and
+      // runtime pin; a normal user job gets no constraints.
+      await expect(verificationGuardFor(shadowJobId)).resolves.toEqual({
+        excludeWorkerIds: [sourceWorkerId],
+        requireBackend: 'llamacpp',
+        requireLlamacppBuild: 'test-build',
+      });
+      await expect(verificationGuardFor(source.id)).resolves.toEqual({
+        excludeWorkerIds: [],
+      });
+    } finally {
+      await scenario.cleanup();
+    }
+  }, 20_000);
 });

@@ -6,6 +6,7 @@ import {
   creditAccounts,
   creditTransactions,
   executionPlans,
+  hardwareProfiles,
   inferenceJobs,
   jobAssignments,
   jobMetrics,
@@ -17,6 +18,7 @@ import { cancelKey, leaseKey } from '../redis/keys.js';
 import {
   findEligibleWorkers,
   stageEligibleWorkers,
+  type StageRequirements,
   type WorkerRow,
 } from '../scheduler/eligibility.js';
 import {
@@ -134,6 +136,27 @@ export interface JobDeps {
    * this to learn the job id early so a disconnected SSE client can cancel it.
    */
   onSubmitted?: (job: SubmittedJob) => void;
+}
+
+/**
+ * A pre-built verification shadow job. The caller mints `jobId` so the prompt
+ * hold (`job:prompt:{jobId}`) exists before dispatch; the prompt is used
+ * verbatim (already built by the source submission) and no credits move.
+ */
+export interface PreparedJobInput {
+  jobId: string;
+  userId: string;
+  modelId: string;
+  /** Pinned source plan; the newest plan may have changed since the source job. */
+  planId: string;
+  prompt: string;
+  maxOutputTokens: number;
+  purpose: 'verification';
+  verificationOfJobId: string;
+  excludeWorkerIds: readonly string[];
+  /** Optional backend matching for the shadow (R-C1-8); absent means no constraint. */
+  requireBackend?: string;
+  requireLlamacppBuild?: string;
 }
 
 interface PlanStage {
@@ -326,6 +349,17 @@ function optionalStageString(
     : undefined;
 }
 
+/** Explicit `backend_capabilities` value; unadvertised means "no constraint". */
+function advertisedString(
+  capabilities: Record<string, unknown> | null | undefined,
+  key: string,
+): string | undefined {
+  const value = capabilities?.[key];
+  return typeof value === 'string' && value.trim().length > 0
+    ? value
+    : undefined;
+}
+
 function optionalLayer(
   record: Record<string, unknown>,
   key: string,
@@ -488,6 +522,37 @@ async function loadJobContextForJob(job: JobRow): Promise<JobContext> {
         .orderBy(desc(executionPlans.createdAt))
         .limit(1);
 
+  if (!plan) {
+    throw new JobError(500, 'INTERNAL', 'job execution plan is missing');
+  }
+  return contextFrom(model, plan);
+}
+
+/**
+ * Builds the execution context from the exact plan a prepared job was
+ * submitted against. A missing model/plan or a plan that belongs to another
+ * model is a server-side integrity failure, not a client error.
+ */
+async function loadJobContextForPlan(
+  modelId: string,
+  planId: string,
+): Promise<JobContext> {
+  const [model] = await db
+    .select()
+    .from(models)
+    .where(eq(models.id, modelId))
+    .limit(1);
+  if (!model) {
+    throw new JobError(500, 'INTERNAL', 'job model is missing');
+  }
+
+  const [plan] = await db
+    .select()
+    .from(executionPlans)
+    .where(
+      and(eq(executionPlans.id, planId), eq(executionPlans.modelId, modelId)),
+    )
+    .limit(1);
   if (!plan) {
     throw new JobError(500, 'INTERNAL', 'job execution plan is missing');
   }
@@ -1092,6 +1157,55 @@ interface Scheduled {
 }
 
 /**
+ * Durable eligibility constraints for a dispatch. `excludeWorkerIds` keeps
+ * specific workers out of both candidate pools; the optional backend/build
+ * fields pin the shadow to the source worker's advertised runtime (R-C1-8).
+ * Absent fields mean "no constraint".
+ */
+interface DispatchOptions {
+  excludeWorkerIds?: readonly string[];
+  requireBackend?: string;
+  requireLlamacppBuild?: string;
+}
+
+/**
+ * Combines a plan stage's declared role/backend/build with the dispatch
+ * constraints. A verification shadow only runs on the same backend/build as
+ * the source worker, so contradictory constraints fail closed (no candidates).
+ */
+function stageRequirementFor(
+  stage: PlanStage,
+  options: DispatchOptions,
+): StageRequirements | null {
+  const stageBackend = stage.backend ?? '';
+  if (
+    options.requireBackend !== undefined &&
+    stageBackend.length > 0 &&
+    options.requireBackend !== stageBackend
+  ) {
+    return null;
+  }
+  if (
+    options.requireLlamacppBuild !== undefined &&
+    stage.llamacppBuild !== undefined &&
+    options.requireLlamacppBuild !== stage.llamacppBuild
+  ) {
+    return null;
+  }
+  const backend =
+    stageBackend.length > 0 ? stageBackend : (options.requireBackend ?? '');
+  const llamacppBuild =
+    stage.llamacppBuild ?? options.requireLlamacppBuild;
+  return {
+    workerGroup: stage.workerGroup ?? '',
+    backend,
+    ...(llamacppBuild === undefined ? {} : { llamacppBuild }),
+    requiredVramMb: stage.requiredVramMb,
+    requiredRamMb: stage.requiredRamMb,
+  };
+}
+
+/**
  * One distinct, role-compatible, currently-idle worker per pipeline stage, in
  * `stageIndex` order. Any stage without a candidate fails the whole request
  * with `503 NO_CAPACITY` naming the stage's role (fail closed; no queueing and
@@ -1099,33 +1213,30 @@ interface Scheduled {
  */
 async function choosePipelineWorkers(
   context: JobContext,
-  excludeWorkerIds?: readonly string[],
+  options: DispatchOptions = {},
 ): Promise<string[]> {
   const chosen: string[] = [];
   const chosenIds = new Set<string>();
 
   for (const stage of context.stages) {
+    const requirement = stageRequirementFor(stage, options);
     let candidates: WorkerRow[];
-    try {
-      candidates = await stageEligibleWorkers(
-        {
-          workerGroup: stage.workerGroup ?? '',
-          backend: stage.backend ?? '',
-          ...(stage.llamacppBuild === undefined
-            ? {}
-            : { llamacppBuild: stage.llamacppBuild }),
-          requiredVramMb: stage.requiredVramMb,
-          requiredRamMb: stage.requiredRamMb,
-        },
-        context.model.modelKey,
-        excludeWorkerIds,
-      );
-    } catch (error) {
-      throw new JobError(
-        503,
-        'SCHEDULER_UNAVAILABLE',
-        error instanceof Error ? error.message : 'scheduler unavailable',
-      );
+    if (requirement === null) {
+      candidates = [];
+    } else {
+      try {
+        candidates = await stageEligibleWorkers(
+          requirement,
+          context.model.modelKey,
+          options.excludeWorkerIds,
+        );
+      } catch (error) {
+        throw new JobError(
+          503,
+          'SCHEDULER_UNAVAILABLE',
+          error instanceof Error ? error.message : 'scheduler unavailable',
+        );
+      }
     }
 
     const busy = await busyWorkerIds(
@@ -1154,16 +1265,13 @@ async function scheduleAndReserve(
   jobId: string,
   context: JobContext,
   attempt: number,
-  options: { excludeWorkerIds?: readonly string[] } = {},
+  options: DispatchOptions = {},
 ): Promise<Scheduled> {
   const pipeline = isPipelinePlan(context.plan.planJson);
 
   let chosenWorkerIds: string[];
   if (pipeline) {
-    chosenWorkerIds = await choosePipelineWorkers(
-      context,
-      options.excludeWorkerIds,
-    );
+    chosenWorkerIds = await choosePipelineWorkers(context, options);
   } else {
     let eligible: WorkerRow[];
     try {
@@ -1172,6 +1280,12 @@ async function scheduleAndReserve(
           modelKey: context.model.modelKey,
           requireVramMb: context.requiredVramMb,
           requireRamMb: context.requiredRamMb,
+          ...(options.requireBackend === undefined
+            ? {}
+            : { requireBackend: options.requireBackend }),
+          ...(options.requireLlamacppBuild === undefined
+            ? {}
+            : { requireLlamacppBuild: options.requireLlamacppBuild }),
         },
         options.excludeWorkerIds,
       );
@@ -1274,13 +1388,15 @@ async function scheduleAndReserve(
 /**
  * Scheduler seam used by job submission, replans, and verification shadow jobs.
  * `excludeWorkerIds` keeps specific workers out of both the single-worker and
- * pipeline candidate pools (verification never re-dispatches to its target).
+ * pipeline candidate pools (verification never re-dispatches to its target);
+ * `requireBackend`/`requireLlamacppBuild` pin the shadow to the source
+ * worker's advertised runtime.
  */
 export async function dispatchJob(
   jobId: string,
   context: JobContext,
   attempt: number,
-  options: { excludeWorkerIds?: readonly string[] } = {},
+  options: DispatchOptions = {},
 ): Promise<Scheduled> {
   try {
     return await scheduleAndReserve(jobId, context, attempt, options);
@@ -1343,6 +1459,127 @@ export async function submitJob(
     }
     throw error;
   }
+}
+
+/**
+ * Submission path for verification shadow jobs. The caller mints `jobId` so the
+ * prompt hold can exist before dispatch; no credit account, hold, or settlement
+ * is touched (`holdUnits: 0`). The context is pinned to the source plan, and
+ * the prompt is returned verbatim (it was already built and redacted when the
+ * source job was submitted).
+ */
+export async function submitPreparedJob(
+  input: PreparedJobInput,
+): Promise<SubmittedJob> {
+  const context = await loadJobContextForPlan(input.modelId, input.planId);
+  const inputTokens = estimateTokens(input.prompt);
+  // Single-worker plans get the same flat deadline as `createPendingJob`;
+  // pipeline plans keep their weight-scaled extra budget.
+  const deadlineAt =
+    (await deadlineFor(context)) ?? new Date(Date.now() + JOB_DEADLINE_MS);
+
+  try {
+    await db.insert(inferenceJobs).values({
+      id: input.jobId,
+      userId: input.userId,
+      modelId: context.model.id,
+      status: 'PENDING',
+      priority: 0,
+      maxInputTokens: inputTokens,
+      maxOutputTokens: input.maxOutputTokens,
+      deadlineAt,
+      usageMetrics: {
+        inputTokens,
+        outputTokens: 0,
+      },
+      purpose: input.purpose,
+      verificationOfJobId: input.verificationOfJobId,
+    });
+
+    const scheduled = await dispatchJob(input.jobId, context, 0, {
+      excludeWorkerIds: input.excludeWorkerIds,
+      ...(input.requireBackend === undefined
+        ? {}
+        : { requireBackend: input.requireBackend }),
+      ...(input.requireLlamacppBuild === undefined
+        ? {}
+        : { requireLlamacppBuild: input.requireLlamacppBuild }),
+    });
+
+    return {
+      jobId: input.jobId,
+      userId: input.userId,
+      modelId: context.model.id,
+      modelKey: context.model.modelKey,
+      planId: context.plan.id,
+      prompt: input.prompt,
+      inputTokens,
+      holdUnits: 0,
+      attempt: 0,
+      assignments: scheduled.assignments,
+      taskTokens: scheduled.taskTokens,
+    };
+  } catch (error) {
+    // Same cleanup contract as `submitJob`: a job row may already exist, while
+    // pre-insert failures are harmless to finalize again.
+    try {
+      await finalizeFailure(input.jobId, failureCodeForError(error));
+    } catch {
+      // Preserve the original failure.
+    }
+    throw error;
+  }
+}
+
+/**
+ * Replan guard for verification shadows (R-C1-9). A shadow replan must keep
+ * excluding the source job's workers and keep matching the source worker's
+ * latest advertised backend/build; any other job returns no constraints so
+ * normal replans behave exactly as before.
+ */
+export async function verificationGuardFor(jobId: string): Promise<{
+  excludeWorkerIds: string[];
+  requireBackend?: string;
+  requireLlamacppBuild?: string;
+}> {
+  const job = await loadJob(jobId);
+  if (job.purpose !== 'verification' || job.verificationOfJobId === null) {
+    return { excludeWorkerIds: [] };
+  }
+
+  const sourceAssignments = await db
+    .select({ workerId: jobAssignments.workerId })
+    .from(jobAssignments)
+    .where(eq(jobAssignments.jobId, job.verificationOfJobId))
+    .orderBy(desc(jobAssignments.attempt), jobAssignments.stageIndex);
+  const excludeWorkerIds = [
+    ...new Set(sourceAssignments.map((row) => row.workerId)),
+  ];
+
+  // The latest attempt's first stage is the source worker that produced the
+  // output being verified (C1 samples only single-stage jobs).
+  const sourceWorkerId = sourceAssignments[0]?.workerId;
+  if (sourceWorkerId === undefined) {
+    return { excludeWorkerIds };
+  }
+
+  const [profile] = await db
+    .select({ backendCapabilities: hardwareProfiles.backendCapabilities })
+    .from(hardwareProfiles)
+    .where(eq(hardwareProfiles.workerId, sourceWorkerId))
+    .orderBy(desc(hardwareProfiles.observedAt))
+    .limit(1);
+  const capabilities = profile?.backendCapabilities ?? null;
+  const requireBackend = advertisedString(capabilities, 'backend');
+  const requireLlamacppBuild = advertisedString(
+    capabilities,
+    'llamacppBuild',
+  );
+  return {
+    excludeWorkerIds,
+    ...(requireBackend === undefined ? {} : { requireBackend }),
+    ...(requireLlamacppBuild === undefined ? {} : { requireLlamacppBuild }),
+  };
 }
 
 function nextWithinDeadline(
@@ -1914,8 +2151,11 @@ async function replanAfterClose(
   }
 
   const context = await loadJobContextForJob(job);
+  // Resolve the shadow guard before leaving the job dispatcher-idle: a guard
+  // failure must not strand a normal job in PENDING.
+  const guard = await verificationGuardFor(job.id);
   await transitionJob(job.id, 'PENDING');
-  const scheduled = await dispatchJob(job.id, context, attempt + 1);
+  const scheduled = await dispatchJob(job.id, context, attempt + 1, guard);
   return {
     jobId: job.id,
     status: 'READY',
