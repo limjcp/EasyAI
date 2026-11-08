@@ -1,0 +1,124 @@
+---
+export interface Props {
+  active?: boolean;
+}
+
+const { active = true } = Astro.props;
+
+const nodes = ['Client', 'Gateway', 'Scheduler', 'Worker'];
+const nodeX = [40, 200, 360, 520];
+const arrowX = [120, 280, 440];
+---
+
+<div
+  class:list={['request-path', { 'request-path--active': active }]}
+  role="group"
+  aria-label="Request path"
+>
+  <svg
+    class="request-path__rail"
+    viewBox="0 0 560 32"
+    preserveAspectRatio="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <line class="request-path__line" x1="12" y1="16" x2="548" y2="16"></line>
+    {
+      nodeX.map((x) => (
+        <circle class="request-path__node-dot" cx={x} cy="16" r="4"></circle>
+      ))
+    }
+    {
+      arrowX.map((x) => (
+        <polyline
+          class="request-path__arrow"
+          points={`${x - 4},11 ${x + 4},16 ${x - 4},21`}
+        ></polyline>
+      ))
+    }
+  </svg>
+
+  <ol class="request-path__labels">
+    {nodes.map((node) => <li class="request-path__label">{node}</li>)}
+  </ol>
+</div>
+
+<style>
+  .request-path {
+    padding: var(--space-4) var(--space-4) var(--space-3);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .request-path__rail {
+    width: 100%;
+    height: 32px;
+  }
+
+  .request-path__line,
+  .request-path__arrow {
+    fill: none;
+    stroke: var(--line-strong);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .request-path__node-dot {
+    fill: var(--surface);
+    stroke: var(--line-strong);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .request-path--active .request-path__line,
+  .request-path--active .request-path__arrow {
+    stroke: var(--accent);
+  }
+
+  .request-path--active .request-path__node-dot {
+    fill: var(--accent);
+    stroke: var(--accent);
+  }
+
+  .request-path__labels {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .request-path__label {
+    min-width: 0;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-align: center;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+
+  .request-path--active .request-path__label {
+    color: var(--ink);
+  }
+
+  @media (max-width: 479px) {
+    .request-path {
+      padding-inline: var(--space-3);
+    }
+
+    .request-path__labels {
+      gap: var(--space-1);
+    }
+
+    .request-path__label {
+      font-size: 9px;
+      letter-spacing: 0.02em;
+    }
+  }
+</style>

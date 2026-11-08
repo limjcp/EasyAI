@@ -1,0 +1,619 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ModelCard from '../components/ModelCard.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+import SpecTable, { type SpecRow } from '../components/SpecTable.astro';
+import StatusChip from '../components/StatusChip.astro';
+
+const plannedModels = [
+  {
+    name: 'Qwen3-8B',
+    params: '8B',
+    vram: '8 GB',
+    ram: '16 GB',
+    backend: 'Ollama',
+    fit: 'Standard GPU',
+  },
+  {
+    name: 'Qwen3-14B',
+    params: '14B',
+    vram: '12 GB',
+    ram: '24 GB',
+    backend: 'Ollama',
+    fit: 'Large GPU',
+  },
+  {
+    name: 'Qwen3-30B-A3B',
+    params: '30B-A3B',
+    vram: '20 GB',
+    ram: '32 GB',
+    backend: 'Ollama',
+    fit: 'XL GPU',
+  },
+  {
+    name: 'Qwen3-32B',
+    params: '32B',
+    vram: '24 GB',
+    ram: '32 GB',
+    backend: 'Ollama',
+    fit: 'XL+ GPU',
+  },
+];
+
+const specRows: SpecRow[] = [
+  {
+    name: 'LFM3 1.7B',
+    params: '1.7B',
+    vram: '~4 GB or CPU',
+    ram: '8 GB',
+    backend: 'Ollama',
+    status: 'live',
+    fit: 'CPU / 4–7 GB GPU',
+  },
+  {
+    name: 'Qwen3 8B',
+    params: '8B',
+    vram: '8 GB',
+    ram: '16 GB',
+    backend: 'Ollama',
+    status: 'planned',
+    fit: 'Standard GPU',
+  },
+  {
+    name: 'Qwen3 14B',
+    params: '14B',
+    vram: '12 GB',
+    ram: '24 GB',
+    backend: 'Ollama',
+    status: 'planned',
+    fit: 'Large GPU',
+  },
+  {
+    name: 'Qwen3 30B-A3B',
+    params: '30B-A3B',
+    vram: '20 GB',
+    ram: '32 GB',
+    backend: 'Ollama',
+    status: 'planned',
+    fit: 'XL GPU',
+  },
+  {
+    name: 'Qwen3 32B',
+    params: '32B',
+    vram: '24 GB',
+    ram: '32 GB',
+    backend: 'Ollama',
+    status: 'planned',
+    fit: 'XL+ GPU',
+  },
+];
+---
+
+<BaseLayout
+  title="Models on the network"
+  description="The EasyAI model catalog: what is live today, what is planned, and the memory each model needs on a worker PC."
+  canonicalPath="/models"
+>
+  <section class="intro" aria-labelledby="models-title">
+    <div class="container intro__grid">
+      <div class="intro__copy">
+        <p class="eyebrow">Models</p>
+        <h1 id="models-title">Models on the network</h1>
+        <p class="lede">
+          The catalog is small on purpose. One model is registered and supported today; four
+          Qwen3 models are planned. Availability depends on whether a worker is online, not on
+          this page alone.
+        </p>
+        <p class="intro__note">
+          Access is invite-only for both API calls and contributor invites.
+        </p>
+      </div>
+
+      <div class="legend" aria-labelledby="legend-title">
+        <h2 class="legend__title" id="legend-title">Catalog status</h2>
+        <ul class="legend__list">
+          <li class="legend__item">
+            <StatusChip status="live" label="Catalog live" />
+            <p>
+              Registered and supported by the current worker build. It does not guarantee a
+              worker is online.
+            </p>
+          </li>
+          <li class="legend__item">
+            <StatusChip status="limited" label="In qualification" />
+            <p>Under evaluation and not callable. No model is in qualification today.</p>
+          </li>
+          <li class="legend__item">
+            <StatusChip status="planned" label="Planned" />
+            <p>A reviewed target for a later worker build. No download and no API access yet.</p>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section live" id="live" aria-labelledby="live-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Live now" />
+          <h2 id="live-title">The live catalog</h2>
+        </div>
+        <p class="lede">
+          Catalog live means the model is registered and supported. The serving chip reads the
+          public status endpoint and changes only when that snapshot changes.
+        </p>
+      </div>
+
+      <div class="live__grid">
+        <div class="live__card" id="lfm3-1-7b">
+          <ModelCard
+            name="LFM3-1.7B"
+            status="live"
+            params="1.7B"
+            vram="~4 GB or CPU"
+            ram="8 GB"
+            backend="Ollama"
+            fit="CPU / 4–7 GB GPU"
+          />
+        </div>
+
+        <aside class="live__aside" aria-label="Live model details">
+          <p class="live__serving" data-model-serving aria-live="polite">
+            <StatusChip status="unknown" label="Checking serving status" />
+          </p>
+
+          <dl class="live__facts">
+            <div>
+              <dt>Quantized footprint</dt>
+              <dd>Q4 ≈1.2 GB · Q8 ≈1.8 GB</dd>
+            </div>
+            <div>
+              <dt>Hardware fit</dt>
+              <dd>Fits: CPU / 4–7 GB GPU</dd>
+            </div>
+            <div>
+              <dt>System RAM</dt>
+              <dd>8 GB minimum</dd>
+            </div>
+          </dl>
+
+          <p class="live__aside-copy">
+            The worker app checks the real machine before it accepts jobs. A CPU-only PC can
+            host this model; a 4–7 GB GPU adds headroom.
+          </p>
+
+          <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
+        </aside>
+      </div>
+
+      <p class="live__note">
+        Serving status is unavailable when the public status endpoint cannot be reached. In that
+        case, this page does not guess.
+      </p>
+    </div>
+  </section>
+
+  <section class="section planned" id="planned" aria-labelledby="planned-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Planned" />
+          <h2 id="planned-title">Planned models</h2>
+        </div>
+        <p class="lede">
+          These are reviewed targets for later worker builds. They are not callable and cannot be
+          downloaded today.
+        </p>
+      </div>
+
+      <div class="planned__grid">
+        {
+          plannedModels.map((model) => (
+            <div class="planned__item">
+              <ModelCard {...model} status="planned" />
+              <p class="planned__action">
+                <a href="/contribute#invite">
+                  Notify me
+                  <span aria-hidden="true">→</span>
+                </a>
+              </p>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="section specs" id="specs" aria-labelledby="specs-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Specs" />
+          <h2 id="specs-title">Compare the catalog</h2>
+        </div>
+        <p class="lede">
+          Minimum specs are per worker, not per request. A larger card is not a promise of a
+          larger network.
+        </p>
+      </div>
+
+      <SpecTable
+        rows={specRows}
+        caption="Model comparison: parameters, minimum memory, backend, status, and tier fit"
+      />
+
+      <p class="specs__footnote">
+        Specs are estimates from 4-bit footprints plus ~15% headroom. The signed manifest is
+        authoritative. Minimum specs are per worker, not per request.
+      </p>
+    </div>
+  </section>
+
+  <section class="cta-band" aria-labelledby="fit-title">
+    <div class="container cta-band__grid">
+      <div>
+        <SectionLabel label="Hardware fit" />
+        <h2 id="fit-title">Not sure what your PC can host?</h2>
+        <p class="lede">
+          The local check estimates a tier from your hardware. Nothing is uploaded until you ask
+          for an invite.
+        </p>
+      </div>
+      <div class="cta-band__actions">
+        <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
+        <a class="button button--secondary" href="/contribute#invite">Request API access</a>
+        <a class="button button--quiet" href="/docs/api/models">Model docs</a>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    import { fetchPublicStatus } from '../lib/public-api';
+
+    const root = document.querySelector<HTMLElement>('[data-model-serving]');
+
+    const setChip = (status: string, label: string): void => {
+      const chip = root?.querySelector<HTMLElement>('[data-status-chip]');
+      const chipLabel = chip?.querySelector<HTMLElement>('.status-chip__label');
+      if (chip) chip.dataset.status = status;
+      if (chipLabel) chipLabel.textContent = label;
+    };
+
+    const load = async (): Promise<void> => {
+      if (!root) return;
+
+      const status = await fetchPublicStatus();
+
+      if (!status || status.status === 'unknown') {
+        setChip('unknown', 'Status unavailable');
+        return;
+      }
+
+      const model = status.models.find((entry) => entry.key === 'lfm3');
+
+      if (model && model.activeWorkers > 0) setChip('live', 'Serving now');
+      else setChip('delayed', 'Waiting for workers');
+    };
+
+    void load();
+  </script>
+</BaseLayout>
+
+<style>
+  /* Intro */
+  .intro {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding-block: var(--space-10) var(--space-9);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .intro::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    pointer-events: none;
+  }
+
+  .intro__grid {
+    display: grid;
+    gap: var(--space-8);
+  }
+
+  .intro__copy {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-5);
+  }
+
+  .intro__copy .eyebrow {
+    margin-bottom: 0;
+  }
+
+  .intro h1 {
+    max-width: 15ch;
+  }
+
+  .intro__note {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .legend {
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+
+  .legend__title {
+    padding-bottom: var(--space-4);
+    border-bottom: var(--border-width) solid var(--line);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .legend__list {
+    display: grid;
+    gap: var(--space-4);
+    margin: var(--space-4) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .legend__item p {
+    margin-top: var(--space-1);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 768px) {
+    .intro {
+      padding-block: var(--space-12) var(--space-10);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .intro__grid {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      align-items: center;
+      gap: var(--space-10);
+    }
+  }
+
+  /* Shared section headers */
+  .section-head {
+    display: grid;
+    gap: var(--space-4);
+    margin-bottom: var(--space-8);
+  }
+
+  .section-head h2 {
+    max-width: 22ch;
+  }
+
+  .section-head .lede {
+    max-width: 54ch;
+  }
+
+  @media (min-width: 900px) {
+    .section-head {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      align-items: end;
+      gap: var(--space-9);
+      margin-bottom: var(--space-10);
+    }
+  }
+
+  /* Live model */
+  .live__grid {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .live__card {
+    min-width: 0;
+  }
+
+  .live__card :global(.model-card) {
+    height: 100%;
+  }
+
+  .live__aside {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-5);
+    min-width: 0;
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface-sunken);
+  }
+
+  .live__serving {
+    min-height: 20px;
+  }
+
+  .live__facts {
+    display: grid;
+    gap: var(--space-3);
+    width: 100%;
+    margin: 0;
+    padding-top: var(--space-4);
+    border-top: var(--border-width) solid var(--line);
+  }
+
+  .live__facts dt {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .live__facts dd {
+    margin-top: 2px;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .live__aside-copy {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .live__note {
+    max-width: 78ch;
+    margin-top: var(--space-5);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 768px) {
+    .live__grid {
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+      gap: var(--space-6);
+    }
+  }
+
+  /* Planned models */
+  .planned {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--surface-sunken);
+  }
+
+  .planned__grid {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .planned__item {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .planned__item :global(.model-card) {
+    flex: 1;
+  }
+
+  .planned__action {
+    padding: var(--space-3) var(--space-5) 0;
+  }
+
+  .planned__action a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .planned__action a:hover {
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  @media (min-width: 640px) {
+    .planned__grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .planned__grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: var(--space-5);
+    }
+  }
+
+  /* Comparison */
+  .specs__footnote {
+    max-width: 78ch;
+    margin-top: var(--space-6);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  /* CTA / fit band */
+  .cta-band {
+    padding-block: var(--section-space);
+    border-top: var(--border-width) solid var(--line);
+    background: var(--accent-soft);
+  }
+
+  .cta-band__grid {
+    display: grid;
+    gap: var(--space-7);
+    align-items: center;
+  }
+
+  .cta-band h2 {
+    max-width: 20ch;
+  }
+
+  .cta-band .lede {
+    max-width: 52ch;
+    margin-top: var(--space-4);
+    color: var(--ink);
+  }
+
+  .cta-band__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  @media (min-width: 768px) {
+    .cta-band {
+      padding-block: var(--section-space-wide);
+    }
+  }
+
+  @media (min-width: 900px) {
+    .cta-band__grid {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: var(--space-10);
+    }
+  }
+
+  @media (max-width: 767px) {
+    .cta-band__actions .button,
+    .live__aside .button {
+      width: 100%;
+    }
+  }
+</style>

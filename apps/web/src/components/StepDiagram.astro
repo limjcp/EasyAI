@@ -1,0 +1,97 @@
+---
+export interface Step {
+  title: string;
+  detail: string;
+}
+
+export interface Props {
+  steps: Step[];
+  ariaLabel: string;
+}
+
+const { steps, ariaLabel } = Astro.props;
+---
+
+<ol class="step-diagram" aria-label={ariaLabel}>
+  {
+    steps.map((step, index) => (
+      <li class="step-diagram__step">
+        <span class="step-diagram__number" aria-hidden="true">
+          {String(index + 1).padStart(2, '0')}
+        </span>
+        <div class="step-diagram__body">
+          <h3 class="step-diagram__title">{step.title}</h3>
+          <p class="step-diagram__detail">{step.detail}</p>
+        </div>
+      </li>
+    ))
+  }
+</ol>
+
+<style>
+  .step-diagram {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    border-top: var(--border-width) solid var(--line-strong);
+    list-style: none;
+  }
+
+  .step-diagram__step {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: var(--space-3);
+    padding-block: var(--space-5);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .step-diagram__number {
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: var(--tracking-label);
+  }
+
+  .step-diagram__title {
+    font-size: var(--text-h4);
+    line-height: var(--leading-h4);
+  }
+
+  .step-diagram__detail {
+    max-width: 46ch;
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 1024px) {
+    .step-diagram {
+      grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+      border-top: 0;
+    }
+
+    .step-diagram__step {
+      display: block;
+      padding: var(--space-5) var(--space-5) 0 0;
+      border-top: var(--border-width) solid var(--line-strong);
+      border-bottom: 0;
+    }
+
+    .step-diagram__step + .step-diagram__step {
+      padding-left: var(--space-5);
+      border-left: var(--border-width) solid var(--line);
+    }
+
+    .step-diagram__number {
+      display: block;
+      margin-bottom: var(--space-4);
+    }
+
+    .step-diagram__detail {
+      max-width: 34ch;
+    }
+  }
+</style>

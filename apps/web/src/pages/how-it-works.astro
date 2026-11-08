@@ -1,0 +1,889 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import RequestPathDiagram from '../components/RequestPathDiagram.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+import StepDiagram from '../components/StepDiagram.astro';
+
+const contributeSteps = [
+  {
+    title: 'Check',
+    detail:
+      'Run the local check in your browser. It reads your graphics adapter or CPU, memory estimate, OS, and browser.',
+  },
+  {
+    title: 'Get an invite',
+    detail:
+      'Access is invite-only. If the hardware fits, you receive an invite and a one-time enrollment token by email.',
+  },
+  {
+    title: 'Install',
+    detail:
+      'Install the Windows worker app, enroll with the token, and confirm the model and backend it will serve.',
+  },
+  {
+    title: 'Set limits',
+    detail:
+      'Choose CPU, GPU, RAM, network, and schedule limits, including an idle-only option. The worker enforces them locally.',
+  },
+  {
+    title: 'Go online',
+    detail:
+      'The worker registers its model and sends heartbeats. It accepts jobs only while every limit allows it.',
+  },
+];
+
+const apiSteps = [
+  {
+    title: 'Request access',
+    detail:
+      'Access is invite-only while the network grows. Request a key; it arrives when a slot opens.',
+  },
+  {
+    title: 'Send a request',
+    detail:
+      'POST /v1/chat/completions with an OpenAI-compatible body. The live model key is lfm3.',
+  },
+  {
+    title: 'Route',
+    detail:
+      'The scheduler filters candidates by model, heartbeat freshness, VRAM and RAM margin, and network limits.',
+  },
+  {
+    title: 'Stream and account',
+    detail:
+      'Tokens stream back as server-sent events until [DONE]. Usage is accounted per request.',
+  },
+];
+
+const schedulerFilters = [
+  {
+    title: 'Fresh heartbeat',
+    detail:
+      'A worker reports on a fixed interval. A snapshot older than the freshness window is not eligible for new work.',
+  },
+  {
+    title: 'Declared model and backend',
+    detail:
+      'The worker declares the model revision and backend it has ready. A request for a different model is not placed there.',
+  },
+  {
+    title: 'VRAM and RAM safety margin',
+    detail:
+      'Placement keeps headroom so the model and context do not push the machine into swap or an out-of-memory stop.',
+  },
+  {
+    title: 'Network limits',
+    detail:
+      'Worker network limits and schedule windows are checked before a job is assigned.',
+  },
+];
+
+const dropTimeline = [
+  {
+    label: 'Heartbeat',
+    title: 'The heartbeat goes stale',
+    detail:
+      'The worker misses its report window and becomes ineligible for new placements.',
+  },
+  {
+    label: 'Lease',
+    title: 'The lease still holds',
+    detail:
+      'The in-flight request keeps its lease while the scheduler checks whether the worker is still responding.',
+  },
+  {
+    label: 'Replan',
+    title: 'Bounded retry',
+    detail:
+      'If the lease fails, the scheduler retries on other eligible workers, with at most two attempts.',
+  },
+  {
+    label: 'Outcome',
+    title: 'Clean failure',
+    detail:
+      'If no attempt succeeds, the request fails with an error. A partial stream is never presented as complete.',
+  },
+];
+
+const currentLimits = [
+  {
+    title: 'Windows only',
+    detail:
+      'The worker app runs on Windows 10/11 64-bit. macOS and Linux workers are not supported.',
+  },
+  {
+    title: 'LFM3 only',
+    detail:
+      'LFM3-1.7B is the only model supported by the current worker build. Qwen3 models are planned, not callable.',
+  },
+  {
+    title: 'Invite-only access',
+    detail:
+      'There is no public signup. API keys and contributor invites are reviewed manually.',
+  },
+  {
+    title: 'No phones',
+    detail: 'Phones and tablets cannot contribute capacity, and there is no mobile app.',
+  },
+  {
+    title: 'Pipeline parallelism in progress',
+    detail:
+      'A request runs on one worker. Pipeline parallelism across machines is in progress and not available.',
+  },
+  {
+    title: 'Credits not live',
+    detail:
+      'Contributor credits are not live yet. Terms are set per invite while the network grows.',
+  },
+];
+
+const curlExample = String.raw`curl https://<your-domain>/v1/chat/completions \
+  -H "Authorization: Bearer $EASYAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "lfm3",
+    "messages": [
+      { "role": "user", "content": "Summarize the lease rules." }
+    ],
+    "stream": true
+  }'`;
+
+const pythonExample = `import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://<your-domain>/v1",
+    api_key=os.environ["EASYAI_API_KEY"],
+)
+
+stream = client.chat.completions.create(
+    model="lfm3",
+    messages=[{"role": "user", "content": "Summarize the lease rules."}],
+    stream=True,
+)
+for chunk in stream:
+    print(chunk.choices[0].delta.content or "", end="")`;
+
+const codeTabs = [
+  { id: 'curl', label: 'cURL', language: 'bash', code: curlExample },
+  { id: 'python', label: 'Python', language: 'python', code: pythonExample },
+];
+---
+
+<BaseLayout
+  title="How a request moves"
+  description="Follow an EasyAI request from the gateway to a worker PC, and see what it takes to contribute spare capacity to the network."
+  canonicalPath="/how-it-works"
+>
+  <section class="intro" aria-labelledby="how-title">
+    <div class="container intro__grid">
+      <div class="intro__copy">
+        <p class="eyebrow">How it works</p>
+        <h1 id="how-title">How a request moves</h1>
+        <p class="lede">
+          Two paths share one scheduler: one sends a request, the other supplies the machine
+          that runs it. Access is invite-only for both.
+        </p>
+        <p class="intro__definition">
+          <strong>Inference</strong> is the work of turning a prompt into output one token at a
+          time. A <strong>worker</strong> is a contributor’s PC running the worker app and a local
+          model backend. The <strong>scheduler</strong> matches each request to a worker that has
+          the model loaded, enough capacity, and a fresh heartbeat.
+        </p>
+      </div>
+
+      <aside class="intro__aside" aria-label="Access">
+        <SectionLabel label="Invite-only" />
+        <p>
+          Contributor invites and API keys are reviewed manually. There is no public signup,
+          key creation, or installer download.
+        </p>
+        <a class="button button--secondary" href="/contribute#invite">Request access</a>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section flows" aria-labelledby="flows-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Two paths" />
+          <h2 id="flows-title">Two paths through the same scheduler.</h2>
+        </div>
+        <p class="lede">
+          Contribute capacity, or call the API. The same placement rules apply either way.
+        </p>
+      </div>
+
+      <div class="flow-tabs" data-flow-tabs>
+        <div class="flow-tabs__list" role="tablist" aria-label="Choose a path">
+          <button
+            class="flow-tabs__tab"
+            type="button"
+            role="tab"
+            id="flow-tab-contribute"
+            aria-controls="flow-panel-contribute"
+            aria-selected="true"
+            tabindex="0"
+            data-flow-tab="contribute"
+          >
+            Contribute capacity
+          </button>
+          <button
+            class="flow-tabs__tab"
+            type="button"
+            role="tab"
+            id="flow-tab-api"
+            aria-controls="flow-panel-api"
+            aria-selected="false"
+            tabindex="-1"
+            data-flow-tab="api"
+          >
+            Call the API
+          </button>
+        </div>
+
+        <p class="flow-tabs__bridge">Both paths meet at the scheduler.</p>
+
+        <div
+          class="flow-panel"
+          id="flow-panel-contribute"
+          role="tabpanel"
+          aria-labelledby="flow-tab-contribute"
+          data-flow-panel="contribute"
+        >
+          <StepDiagram steps={contributeSteps} ariaLabel="Contributor flow: check, get an invite, install, set limits, go online" />
+
+          <aside class="gate" aria-label="The invite gate">
+            <p class="gate__label">The invite gate</p>
+            <p>
+              The Windows installer is not publicly linked in v1. Invited contributors receive it,
+              plus a one-time enrollment token, by email. The installer is not code-signed yet.
+            </p>
+          </aside>
+
+          <p class="flow-panel__actions">
+            <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
+            <a class="button button--quiet" href="/contribute#requirements">See the requirements</a>
+          </p>
+        </div>
+
+        <div
+          class="flow-panel"
+          id="flow-panel-api"
+          role="tabpanel"
+          aria-labelledby="flow-tab-api"
+          data-flow-panel="api"
+          hidden
+        >
+          <StepDiagram steps={apiSteps} ariaLabel="API flow: request access, send a request, route, stream and account" />
+
+          <div class="api-flow__path">
+            <RequestPathDiagram active />
+          </div>
+
+          <div class="api-flow__code">
+            <CodeBlock tabs={codeTabs} title="Request examples" id="how-it-works-api" />
+          </div>
+
+          <p class="flow-panel__actions">
+            <a class="button button--primary" href="/contribute#invite">Request access</a>
+            <a class="button button--quiet" href="/docs/quickstart">Read the quickstart</a>
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section scheduler" id="scheduler" aria-labelledby="scheduler-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Placement" />
+          <h2 id="scheduler-title">What the scheduler sees</h2>
+        </div>
+        <p class="lede">
+          Every placement is a filter, not a guess. A worker stays eligible only while all four
+          checks pass.
+        </p>
+      </div>
+
+      <div class="filter-grid">
+        {
+          schedulerFilters.map((filter, index) => (
+            <article class="filter">
+              <span class="filter__number" aria-hidden="true">
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              <h3>{filter.title}</h3>
+              <p>{filter.detail}</p>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="section drops" aria-labelledby="drops-title">
+    <div class="container drops__grid">
+      <div class="drops__copy">
+        <SectionLabel label="Failure handling" />
+        <h2 id="drops-title">When a worker drops</h2>
+        <p class="lede">
+          A dropped worker is treated as a failed placement, not a failed request, until the
+          bounded retry gives up.
+        </p>
+      </div>
+
+      <ol class="timeline">
+        {
+          dropTimeline.map((item, index) => (
+            <li class="timeline__item">
+              <span class="timeline__marker" aria-hidden="true">
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              <div class="timeline__body">
+                <p class="timeline__label">{item.label}</p>
+                <h3>{item.title}</h3>
+                <p>{item.detail}</p>
+              </div>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </section>
+
+  <section class="section limits" aria-labelledby="limits-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Current limits" />
+          <h2 id="limits-title">What the network can’t do yet</h2>
+        </div>
+        <p class="lede">
+          The network is small and deliberately limited. These are current constraints, not
+          future promises.
+        </p>
+      </div>
+
+      <div class="limits__grid">
+        {
+          currentLimits.map((limit) => (
+            <article class="limit">
+              <h3>{limit.title}</h3>
+              <p>{limit.detail}</p>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="cta-band" aria-labelledby="cta-title">
+    <div class="container cta-band__grid">
+      <div>
+        <SectionLabel label="Next step" />
+        <h2 id="cta-title">Start with the path that fits.</h2>
+        <p class="lede">
+          Check what your PC can host, or request API access and we will email a key when a slot
+          opens.
+        </p>
+      </div>
+      <div class="cta-band__actions">
+        <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
+        <a class="button button--secondary" href="/contribute#invite">Request access</a>
+        <a class="button button--quiet" href="/docs/quickstart">Read the quickstart</a>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const root = document.querySelector<HTMLElement>('[data-flow-tabs]');
+
+    if (root) {
+      const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-flow-tab]'));
+      const panels = Array.from(root.querySelectorAll<HTMLElement>('[data-flow-panel]'));
+
+      const select = (index: number, moveFocus = false, writeHash = false): void => {
+        tabs.forEach((tab, tabIndex) => {
+          const isSelected = tabIndex === index;
+          tab.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+          tab.tabIndex = isSelected ? 0 : -1;
+        });
+
+        panels.forEach((panel, panelIndex) => {
+          panel.hidden = panelIndex !== index;
+        });
+
+        if (moveFocus) tabs[index]?.focus();
+
+        if (writeHash) {
+          const id = tabs[index]?.dataset.flowTab;
+          if (id) window.history.replaceState(null, '', `#${id}`);
+        }
+      };
+
+      tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => select(index, false, true));
+
+        tab.addEventListener('keydown', (event) => {
+          let next = index;
+
+          if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+          else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+          else if (event.key === 'Home') next = 0;
+          else if (event.key === 'End') next = tabs.length - 1;
+          else return;
+
+          event.preventDefault();
+          select(next, true, true);
+        });
+      });
+
+      const requested = window.location.hash.replace('#', '');
+      const initial = tabs.findIndex((tab) => tab.dataset.flowTab === requested);
+      if (initial >= 0) select(initial);
+    }
+  </script>
+</BaseLayout>
+
+<style>
+  /* Intro */
+  .intro {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding-block: var(--space-10) var(--space-9);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .intro::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    pointer-events: none;
+  }
+
+  .intro__grid {
+    display: grid;
+    gap: var(--space-8);
+  }
+
+  .intro__copy {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-5);
+  }
+
+  .intro__copy .eyebrow {
+    margin-bottom: 0;
+  }
+
+  .intro h1 {
+    max-width: 16ch;
+  }
+
+  .intro__definition {
+    max-width: 68ch;
+    padding-top: var(--space-5);
+    border-top: var(--border-width) solid var(--line-strong);
+    color: var(--muted);
+  }
+
+  .intro__definition strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .intro__aside {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border: var(--border-width) dashed var(--line-strong);
+    border-radius: var(--radius-panel);
+    background: var(--surface-sunken);
+  }
+
+  .intro__aside p {
+    color: var(--muted);
+  }
+
+  @media (min-width: 768px) {
+    .intro {
+      padding-block: var(--space-12) var(--space-10);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .intro__grid {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      align-items: center;
+      gap: var(--space-10);
+    }
+  }
+
+  /* Shared section headers */
+  .section-head {
+    display: grid;
+    gap: var(--space-4);
+    margin-bottom: var(--space-8);
+  }
+
+  .section-head h2 {
+    max-width: 24ch;
+  }
+
+  .section-head .lede {
+    max-width: 52ch;
+  }
+
+  @media (min-width: 900px) {
+    .section-head {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      align-items: end;
+      gap: var(--space-9);
+      margin-bottom: var(--space-10);
+    }
+  }
+
+  /* Tabs */
+  .flows {
+    background: var(--surface);
+  }
+
+  .flow-tabs__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: var(--space-1);
+    border-bottom: var(--border-width) solid var(--line-strong);
+  }
+
+  .flow-tabs__tab {
+    min-height: 48px;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+  }
+
+  .flow-tabs__tab:hover {
+    color: var(--ink);
+  }
+
+  .flow-tabs__tab[aria-selected='true'] {
+    border-bottom-color: var(--accent);
+    background: var(--surface-sunken);
+    color: var(--ink);
+  }
+
+  .flow-tabs__bridge {
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .flow-panel {
+    margin-top: var(--space-7);
+  }
+
+  .flow-panel__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
+    margin-top: var(--space-7);
+  }
+
+  .gate {
+    display: grid;
+    gap: var(--space-2);
+    max-width: 68ch;
+    margin-top: var(--space-7);
+    padding: var(--space-5);
+    border: var(--border-width) dashed var(--line-strong);
+    border-radius: var(--radius-card);
+    background: var(--surface-sunken);
+  }
+
+  .gate__label {
+    color: var(--warn-ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .gate p:last-child {
+    color: var(--muted);
+  }
+
+  .api-flow__path {
+    max-width: 720px;
+    margin-top: var(--space-7);
+  }
+
+  .api-flow__code {
+    max-width: 720px;
+    margin-top: var(--space-5);
+  }
+
+  /* Scheduler filters */
+  .scheduler {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--surface-sunken);
+  }
+
+  .filter-grid {
+    display: grid;
+    gap: var(--space-6);
+  }
+
+  .filter {
+    padding-top: var(--space-5);
+    border-top: var(--border-width) solid var(--line-strong);
+  }
+
+  .filter__number {
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+  }
+
+  .filter h3 {
+    margin-top: var(--space-3);
+    font-size: var(--text-h4);
+  }
+
+  .filter p {
+    max-width: 38ch;
+    margin-top: var(--space-3);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 640px) {
+    .filter-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .filter-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: var(--space-8);
+    }
+  }
+
+  /* Worker drop timeline */
+  .drops__grid {
+    display: grid;
+    gap: var(--space-8);
+  }
+
+  .drops__copy {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+  }
+
+  .drops__copy h2 {
+    max-width: 20ch;
+  }
+
+  .timeline {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .timeline__item {
+    position: relative;
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: var(--space-3);
+    padding-bottom: var(--space-6);
+  }
+
+  .timeline__item::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 0;
+    left: 10px;
+    width: 1px;
+    background: var(--line-strong);
+  }
+
+  .timeline__item:last-child {
+    padding-bottom: 0;
+  }
+
+  .timeline__item:last-child::before {
+    display: none;
+  }
+
+  .timeline__marker {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 21px;
+    height: 21px;
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: 50%;
+    background: var(--canvas);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 8px;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  .timeline__label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .timeline__body h3 {
+    margin-top: var(--space-1);
+    font-size: var(--text-h4);
+  }
+
+  .timeline__body p:last-child {
+    max-width: 52ch;
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 900px) {
+    .drops__grid {
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+      gap: var(--space-10);
+    }
+  }
+
+  /* Current limits */
+  .limits {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--surface-sunken);
+  }
+
+  .limits__grid {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .limit {
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .limit h3 {
+    font-size: var(--text-h4);
+  }
+
+  .limit p {
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 768px) {
+    .limits__grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .limits__grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-6);
+    }
+  }
+
+  /* CTA band */
+  .cta-band {
+    padding-block: var(--section-space);
+    border-top: var(--border-width) solid var(--line);
+    background: var(--accent-soft);
+  }
+
+  .cta-band__grid {
+    display: grid;
+    gap: var(--space-7);
+    align-items: center;
+  }
+
+  .cta-band h2 {
+    max-width: 20ch;
+  }
+
+  .cta-band .lede {
+    max-width: 52ch;
+    margin-top: var(--space-4);
+    color: var(--ink);
+  }
+
+  .cta-band__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  @media (min-width: 768px) {
+    .cta-band {
+      padding-block: var(--section-space-wide);
+    }
+  }
+
+  @media (min-width: 900px) {
+    .cta-band__grid {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: var(--space-10);
+    }
+  }
+
+  @media (max-width: 767px) {
+    .flow-panel__actions .button,
+    .cta-band__actions .button {
+      width: 100%;
+    }
+  }
+</style>
