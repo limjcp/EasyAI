@@ -24,3 +24,62 @@ test('status failure shows a dash and delayed label', async ({ page }) => {
   await expect(page.getByText('Data delayed')).toBeVisible();
   await expect(page.getByText('—').first()).toBeVisible();
 });
+
+test('status transitions are announced without announcing the ticker', async ({ page }) => {
+  await page.route('**/v1/public/status', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      status: 'degraded', generatedAt: new Date().toISOString(), staleAfterSeconds: 30,
+      workers: { active: 0, total: 0 }, models: [], jobs24h: 0, tokens24h: 0,
+      components: { gateway: 'operational', scheduler: 'operational', workerNetwork: 'degraded' }
+    })
+  }));
+  await page.goto('/');
+
+  const announcer = page.locator('[data-status-announcer]');
+  await expect(announcer).toHaveText('Network degraded');
+
+  await page.waitForTimeout(1200);
+  await expect(announcer).toHaveText('Network degraded');
+
+  await page.unroute('**/v1/public/status');
+  await page.route('**/v1/public/status', route => route.fulfill({ status: 503, body: '{}' }));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(announcer).toHaveText('Network data is delayed');
+
+  await page.unroute('**/v1/public/status');
+  await page.route('**/v1/public/status', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      status: 'operational', generatedAt: new Date().toISOString(), staleAfterSeconds: 30,
+      workers: { active: 1, total: 1 }, models: [
+        { key: 'lfm3', revision: 'r1', status: 'active', activeWorkers: 1, p50TtftMs: 840 }
+      ], jobs24h: 1, tokens24h: 10,
+      components: { gateway: 'operational', scheduler: 'operational', workerNetwork: 'operational' }
+    })
+  }));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(announcer).toHaveText('Network live');
+});
+
+test('spec-valid optional model and token fields do not cause a delayed state', async ({ page }) => {
+  await page.route('**/v1/public/status', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      status: 'operational', generatedAt: new Date().toISOString(), staleAfterSeconds: 30,
+      workers: { active: 2, total: 3 }, models: [
+        { key: 'lfm3', revision: 'r1', status: 'active', activeWorkers: 2 }
+      ], jobs24h: 10, tokens24h: null,
+      components: { gateway: 'operational', scheduler: 'operational', workerNetwork: 'operational' }
+    })
+  }));
+  await page.goto('/');
+
+  await expect(page.getByText('LIVE · updated')).toBeVisible();
+  await expect(page.getByText('Data delayed')).toHaveCount(0);
+  await expect(page.locator('[data-status-value="p50"]')).toHaveText(['—', '—']);
+  await expect(page.locator('[data-status-value="workers.active"]')).toHaveText(['2', '2']);
+});

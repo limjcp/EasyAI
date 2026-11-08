@@ -20,6 +20,8 @@ const { class: className } = Astro.props;
     </p>
   </div>
 
+  <p class="visually-hidden" role="status" aria-live="polite" data-status-announcer></p>
+
   <ol class="network-panel__path" aria-label="Request path">
     <li class="network-panel__node" data-status-component="client" data-state="unknown">
       <span class="network-panel__dot" aria-hidden="true"></span>

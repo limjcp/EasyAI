@@ -7,7 +7,7 @@ export interface PublicStatusModel {
   revision: string;
   status: string;
   activeWorkers: number;
-  p50TtftMs: number | null;
+  p50TtftMs?: number | null;
 }
 
 export interface PublicStatus {
@@ -20,7 +20,7 @@ export interface PublicStatus {
   };
   models: PublicStatusModel[];
   jobs24h: number;
-  tokens24h: number;
+  tokens24h: number | null;
   components: {
     gateway: PublicComponentStatus;
     scheduler: PublicComponentStatus;
@@ -45,7 +45,9 @@ function isModel(value: unknown): value is PublicStatusModel {
     typeof value.revision === 'string' &&
     typeof value.status === 'string' &&
     typeof value.activeWorkers === 'number' &&
-    (typeof value.p50TtftMs === 'number' || value.p50TtftMs === null)
+    (value.p50TtftMs === undefined ||
+      typeof value.p50TtftMs === 'number' ||
+      value.p50TtftMs === null)
   );
 }
 
@@ -64,7 +66,7 @@ function isPublicStatus(value: unknown): value is PublicStatus {
     Array.isArray(models) &&
     models.every(isModel) &&
     typeof value.jobs24h === 'number' &&
-    typeof value.tokens24h === 'number' &&
+    (value.tokens24h === null || typeof value.tokens24h === 'number') &&
     isRecord(components) &&
     isStatusLevel(components.gateway) &&
     isStatusLevel(components.scheduler) &&

@@ -79,6 +79,8 @@ export function startStatusPolling(root: HTMLElement): () => void {
   let renderGeneration = 0;
 
   const header = root.querySelector<HTMLElement>('[data-status-header]');
+  const announcer = root.querySelector<HTMLElement>('[data-status-announcer]');
+  let lastAnnouncement = '';
 
   const surfaces = (): HTMLElement[] => [
     root,
@@ -95,6 +97,12 @@ export function startStatusPolling(root: HTMLElement): () => void {
 
   const setHeader = (text: string): void => {
     if (header) header.textContent = text;
+  };
+
+  const announce = (message: string): void => {
+    if (!announcer || message === lastAnnouncement) return;
+    lastAnnouncement = message;
+    announcer.textContent = message;
   };
 
   const updateAge = (): void => {
@@ -193,6 +201,7 @@ export function startStatusPolling(root: HTMLElement): () => void {
       stopTicker();
       setSurfaces('unknown', true);
       setHeader('Status unavailable');
+      announce('Network status is unavailable');
       clearValues();
       renderComponents(null);
       return;
@@ -203,6 +212,7 @@ export function startStatusPolling(root: HTMLElement): () => void {
     setSurfaces(status.status, status.status !== 'operational');
     renderValues(status);
     renderComponents(status);
+    announce(status.status === 'operational' ? 'Network live' : 'Network degraded');
     startTicker();
   };
 
@@ -212,6 +222,7 @@ export function startStatusPolling(root: HTMLElement): () => void {
     stopTicker();
     setSurfaces('unknown', true);
     setHeader('Data delayed');
+    announce('Network data is delayed');
     clearValues();
     renderComponents(null);
   };
