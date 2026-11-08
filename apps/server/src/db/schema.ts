@@ -13,6 +13,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
 /**
@@ -222,6 +223,15 @@ export const inferenceJobs = pgTable(
       .references(() => models.id),
     status: text('status').notNull().default('QUEUED'),
     priority: integer('priority').notNull().default(0),
+    /**
+     * Discriminates user-submitted work from shadow jobs created by sampled
+     * re-execution (Slice C). Existing rows remain 'user'.
+     */
+    purpose: text('purpose').notNull().default('user'),
+    verificationOfJobId: uuid('verification_of_job_id').references(
+      (): AnyPgColumn => inferenceJobs.id,
+      { onDelete: 'cascade' },
+    ),
     maxInputTokens: integer('max_input_tokens'),
     maxOutputTokens: integer('max_output_tokens'),
     deadlineAt: tz('deadline_at'),
@@ -240,6 +250,10 @@ export const inferenceJobs = pgTable(
     statusCheck: check(
       'inference_jobs_status_check',
       sql`${table.status} in ('QUEUED', 'PLANNING', 'RESERVING', 'PREPARING', 'RUNNING', 'COMPLETED', 'RECOVERING', 'REPLANNING', 'FAILED', 'CANCELLED', 'EXPIRED', 'PENDING', 'RESERVED', 'ASSIGNED', 'READY', 'STREAMING')`,
+    ),
+    purposeCheck: check(
+      'inference_jobs_purpose_check',
+      sql`${table.purpose} in ('user', 'verification')`,
     ),
   }),
 );
@@ -309,6 +323,49 @@ export const jobMetrics = pgTable(
   }),
 );
 
+export const verificationJobs = pgTable(
+  'verification_jobs',
+  {
+    id: uuid('id').primaryKey(),
+    sourceJobId: uuid('source_job_id')
+      .notNull()
+      .references(() => inferenceJobs.id, { onDelete: 'cascade' }),
+    shadowJobId: uuid('shadow_job_id').references(() => inferenceJobs.id, {
+      onDelete: 'set null',
+    }),
+    sourceAssignmentId: uuid('source_assignment_id').references(
+      () => jobAssignments.id,
+      { onDelete: 'set null' },
+    ),
+    workerId: uuid('worker_id')
+      .notNull()
+      .references(() => workers.id, { onDelete: 'cascade' }),
+    verdict: text('verdict').notNull().default('PENDING'),
+    reason: text('reason'),
+    agreement: doublePrecision('agreement'),
+    tokenCountRatio: doublePrecision('token_count_ratio'),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    completedAt: tz('completed_at'),
+  },
+  (table) => ({
+    sourceJobUnique: uniqueIndex('verification_jobs_source_job_id_key').on(
+      table.sourceJobId,
+    ),
+    verdictCreatedIdx: index('verification_jobs_verdict_created_idx').on(
+      table.verdict,
+      table.createdAt,
+    ),
+    workerCompletedIdx: index('verification_jobs_worker_completed_idx').on(
+      table.workerId,
+      table.completedAt,
+    ),
+    verdictCheck: check(
+      'verification_jobs_verdict_check',
+      sql`${table.verdict} in ('PENDING', 'MATCH', 'MISMATCH', 'INCONCLUSIVE')`,
+    ),
+  }),
+);
+
 export const creditAccounts = pgTable(
   'credit_accounts',
   {
@@ -359,7 +416,7 @@ export const creditTransactions = pgTable(
 export const workerReputation = pgTable('worker_reputation', {
   workerId: uuid('worker_id')
     .primaryKey()
-    .references(() => workers.id),
+    .references(() => workers.id, { onDelete: 'cascade' }),
   successfulJobs: bigint('successful_jobs', { mode: 'number' })
     .notNull()
     .default(0),
@@ -370,5 +427,14 @@ export const workerReputation = pgTable('worker_reputation', {
   rollingUptimeSeconds: bigint('rolling_uptime_seconds', { mode: 'number' })
     .notNull()
     .default(0),
+  verificationMatches: bigint('verification_matches', { mode: 'number' })
+    .notNull()
+    .default(0),
+  verificationMismatches: bigint('verification_mismatches', { mode: 'number' })
+    .notNull()
+    .default(0),
+  quarantinedAt: tz('quarantined_at'),
+  quarantineReason: text('quarantine_reason'),
+  lastVerifiedAt: tz('last_verified_at'),
   updatedAt: tz('updated_at').notNull().defaultNow(),
 });
