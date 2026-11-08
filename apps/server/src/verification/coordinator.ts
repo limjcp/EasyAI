@@ -12,7 +12,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
   executionPlans,
@@ -153,25 +153,88 @@ async function shadowJobRowExists(shadowJobId: string): Promise<boolean> {
 }
 
 /**
- * Best-effort durable row for the verdict coordinator. It is inserted outside
- * the main catch so a logging failure cannot undo it; an insert failure is
- * ignored because the shadow job is already dispatched.
+ * True when this source job already has a durable verification row. Checked
+ * before minting a shadow so a duplicate completion hook cannot dispatch a
+ * second shadow (the unique index is the authoritative guard for races).
  */
-async function insertVerificationJob(
+async function verificationJobExists(sourceJobId: string): Promise<boolean> {
+  try {
+    const [row] = await db
+      .select({ id: verificationJobs.id })
+      .from(verificationJobs)
+      .where(eq(verificationJobs.sourceJobId, sourceJobId))
+      .limit(1);
+    return row !== undefined;
+  } catch {
+    // Treat an unreadable claim table as "no row"; the insert below still
+    // fails closed on the unique index.
+    return false;
+  }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  const direct = (error as { code?: unknown } | null)?.code;
+  const cause = (error as { cause?: { code?: unknown } | null } | null)?.cause
+    ?.code;
+  return direct === '23505' || cause === '23505';
+}
+
+type ClaimOutcome = 'inserted' | 'duplicate' | 'error';
+
+/**
+ * Claims the one verification row for this source job *before* dispatch. The
+ * unique `source_job_id` index makes a duplicate completion hook harmless:
+ * the loser never submits a shadow. A failed claim other than a uniqueness
+ * conflict also fails closed (no unmanaged shadow is dispatched).
+ */
+async function claimVerificationJob(
   sourceJobId: string,
   candidate: VerificationCandidate,
-): Promise<void> {
+): Promise<ClaimOutcome> {
   try {
+    // `shadow_job_id` is attached after dispatch: the inference row does not
+    // exist yet, and the FK only allows null or a real job.
     await db.insert(verificationJobs).values({
       id: randomUUID(),
       sourceJobId,
-      shadowJobId: candidate.shadowJobId,
       sourceAssignmentId: candidate.sourceAssignmentId,
       workerId: candidate.workerId,
       verdict: 'PENDING',
     });
+    return 'inserted';
+  } catch (error) {
+    return isUniqueViolation(error) ? 'duplicate' : 'error';
+  }
+}
+
+/** Links the claimed row to the dispatched shadow job (best effort). */
+async function attachShadowJob(
+  sourceJobId: string,
+  shadowJobId: string,
+): Promise<void> {
+  try {
+    await db
+      .update(verificationJobs)
+      .set({ shadowJobId })
+      .where(
+        and(
+          eq(verificationJobs.sourceJobId, sourceJobId),
+          isNull(verificationJobs.shadowJobId),
+        ),
+      );
   } catch {
-    // Best effort: the chat path must never see verification failures.
+    // The in-memory id still drives the verdict; the column is diagnostic.
+  }
+}
+
+/** Rolls the claim back when the shadow row was never created (pre-insert failure). */
+async function removeVerificationJob(sourceJobId: string): Promise<void> {
+  try {
+    await db
+      .delete(verificationJobs)
+      .where(eq(verificationJobs.sourceJobId, sourceJobId));
+  } catch {
+    // Best effort: a leftover PENDING row is harmless and documented.
   }
 }
 
@@ -242,20 +305,20 @@ async function readShadowOutput(shadowJobId: string): Promise<string> {
     return '';
   }
 
-  return entries
-    .filter(
-      (entry) =>
-        typeof entry.fields.token === 'string' &&
-        entry.fields.token !== STREAM_EOF,
-    )
+  const ordered = entries
+    .filter((entry) => typeof entry.fields.token === 'string')
     .map((entry) => ({
       index: Number(entry.fields.index),
       token: entry.fields.token,
     }))
     .filter((entry) => Number.isFinite(entry.index))
-    .sort((left, right) => left.index - right.index)
-    .map((entry) => entry.token)
-    .join(' ');
+    .sort((left, right) => left.index - right.index);
+
+  // Like StreamTokenExecutor, stop at the first EOF sentinel: anything a
+  // broken worker appended afterwards must never enter the comparison.
+  const end = ordered.findIndex((entry) => entry.token === STREAM_EOF);
+  const tokens = end === -1 ? ordered : ordered.slice(0, end);
+  return tokens.map((entry) => entry.token).join(' ');
 }
 
 /**
@@ -308,7 +371,7 @@ async function deleteVerificationState(
   }
 }
 
-interface ResolveVerificationInput {
+export interface ResolveVerificationInput {
   sourceJobId: string;
   sourceOutput: string;
   sourceWorkerId: string;
@@ -321,14 +384,18 @@ interface ResolveVerificationInput {
  * Wait for the shadow job to reach a terminal state, compute the verdict, and
  * persist it. This function never throws: the caller only needs to await it so
  * test drains observe completion.
+ *
+ * Exported for the verdict/race regression test, which seeds a shadow and then
+ * invokes the resolver exactly as the completion hook would.
  */
-async function resolveVerification(
+export async function resolveVerification(
   input: ResolveVerificationInput,
 ): Promise<void> {
   let verdict: Verdict = 'INCONCLUSIVE';
   let reason: string | undefined = 'NO_WORKER';
   let agreement: number | undefined;
   let tokenCountRatio: number | undefined;
+  let shadowCompleted = false;
 
   try {
     const initial =
@@ -356,6 +423,7 @@ async function resolveVerification(
       if (terminal === null) {
         reason = 'TIMEOUT';
       } else if (terminal.status === 'COMPLETED') {
+        shadowCompleted = true;
         try {
           if (!(await sourceBackendIsDeterministic(input.sourceWorkerId))) {
             reason = 'NON_DETERMINISTIC_BACKEND';
@@ -381,19 +449,30 @@ async function resolveVerification(
     reason = 'INTERNAL';
   }
 
+  let recorded = false;
   try {
-    await recordVerdict({
+    recorded = await recordVerdict({
       sourceJobId: input.sourceJobId,
       verdict,
       ...(reason === undefined ? {} : { reason }),
       ...(agreement === undefined ? {} : { agreement }),
       ...(tokenCountRatio === undefined ? {} : { tokenCountRatio }),
+      // R-C1-4: a completed shadow earns compute for the worker that ran it,
+      // on every verdict (MATCH, MISMATCH or INCONCLUSIVE).
+      ...(shadowCompleted && input.shadowJobId !== null
+        ? { shadowJobId: input.shadowJobId }
+        : {}),
     });
   } catch {
     // A verdict write failure must never escape the detached hook.
+    recorded = false;
   }
 
-  await deleteVerificationState(input.sourceJobId, input.shadowJobId);
+  // A duplicate delivery records nothing and must not repeat cleanup for a row
+  // another delivery already completed.
+  if (recorded) {
+    await deleteVerificationState(input.sourceJobId, input.shadowJobId);
+  }
 }
 
 /**
@@ -403,11 +482,18 @@ async function resolveVerification(
 async function runVerification(args: JobCompletedArgs): Promise<void> {
   let candidate: VerificationCandidate | null = null;
   let submitted: SubmittedJob | null = null;
+  let claimed = false;
   try {
     if (!isSampled(args.jobId, verificationSampleRate())) {
       return;
     }
     if (estimateTokens(args.output) < MIN_VERIFICATION_OUTPUT_TOKENS) {
+      return;
+    }
+
+    // A duplicate completion hook is harmless: the existing row means this
+    // source job was already sampled and must never get a second shadow.
+    if (await verificationJobExists(args.jobId)) {
       return;
     }
 
@@ -475,6 +561,19 @@ async function runVerification(args: JobCompletedArgs): Promise<void> {
       workerId: assignment.workerId,
     };
 
+    // Claim before dispatch. The unique source_job_id index serialises
+    // concurrent completion hooks: the loser never submits a shadow.
+    const claim = await claimVerificationJob(args.jobId, candidate);
+    if (claim !== 'inserted') {
+      await deleteVerificationState(args.jobId, shadowJobId);
+      if (claim === 'error') {
+        logVerificationFailure(args.jobId);
+      }
+      candidate = null;
+      return;
+    }
+    claimed = true;
+
     try {
       submitted = await submitPreparedJob({
         jobId: shadowJobId,
@@ -489,12 +588,19 @@ async function runVerification(args: JobCompletedArgs): Promise<void> {
         ...(requireBackend === undefined ? {} : { requireBackend }),
         ...(requireLlamacppBuild === undefined ? {} : { requireLlamacppBuild }),
       });
+      await attachShadowJob(args.jobId, shadowJobId);
     } catch (error) {
       // R-C1-10: `submitPreparedJob` inserts the shadow row before dispatch, so
-      // a dispatch failure (for example NO_CAPACITY) still gets a durable
-      // PENDING row. A pre-insert failure leaves nothing to record.
-      if (!(await shadowJobRowExists(shadowJobId))) {
+      // a dispatch failure (for example NO_CAPACITY) keeps the durable PENDING
+      // row. A pre-insert failure leaves no shadow, so the claim is rolled back
+      // and the holds are removed before the error is logged.
+      if (await shadowJobRowExists(shadowJobId)) {
+        await attachShadowJob(args.jobId, shadowJobId);
+      } else {
+        claimed = false;
         candidate = null;
+        await removeVerificationJob(args.jobId);
+        await deleteVerificationState(args.jobId, shadowJobId);
       }
       throw error;
     }
@@ -502,11 +608,9 @@ async function runVerification(args: JobCompletedArgs): Promise<void> {
     logVerificationFailure(args.jobId);
   }
 
-  if (candidate === null) {
+  if (!claimed || candidate === null) {
     return;
   }
-
-  await insertVerificationJob(args.jobId, candidate);
 
   try {
     await resolveVerification({

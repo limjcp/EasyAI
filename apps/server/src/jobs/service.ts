@@ -1686,6 +1686,15 @@ async function prepareExecution(
       } else {
         throw new JobError(409, 'NO_CAPACITY', 'replan failed');
       }
+    } else if (
+      stale.status === 'COMPLETED' &&
+      (await loadJob(submitted.jobId)).purpose === 'verification'
+    ) {
+      // Verification race (R-C1-12): the real worker may finish and call
+      // `/complete` before the coordinator's executeJob reaches this point.
+      // The token stream is already terminated, so fall through to the normal
+      // completion path (stream drain, usage metrics, COMPLETED job status)
+      // instead of recording a false SHADOW_FAILED.
     } else {
       throw new JobError(
         409,
