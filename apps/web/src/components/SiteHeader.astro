@@ -1,0 +1,163 @@
+---
+import Logo from './Logo.astro';
+import MobileMenu from './MobileMenu.astro';
+import StatusChip from './StatusChip.astro';
+import ThemeToggle from './ThemeToggle.astro';
+
+interface NavItem {
+  href: string;
+  label: string;
+}
+
+const links: NavItem[] = [
+  { href: '/how-it-works', label: 'How it works' },
+  { href: '/models', label: 'Models' },
+  { href: '/contribute', label: 'Contribute' },
+  { href: '/docs', label: 'Docs' },
+];
+
+const pathname = Astro.url.pathname;
+const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+---
+
+<header class="site-header">
+  <div class="container site-header__inner">
+    <Logo />
+
+    <nav class="site-nav" aria-label="Primary">
+      {
+        links.map(({ href, label }) => (
+          <a
+            class="site-nav__link"
+            href={href}
+            aria-current={isActive(href) ? 'page' : undefined}
+          >
+            {label}
+          </a>
+        ))
+      }
+      <a
+        class="site-nav__link"
+        href="/status"
+        aria-current={isActive('/status') ? 'page' : undefined}
+      >
+        Status
+        <StatusChip status="unknown" label="Status unavailable" showLabel={false} />
+      </a>
+    </nav>
+
+    <div class="site-header__actions">
+      <ThemeToggle />
+      <a class="site-header__request" href="/contribute#invite">Request access</a>
+      <a class="button button--primary site-header__cta" href="/contribute#qualify">
+        Check your PC
+      </a>
+      <MobileMenu />
+    </div>
+  </div>
+</header>
+
+<style>
+  .site-header {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    border-bottom: var(--border-width) solid var(--line);
+    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+
+  .site-header__inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: var(--header-height);
+  }
+
+  .site-nav {
+    display: none;
+  }
+
+  .site-nav__link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .site-nav__link:hover {
+    color: var(--ink);
+  }
+
+  .site-nav__link[aria-current='page'] {
+    color: var(--ink);
+  }
+
+  .site-nav__link[aria-current='page']::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+
+  .site-header__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .site-header__request,
+  .site-header__cta {
+    display: none;
+  }
+
+  @media (min-width: 1024px) {
+    .site-header__inner {
+      min-height: var(--header-height-wide);
+    }
+
+    .site-nav {
+      display: flex;
+      align-items: stretch;
+      gap: var(--space-5);
+      align-self: stretch;
+    }
+
+    .site-nav__link {
+      min-height: var(--header-height-wide);
+    }
+
+    .site-header__actions {
+      gap: var(--space-3);
+    }
+
+    .site-header__request {
+      display: inline-flex;
+      padding: var(--space-2);
+      color: var(--muted);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .site-header__request:hover {
+      color: var(--ink);
+    }
+
+    .site-header__cta {
+      display: inline-flex;
+    }
+  }
+</style>

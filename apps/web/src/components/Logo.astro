@@ -1,0 +1,54 @@
+---
+export interface Props {
+  href?: string;
+  showWordmark?: boolean;
+  class?: string;
+}
+
+const { href = '/', showWordmark = true, class: className } = Astro.props;
+---
+
+<a class:list={['brand', className]} href={href} aria-label="EasyAI home">
+  <svg
+    class="brand__mark"
+    width="24"
+    height="24"
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M4 3v18" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"></path>
+    <path d="M6 7h10" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path>
+    <path d="M6 12h16" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"></path>
+    <path d="M6 17h12" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path>
+    <circle cx="18" cy="12" r="2" fill="var(--accent)"></circle>
+  </svg>
+  {showWordmark && <span class="brand__word">EasyAI</span>}
+</a>
+
+<style>
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--ink);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .brand:hover {
+    color: var(--ink);
+  }
+
+  .brand__mark {
+    flex: none;
+  }
+
+  .brand__word {
+    font-family: var(--font-display);
+    font-size: 1.125rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+</style>

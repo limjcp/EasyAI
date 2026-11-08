@@ -1,0 +1,79 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Contributed inference network"
+  description="EasyAI routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs. Contributors set the limits; the scheduler does the rest."
+  canonicalPath="/"
+>
+  <section class="section">
+    <div class="container">
+      <p class="eyebrow">Contributed inference network</p>
+      <h1 class="hero-title">One API. A network of ordinary computers.</h1>
+      <p class="lede">
+        EasyAI routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs.
+        Contributors set the limits; the scheduler does the rest.
+      </p>
+      <div class="hero-actions">
+        <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
+        <a class="button button--secondary" href="/docs">Read the API docs</a>
+      </div>
+      <p class="hero-note">Windows 10/11 · invite-only</p>
+    </div>
+  </section>
+
+  <section class="section scaffold">
+    <div class="container">
+      <h2>Home page scaffold</h2>
+      <p>
+        This temporary page is replaced by the full home page: live network panel, stat
+        strip, model cards, API example, and access band.
+      </p>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .hero-title {
+    max-width: 18ch;
+  }
+
+  .lede {
+    margin-top: var(--space-5);
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: var(--space-7);
+  }
+
+  .hero-note {
+    margin-top: var(--space-5);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .scaffold {
+    border-top: var(--border-width) solid var(--line);
+    color: var(--muted);
+  }
+
+  .scaffold h2 {
+    color: var(--ink);
+    font-size: var(--text-h4);
+  }
+
+  .scaffold p {
+    max-width: 60ch;
+    margin-top: var(--space-3);
+    font-size: var(--text-sm);
+  }
+</style>

@@ -1,0 +1,240 @@
+---
+import StatusChip from './StatusChip.astro';
+
+interface NavItem {
+  href: string;
+  label: string;
+}
+
+const links: NavItem[] = [
+  { href: '/how-it-works', label: 'How it works' },
+  { href: '/models', label: 'Models' },
+  { href: '/contribute', label: 'Contribute' },
+  { href: '/docs', label: 'Docs' },
+  { href: '/status', label: 'Status' },
+];
+
+const pathname = Astro.url.pathname;
+const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+---
+
+<div class="mobile-menu" data-menu-root>
+  <button
+    class="menu-trigger"
+    type="button"
+    aria-expanded="false"
+    aria-controls="site-menu-sheet"
+    data-menu-open
+  >
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+      <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+      ></path>
+    </svg>
+    <span class="visually-hidden">Open menu</span>
+  </button>
+
+  <div
+    class="menu-sheet"
+    id="site-menu-sheet"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Site menu"
+    hidden
+    data-menu-sheet
+  >
+    <div class="menu-sheet__bar">
+      <span class="menu-sheet__title">Menu</span>
+      <button class="menu-close" type="button" aria-label="Close menu" data-menu-close>
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
+          <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+          ></path>
+        </svg>
+      </button>
+    </div>
+
+    <nav class="menu-nav" aria-label="Primary">
+      <ul>
+        {
+          links.map(({ href, label }) => (
+            <li>
+              <a
+                href={href}
+                aria-current={isActive(href) ? 'page' : undefined}
+                data-menu-close-on-click
+              >
+                {label}
+                {href === '/status' && (
+                  <StatusChip status="unknown" label="Status unavailable" showLabel={false} />
+                )}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+
+    <div class="menu-sheet__footer">
+      <p class="menu-status">
+        <span>Network status</span>
+        <StatusChip status="unknown" />
+      </p>
+      <a class="button button--secondary" href="/contribute#invite" data-menu-close-on-click>
+        Request access
+      </a>
+      <a class="button button--primary" href="/contribute#qualify" data-menu-close-on-click>
+        Check your PC
+      </a>
+    </div>
+  </div>
+</div>
+
+<style>
+  .mobile-menu {
+    display: flex;
+  }
+
+  .menu-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-button);
+    color: var(--ink);
+    transition: background-color var(--motion-fast) var(--ease-standard);
+  }
+
+  .menu-trigger:hover {
+    background: var(--surface-sunken);
+  }
+
+  .menu-sheet {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--canvas);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .menu-sheet {
+      animation: menu-sheet-in var(--motion-base) var(--ease-standard);
+    }
+  }
+
+  @keyframes menu-sheet-in {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .menu-sheet__bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    min-height: var(--header-height);
+    padding-inline: var(--page-margin);
+    border-bottom: var(--border-width) solid var(--line);
+    background: var(--surface);
+  }
+
+  .menu-sheet__title {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .menu-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin-right: calc(var(--page-margin) * -1 + 8px);
+    border-radius: var(--radius-button);
+    color: var(--ink);
+  }
+
+  .menu-close:hover {
+    background: var(--surface-sunken);
+  }
+
+  .menu-nav {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-3) var(--page-margin) var(--space-6);
+  }
+
+  .menu-nav ul {
+    display: grid;
+    gap: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .menu-nav li {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .menu-nav a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 52px;
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+  }
+
+  .menu-nav a:hover {
+    color: var(--accent);
+  }
+
+  .menu-nav a[aria-current='page'] {
+    color: var(--accent);
+  }
+
+  .menu-sheet__footer {
+    display: grid;
+    flex: none;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--page-margin)
+      calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
+    border-top: var(--border-width) solid var(--line);
+    background: var(--surface);
+  }
+
+  .menu-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-1);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  @media (min-width: 1024px) {
+    .mobile-menu {
+      display: none;
+    }
+  }
+</style>

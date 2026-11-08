@@ -1,0 +1,101 @@
+---
+export type StatusChipStatus = 'live' | 'limited' | 'planned' | 'offline' | 'delayed' | 'unknown';
+
+export interface Props {
+  status?: StatusChipStatus;
+  label?: string;
+  showLabel?: boolean;
+  class?: string;
+}
+
+const { status = 'unknown', label, showLabel = true, class: className } = Astro.props;
+
+const defaultLabels: Record<StatusChipStatus, string> = {
+  live: 'Live',
+  limited: 'Limited',
+  planned: 'Planned',
+  offline: 'Offline',
+  delayed: 'Data delayed',
+  unknown: 'Status unavailable',
+};
+
+const text = label ?? defaultLabels[status];
+---
+
+<span class:list={['status-chip', className]} data-status-chip data-status={status}>
+  <span class="status-chip__dot" aria-hidden="true"></span>
+  <span class:list={['status-chip__label', { 'visually-hidden': !showLabel }]}>{text}</span>
+</span>
+
+<style>
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .status-chip__dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--faint);
+  }
+
+  .status-chip[data-status='live'] .status-chip__label {
+    color: var(--accent);
+  }
+
+  .status-chip[data-status='live'] .status-chip__dot {
+    background: var(--accent);
+  }
+
+  .status-chip[data-status='limited'] .status-chip__label,
+  .status-chip[data-status='delayed'] .status-chip__label {
+    color: var(--warn-ink);
+  }
+
+  .status-chip[data-status='limited'] .status-chip__dot,
+  .status-chip[data-status='delayed'] .status-chip__dot {
+    background: var(--warn-ink);
+  }
+
+  .status-chip[data-status='planned'] .status-chip__label {
+    color: var(--muted);
+  }
+
+  .status-chip[data-status='offline'] .status-chip__label {
+    color: var(--danger);
+  }
+
+  .status-chip[data-status='offline'] .status-chip__dot {
+    background: var(--danger);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .status-chip[data-status='live'] .status-chip__dot {
+      animation: status-pulse 2.4s var(--ease-standard) infinite;
+    }
+  }
+
+  @keyframes status-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    50% {
+      opacity: 0.55;
+      transform: scale(0.82);
+    }
+  }
+</style>

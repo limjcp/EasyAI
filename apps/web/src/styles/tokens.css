@@ -1,0 +1,125 @@
+:root {
+  color-scheme: light dark;
+
+  /* Color — spec §11.2 */
+  --canvas: #F7F7F5;
+  --surface: #FFFFFF;
+  --surface-sunken: #F0F0EB;
+  --ink: #1C1C1A;
+  --muted: #5F5F5A;
+  --faint: #8A8A82;
+  --line: #DDDCD6;
+  --line-strong: #C7C6BE;
+  --accent: #1F6F4A;
+  --accent-hover: #185A3B;
+  --accent-soft: #E6F0E9;
+  --accent-ink: #FFFFFF;
+  --warn-bg: #FFF4D6;
+  --warn-ink: #6B4B00;
+  --warn-line: #E3CD94;
+  --danger: #A12A1F;
+  --danger-bg: #FDECEA;
+  --focus: #2B7DE9;
+  --grid: rgba(28, 28, 26, 0.055);
+  --shadow: 0 12px 32px rgba(20, 20, 18, 0.1);
+
+  /* Type — spec §11.1 */
+  --font-display: 'Archivo Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Public Sans Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace;
+
+  --text-display: clamp(2.25rem, 6.5vw, 4.5rem);
+  --leading-display: 1.02;
+  --text-h2: clamp(1.75rem, 3.2vw, 3rem);
+  --leading-h2: 1.08;
+  --text-h3: 1.75rem;
+  --leading-h3: 1.2;
+  --text-h4: 1.25rem;
+  --leading-h4: 1.35;
+  --text-lede: 1.1875rem;
+  --leading-lede: 1.55;
+  --text-body: 1rem;
+  --leading-body: 1.625;
+  --text-sm: 0.875rem;
+  --leading-sm: 1.5;
+  --text-label: 0.6875rem;
+  --leading-label: 1.2;
+  --tracking-label: 0.08em;
+  --text-code: 0.8125rem;
+  --leading-code: 1.7;
+
+  /* Spacing — 4px scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-7: 2rem;
+  --space-8: 2.5rem;
+  --space-9: 3rem;
+  --space-10: 4rem;
+  --space-11: 5rem;
+  --space-12: 6rem;
+  --space-13: 7.5rem;
+  --space-14: 10rem;
+
+  /* Layout */
+  --container-max: 1200px;
+  --gutter: 24px;
+  --page-margin: 20px;
+  --page-margin-wide: 40px;
+  --prose-max: 680px;
+  --header-height: 56px;
+  --header-height-wide: 64px;
+  --section-space: 64px;
+  --section-space-wide: 96px;
+  --scroll-padding: 88px;
+
+  /* Shape */
+  --radius-tag: 4px;
+  --radius-chip: 6px;
+  --radius-input: 8px;
+  --radius-button: 10px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --radius-pill: 999px;
+  --border-width: 1px;
+  --rail-width: 3px;
+
+  /* Motion — spec §11.3 */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+  --motion-hero: 500ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --canvas: #17171A;
+  --surface: #202024;
+  --surface-sunken: #1B1B1F;
+  --ink: #F2F2EE;
+  --muted: #A6A6A0;
+  --faint: #75757D;
+  --line: #33333A;
+  --line-strong: #4A4A53;
+  --accent: #56B98A;
+  --accent-hover: #6FCCA0;
+  --accent-soft: #173023;
+  --accent-ink: #0D1A13;
+  --warn-bg: #3A2F12;
+  --warn-ink: #F4D792;
+  --warn-line: #5C4A1E;
+  --danger: #FF9C90;
+  --danger-bg: #3A1D1A;
+  --focus: #7DB4FF;
+  --grid: rgba(242, 242, 238, 0.06);
+  --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+}

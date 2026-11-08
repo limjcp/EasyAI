@@ -1,0 +1,175 @@
+---
+import Logo from './Logo.astro';
+import StatusChip from './StatusChip.astro';
+
+interface FooterColumn {
+  title: string;
+  links: Array<{ href: string; label: string }>;
+}
+
+const columns: FooterColumn[] = [
+  {
+    title: 'Network',
+    links: [
+      { href: '/how-it-works', label: 'How it works' },
+      { href: '/models', label: 'Models' },
+      { href: '/status', label: 'Status' },
+    ],
+  },
+  {
+    title: 'Contribute',
+    links: [
+      { href: '/contribute#qualify', label: 'Check your PC' },
+      { href: '/contribute#requirements', label: 'Requirements' },
+      { href: '/docs/worker/install', label: 'Worker docs' },
+    ],
+  },
+  {
+    title: 'Developers',
+    links: [
+      { href: '/docs', label: 'Docs' },
+      { href: '/docs/api/chat-completions', label: 'API reference' },
+      { href: '/contribute#invite', label: 'Request access' },
+    ],
+  },
+  {
+    title: 'Legal',
+    links: [
+      { href: '/privacy', label: 'Privacy' },
+      { href: '/terms', label: 'Terms' },
+      { href: '/security', label: 'Security' },
+    ],
+  },
+];
+---
+
+<footer class="site-footer">
+  <div class="container site-footer__grid">
+    <div class="site-footer__brand">
+      <Logo />
+      <p class="site-footer__description">
+        Contributed inference on ordinary computers. Invite-only while the network grows.
+      </p>
+      <p class="site-footer__status">
+        <StatusChip status="unknown" />
+        <a class="site-footer__status-link" href="/status">Status page</a>
+      </p>
+    </div>
+
+    <nav class="site-footer__nav" aria-label="Footer">
+      {
+        columns.map((column) => (
+          <div class="site-footer__column">
+            <h2 class="site-footer__title">{column.title}</h2>
+            <ul>
+              {column.links.map((link) => (
+                <li>
+                  <a href={link.href}>{link.label}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </nav>
+  </div>
+</footer>
+
+<style>
+  .site-footer {
+    margin-top: auto;
+    border-top: var(--border-width) solid var(--line);
+    background: var(--canvas);
+  }
+
+  .site-footer__grid {
+    display: grid;
+    gap: var(--space-8);
+    padding-block: var(--space-9);
+  }
+
+  .site-footer__brand {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+  }
+
+  .site-footer__description {
+    max-width: 32ch;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    text-wrap: pretty;
+  }
+
+  .site-footer__status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--text-sm);
+  }
+
+  .site-footer__status-link {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .site-footer__status-link:hover {
+    color: var(--ink);
+  }
+
+  .site-footer__nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-7) var(--space-5);
+  }
+
+  .site-footer__title {
+    margin-bottom: var(--space-3);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .site-footer__column ul {
+    display: grid;
+    gap: var(--space-2);
+    padding: 0;
+    list-style: none;
+  }
+
+  .site-footer__column a {
+    display: inline-flex;
+    padding-block: 2px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    text-decoration: none;
+  }
+
+  .site-footer__column a:hover {
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  @media (min-width: 640px) {
+    .site-footer__nav {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 900px) {
+    .site-footer__grid {
+      grid-template-columns: minmax(220px, 1fr) 2fr;
+      gap: var(--space-9);
+    }
+  }
+</style>

@@ -2,6 +2,9 @@
 node_modules/
 dist/
 coverage/
+.astro/
+test-results/
+playwright-report/
 
 # Local environment / secrets
 .env

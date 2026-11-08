@@ -8,8 +8,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "pnpm -r --filter ./apps/server --filter ./apps/worker --filter ./apps/worker-ui test",
-    "typecheck": "pnpm -r --filter ./apps/server --filter ./apps/worker --filter ./apps/worker-ui typecheck",
+    "test": "pnpm -r --filter ./apps/server --filter ./apps/worker --filter ./apps/worker-ui --filter ./apps/web test",
+    "typecheck": "pnpm -r --filter ./apps/server --filter ./apps/worker --filter ./apps/worker-ui --filter ./apps/web typecheck",
+    "web:dev": "pnpm --filter @easyai/web dev",
+    "web:build": "pnpm --filter @easyai/web build",
+    "web:typecheck": "pnpm --filter @easyai/web typecheck",
     "worker": "pnpm --filter @easyai/worker start",
     "db:migrate": "pnpm --filter ./apps/server db:migrate",
     "db:seed": "pnpm --filter ./apps/server db:seed"
