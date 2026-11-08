@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { loggerOptions } from './logger.js';
+import { registerAdminWorkersRoutes } from './routes/adminWorkers.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerPublicRoutes } from './routes/models.js';
 import { registerModelsAdminRoutes } from './routes/modelsAdmin.js';
@@ -27,6 +28,7 @@ export function buildApp(): FastifyInstance {
 
   registerWorkerRoutes(app);
   registerModelsAdminRoutes(app);
+  registerAdminWorkersRoutes(app);
   registerChatRoutes(app);
   registerPublicRoutes(app);
 

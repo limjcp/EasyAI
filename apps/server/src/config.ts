@@ -13,6 +13,8 @@ const configSchema = z.object({
   API_KEY_PEPPER: z.string().min(1).default('dev-only-change-me'),
   WORKER_JWT_SECRET: z.string().min(1).default('dev-only-change-me'),
   TRUSTED_MANIFEST_PUBKEY: z.string().min(1).default('dev-only-change-me'),
+  /** Operator credential for `/v1/admin/workers/*`; absent disables release. */
+  ADMIN_TOKEN: z.string().min(1).optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 });
 
