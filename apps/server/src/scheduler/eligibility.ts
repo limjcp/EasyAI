@@ -1,9 +1,20 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  notInArray,
+  sql,
+} from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
   hardwareProfiles,
   inferenceJobs,
   jobAssignments,
+  workerReputation,
   workers,
 } from '../db/schema.js';
 import { getRedis, type RedisStore } from '../redis/client.js';
@@ -36,6 +47,12 @@ export interface PlanRequest {
   modelKey: string;
   requireVramMb: number;
   requireRamMb?: number;
+  /** Workers never eligible for this request (e.g. verification shadow targets). */
+  excludeWorkerIds?: readonly string[];
+  /** Exact `backend_capabilities.backend` match; absent means "no constraint". */
+  requireBackend?: string;
+  /** Exact `backend_capabilities.llamacppBuild` match; absent means "no constraint". */
+  requireLlamacppBuild?: string;
 }
 
 /**
@@ -228,6 +245,62 @@ export function matchesCapabilities(
   );
 }
 
+/**
+ * Verification pins an exact backend/build. The worker client advertises these
+ * as explicit `backend` / `llamacppBuild` keys in the latest hardware profile.
+ *
+ * A requirement is only a mismatch when the worker advertises the same field
+ * with a different value; a worker that does not advertise it stays eligible
+ * (fail open), matching the design's shadow-execution fallback.
+ */
+function matchesBackendRequirement(
+  capabilities: Record<string, unknown> | null,
+  requireBackend: string | undefined,
+  requireLlamacppBuild: string | undefined,
+): boolean {
+  if (requireBackend === undefined && requireLlamacppBuild === undefined) {
+    return true;
+  }
+  if (!capabilities) {
+    return true;
+  }
+  if (
+    requireBackend !== undefined &&
+    capabilities.backend !== undefined &&
+    capabilities.backend !== null &&
+    capabilities.backend !== requireBackend
+  ) {
+    return false;
+  }
+  if (
+    requireLlamacppBuild !== undefined &&
+    capabilities.llamacppBuild !== undefined &&
+    capabilities.llamacppBuild !== null &&
+    capabilities.llamacppBuild !== requireLlamacppBuild
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * The field and the legacy positional argument are both accepted and unioned;
+ * neither form weakens the other.
+ */
+function mergeExcludeWorkerIds(
+  ...groups: Array<readonly string[] | undefined>
+): string[] {
+  const ids = new Set<string>();
+  for (const group of groups) {
+    for (const id of group ?? []) {
+      if (typeof id === 'string' && id.length > 0) {
+        ids.add(id);
+      }
+    }
+  }
+  return [...ids];
+}
+
 function optionalNumber(
   record: Record<string, unknown>,
   key: string,
@@ -387,8 +460,36 @@ interface CandidatePool {
  * Loads every active/compatible worker and its latest profile, heartbeat, and
  * failure count once. Both eligibility entry points share this snapshot so the
  * single-worker path keeps its exact query and check order.
+ *
+ * Exclusions and quarantine are SQL predicates on the candidate query:
+ * `excludeWorkerIds` is a `NOT IN` filter and a quarantined reputation row is a
+ * `NOT EXISTS`, so a worker without any reputation row stays eligible.
  */
-async function loadCandidatePool(): Promise<CandidatePool> {
+async function loadCandidatePool(
+  excludeWorkerIds: readonly string[] = [],
+): Promise<CandidatePool> {
+  const conditions = [
+    eq(workers.status, 'active'),
+    eq(workers.protocolVersion, PROTOCOL_VERSION),
+    isNull(workers.revokedAt),
+  ];
+  if (excludeWorkerIds.length > 0) {
+    conditions.push(notInArray(workers.id, [...excludeWorkerIds]));
+  }
+  conditions.push(
+    notExists(
+      db
+        .select({ workerId: workerReputation.workerId })
+        .from(workerReputation)
+        .where(
+          and(
+            eq(workerReputation.workerId, workers.id),
+            isNotNull(workerReputation.quarantinedAt),
+          ),
+        ),
+    ),
+  );
+
   const candidates = await db
     .select({
       id: workers.id,
@@ -398,13 +499,7 @@ async function loadCandidatePool(): Promise<CandidatePool> {
       lastSeenAt: workers.lastSeenAt,
     })
     .from(workers)
-    .where(
-      and(
-        eq(workers.status, 'active'),
-        eq(workers.protocolVersion, PROTOCOL_VERSION),
-        isNull(workers.revokedAt),
-      ),
-    );
+    .where(and(...conditions));
 
   if (candidates.length === 0) {
     return {
@@ -534,13 +629,19 @@ function sortEligible(eligible: WorkerRow[]): WorkerRow[] {
 /**
  * Applies every hard filter. Ordering is deterministic (worker UUID asc) so
  * repeated scheduler runs produce the same candidate list for a given state.
+ *
+ * `excludeWorkerIds` accepts the legacy positional form; it is unioned with
+ * `planReq.excludeWorkerIds`.
  */
 export async function findEligibleWorkers(
   planReq: PlanRequest,
+  excludeWorkerIds?: readonly string[],
 ): Promise<WorkerRow[]> {
   assertPlanRequest(planReq);
 
-  const pool = await loadCandidatePool();
+  const pool = await loadCandidatePool(
+    mergeExcludeWorkerIds(planReq.excludeWorkerIds, excludeWorkerIds),
+  );
   const eligible: WorkerRow[] = [];
   for (const candidate of pool.candidates) {
     const worker = baseEligibleWorker(
@@ -550,9 +651,19 @@ export async function findEligibleWorkers(
       planReq.requireVramMb,
       planReq.requireRamMb ?? 0,
     );
-    if (worker) {
-      eligible.push(worker);
+    if (!worker) {
+      continue;
     }
+    if (
+      !matchesBackendRequirement(
+        worker.backendCapabilities,
+        planReq.requireBackend,
+        planReq.requireLlamacppBuild,
+      )
+    ) {
+      continue;
+    }
+    eligible.push(worker);
   }
   return sortEligible(eligible);
 }
@@ -587,6 +698,7 @@ function validStageRequirements(stage: StageRequirements): boolean {
 export async function stageEligibleWorkers(
   stage: StageRequirements,
   modelKey: string,
+  excludeWorkerIds?: readonly string[],
 ): Promise<WorkerRow[]> {
   if (typeof modelKey !== 'string' || modelKey.trim().length === 0) {
     throw new TypeError('modelKey must be a non-empty string');
@@ -595,7 +707,7 @@ export async function stageEligibleWorkers(
     return [];
   }
 
-  const pool = await loadCandidatePool();
+  const pool = await loadCandidatePool(mergeExcludeWorkerIds(excludeWorkerIds));
   const eligible: WorkerRow[] = [];
   for (const candidate of pool.candidates) {
     const worker = baseEligibleWorker(

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeDb, db } from '../src/db/client.js';
 import {
@@ -7,11 +7,14 @@ import {
   hardwareProfiles,
   inferenceJobs,
   jobAssignments,
+  jobMetrics,
   models,
   users,
+  workerReputation,
   workerSessions,
   workers,
 } from '../src/db/schema.js';
+import { dispatchJob } from '../src/jobs/service.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { hbKey, leaseKey } from '../src/redis/keys.js';
 import {
@@ -96,13 +99,17 @@ async function insertPlan(modelId: string): Promise<string> {
   return id;
 }
 
-async function insertJob(userId: string, modelId: string): Promise<string> {
+async function insertJob(
+  userId: string,
+  modelId: string,
+  status = 'QUEUED',
+): Promise<string> {
   const id = randomUUID();
   await db.insert(inferenceJobs).values({
     id,
     userId,
     modelId,
-    status: 'QUEUED',
+    status,
   });
   jobIds.push(id);
   return id;
@@ -258,6 +265,7 @@ afterAll(async () => {
           redis.del(leaseKey(row.id)).catch(() => undefined),
         ),
       );
+      await db.delete(jobMetrics).where(inArray(jobMetrics.jobId, jobIds));
       await db
         .delete(jobAssignments)
         .where(inArray(jobAssignments.jobId, jobIds));
@@ -507,6 +515,142 @@ describe('eligibility', () => {
 
     expect(await eligibleIds(modelKey, 1_000)).toEqual([underThreshold]);
   });
+
+  it('excludes workers by field, by positional argument, and by both', async () => {
+    const modelKey = uniqueModelKey('exclude');
+    const kept = await insertWorker({ modelKey });
+    const fieldOnly = await insertWorker({ modelKey });
+    const argumentOnly = await insertWorker({ modelKey });
+    for (const workerId of [kept, fieldOnly, argumentOnly]) {
+      await seedHeartbeat(workerId);
+    }
+
+    const viaField = await findEligibleWorkers({
+      modelKey,
+      requireVramMb: 1_000,
+      excludeWorkerIds: [fieldOnly],
+    });
+    expect(viaField.map((row) => row.workerId).sort()).toEqual(
+      [kept, argumentOnly].sort(),
+    );
+
+    const viaArgument = await findEligibleWorkers(
+      { modelKey, requireVramMb: 1_000 },
+      [argumentOnly],
+    );
+    expect(viaArgument.map((row) => row.workerId).sort()).toEqual(
+      [kept, fieldOnly].sort(),
+    );
+
+    const viaBoth = await findEligibleWorkers(
+      { modelKey, requireVramMb: 1_000, excludeWorkerIds: [fieldOnly] },
+      [argumentOnly],
+    );
+    expect(viaBoth.map((row) => row.workerId)).toEqual([kept]);
+  });
+
+  it('matches the advertised backend/build and fails open when unadvertised', async () => {
+    const modelKey = uniqueModelKey('require-backend');
+    const canned = await insertWorker({
+      capabilities: { models: [modelKey], backend: 'canned' },
+    });
+    const llamacpp = await insertWorker({
+      capabilities: { models: [modelKey], backend: 'llamacpp' },
+    });
+    const wrongBuild = await insertWorker({
+      capabilities: {
+        models: [modelKey],
+        backend: 'llamacpp',
+        llamacppBuild: 'b11900',
+      },
+    });
+    // No explicit `backend`/`llamacppBuild` keys: the check must fail open.
+    const unadvertised = await insertWorker({ modelKey });
+    for (const workerId of [canned, llamacpp, wrongBuild, unadvertised]) {
+      await seedHeartbeat(workerId);
+    }
+
+    const backendMatched = await findEligibleWorkers({
+      modelKey,
+      requireVramMb: 1_000,
+      requireBackend: 'llamacpp',
+    });
+    expect(backendMatched.map((row) => row.workerId).sort()).toEqual(
+      [llamacpp, wrongBuild, unadvertised].sort(),
+    );
+
+    const buildMatched = await findEligibleWorkers({
+      modelKey,
+      requireVramMb: 1_000,
+      requireBackend: 'llamacpp',
+      requireLlamacppBuild: 'b11960',
+    });
+    expect(buildMatched.map((row) => row.workerId).sort()).toEqual(
+      [llamacpp, unadvertised].sort(),
+    );
+  });
+
+  it('excludes quarantined workers and keeps workers without reputation', async () => {
+    const modelKey = uniqueModelKey('quarantine');
+    const quarantined = await insertWorker({ modelKey });
+    const healthy = await insertWorker({ modelKey });
+    const noReputation = await insertWorker({ modelKey });
+    for (const workerId of [quarantined, healthy, noReputation]) {
+      await seedHeartbeat(workerId);
+    }
+    await db.insert(workerReputation).values({
+      workerId: quarantined,
+      quarantinedAt: new Date(),
+      quarantineReason: 'verification mismatch',
+    });
+
+    const ids = await eligibleIds(modelKey, 1_000);
+    expect(ids.sort()).toEqual([healthy, noReputation].sort());
+  });
+});
+
+describe('dispatch exclusions', () => {
+  it('reserves no assignment when the only eligible worker is excluded', async () => {
+    const workerId = await insertWorker({ modelKey: defaultModelKey });
+    await seedHeartbeat(workerId);
+
+    const [model] = await db
+      .select()
+      .from(models)
+      .where(eq(models.id, defaultModelId));
+    const [plan] = await db
+      .select()
+      .from(executionPlans)
+      .where(eq(executionPlans.id, defaultPlanId));
+    if (!model || !plan) {
+      throw new Error('dispatch fixture is missing its model or plan');
+    }
+    const context: Parameters<typeof dispatchJob>[1] = {
+      model,
+      plan,
+      stages: [{ stageIndex: 0, requiredVramMb: 1_000, requiredRamMb: 0 }],
+      requiredVramMb: 1_000,
+      requiredRamMb: 0,
+    };
+    const jobId = await insertJob(ownerId, defaultModelId, 'PENDING');
+
+    await expect(
+      dispatchJob(jobId, context, 0, { excludeWorkerIds: [workerId] }),
+    ).rejects.toMatchObject({ code: 'NO_CAPACITY' });
+
+    const [job] = await db
+      .select()
+      .from(inferenceJobs)
+      .where(eq(inferenceJobs.id, jobId));
+    expect(job?.status).toBe('FAILED');
+    expect(job?.failureCode).toBe('NO_CAPACITY');
+
+    const assignments = await db
+      .select({ id: jobAssignments.id })
+      .from(jobAssignments)
+      .where(eq(jobAssignments.jobId, jobId));
+    expect(assignments).toEqual([]);
+  });
 });
 
 describe('pipeline stage eligibility', () => {
@@ -609,6 +753,27 @@ describe('pipeline stage eligibility', () => {
     );
 
     expect(eligible).toEqual([justEnough]);
+  });
+
+  it('honours excludeWorkerIds for a pipeline stage', async () => {
+    const modelKey = uniqueModelKey('pp-exclude');
+    const excluded = await insertWorker({
+      capabilities: { models: [modelKey], role: 'rpc', backend: 'rpc' },
+    });
+    const kept = await insertWorker({
+      capabilities: { models: [modelKey], role: 'rpc', backend: 'rpc' },
+    });
+    for (const workerId of [excluded, kept]) {
+      await seedHeartbeat(workerId, { availableVramMb: 30_000 });
+    }
+
+    const eligible = await stageEligibleWorkers(
+      { workerGroup: 'rpc', backend: 'rpc', requiredVramMb: 1_000 },
+      modelKey,
+      [excluded],
+    );
+
+    expect(eligible.map((row) => row.workerId)).toEqual([kept]);
   });
 
   it('fails closed when a pipeline stage omits its role or backend', async () => {

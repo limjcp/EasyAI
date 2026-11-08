@@ -1097,7 +1097,10 @@ interface Scheduled {
  * with `503 NO_CAPACITY` naming the stage's role (fail closed; no queueing and
  * no fallback to a single-worker assignment).
  */
-async function choosePipelineWorkers(context: JobContext): Promise<string[]> {
+async function choosePipelineWorkers(
+  context: JobContext,
+  excludeWorkerIds?: readonly string[],
+): Promise<string[]> {
   const chosen: string[] = [];
   const chosenIds = new Set<string>();
 
@@ -1115,6 +1118,7 @@ async function choosePipelineWorkers(context: JobContext): Promise<string[]> {
           requiredRamMb: stage.requiredRamMb,
         },
         context.model.modelKey,
+        excludeWorkerIds,
       );
     } catch (error) {
       throw new JobError(
@@ -1150,20 +1154,27 @@ async function scheduleAndReserve(
   jobId: string,
   context: JobContext,
   attempt: number,
+  options: { excludeWorkerIds?: readonly string[] } = {},
 ): Promise<Scheduled> {
   const pipeline = isPipelinePlan(context.plan.planJson);
 
   let chosenWorkerIds: string[];
   if (pipeline) {
-    chosenWorkerIds = await choosePipelineWorkers(context);
+    chosenWorkerIds = await choosePipelineWorkers(
+      context,
+      options.excludeWorkerIds,
+    );
   } else {
     let eligible: WorkerRow[];
     try {
-      eligible = await findEligibleWorkers({
-        modelKey: context.model.modelKey,
-        requireVramMb: context.requiredVramMb,
-        requireRamMb: context.requiredRamMb,
-      });
+      eligible = await findEligibleWorkers(
+        {
+          modelKey: context.model.modelKey,
+          requireVramMb: context.requiredVramMb,
+          requireRamMb: context.requiredRamMb,
+        },
+        options.excludeWorkerIds,
+      );
     } catch (error) {
       throw new JobError(
         503,
@@ -1260,13 +1271,19 @@ async function scheduleAndReserve(
   return { assignments: attemptRows, taskTokens };
 }
 
-async function dispatchJob(
+/**
+ * Scheduler seam used by job submission, replans, and verification shadow jobs.
+ * `excludeWorkerIds` keeps specific workers out of both the single-worker and
+ * pipeline candidate pools (verification never re-dispatches to its target).
+ */
+export async function dispatchJob(
   jobId: string,
   context: JobContext,
   attempt: number,
+  options: { excludeWorkerIds?: readonly string[] } = {},
 ): Promise<Scheduled> {
   try {
-    return await scheduleAndReserve(jobId, context, attempt);
+    return await scheduleAndReserve(jobId, context, attempt, options);
   } catch (error) {
     await finalizeFailure(jobId, failureCodeForError(error));
     throw error;
