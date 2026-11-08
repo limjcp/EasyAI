@@ -572,7 +572,7 @@ describe('verification end-to-end quarantine', () => {
           userId: scenario.userId,
           modelId: scenario.modelId,
           planId: scenario.planId,
-          prompt: SOURCE_PROMPT,
+          prompt: `user: ${SOURCE_PROMPT}`,
           maxOutputTokens: 64,
           output: SOURCE_OUTPUT,
         };
@@ -639,6 +639,7 @@ describe('verification end-to-end quarantine', () => {
       expect(shadowReputation?.quarantinedAt).toBeNull();
       expect(shadowReputation?.quarantineReason).toBeNull();
       expect(shadowReputation?.verificationMismatches).toBe(0);
+      expect(shadowReputation?.verificationMatches).toBe(0);
       // R-C1-4: a completed shadow earns compute for the worker that ran it.
       expect(shadowReputation?.verifiedComputeUnits).toBe(
         HONEST_WORDS.length * SOURCE_JOB_COUNT,
@@ -686,6 +687,23 @@ describe('verification end-to-end quarantine', () => {
     } finally {
       await stopWorker(sourceWorker);
       await stopWorker(shadowWorker);
+      // A failed assertion can run before shadow ids are tracked; recover them
+      // from the verification rows so assignment rows are deleted before the
+      // inference_jobs cascade.
+      try {
+        const shadowRows = await db
+          .select({ shadowJobId: verificationJobs.shadowJobId })
+          .from(verificationJobs)
+          .where(inArray(verificationJobs.sourceJobId, jobIds));
+        for (const row of shadowRows) {
+          if (row.shadowJobId && !jobIds.includes(row.shadowJobId)) {
+            jobIds.push(row.shadowJobId);
+            trackedJobIds.push(row.shadowJobId);
+          }
+        }
+      } catch {
+        // Best-effort cleanup only.
+      }
       await deleteJobRedisKeys(jobIds);
       await deleteRows(jobIds, registeredWorkerIds);
       await scenario.cleanup();
