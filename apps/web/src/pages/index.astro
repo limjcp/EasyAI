@@ -1,5 +1,107 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import ModelCard from '../components/ModelCard.astro';
+import NetworkPanel from '../components/NetworkPanel.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+import StatStrip from '../components/StatStrip.astro';
+
+const statCells: Array<{
+  label: string;
+  valueKey: string;
+  valueFormat: 'integer' | 'compact' | 'duration';
+  context: string;
+  ariaLabel: string;
+}> = [
+  {
+    label: 'Workers online',
+    valueKey: 'workers.active',
+    valueFormat: 'integer',
+    context: 'active in the last 60s',
+    ariaLabel: 'Workers online: workers active in the last 60 seconds.',
+  },
+  {
+    label: 'Models live',
+    valueKey: 'models.live',
+    valueFormat: 'integer',
+    context: 'serving at least one worker',
+    ariaLabel: 'Models live: models serving at least one active worker.',
+  },
+  {
+    label: 'Jobs 24h',
+    valueKey: 'jobs24h',
+    valueFormat: 'integer',
+    context: 'user jobs, last 24 hours',
+    ariaLabel: 'Jobs 24h: user jobs created in the last 24 hours.',
+  },
+  {
+    label: 'p50 first token',
+    valueKey: 'p50',
+    valueFormat: 'duration',
+    context: 'median, last 24 hours',
+    ariaLabel: 'p50 first token: median time to first token over the last 24 hours.',
+  },
+];
+
+const curlExample = String.raw`curl https://<your-domain>/v1/chat/completions \
+  -H "Authorization: Bearer $EASYAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "lfm3",
+    "messages": [
+      { "role": "user", "content": "Explain leases in one paragraph." }
+    ],
+    "stream": true
+  }'`;
+
+const pythonExample = `import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://<your-domain>/v1",
+    api_key=os.environ["EASYAI_API_KEY"],
+)
+
+stream = client.chat.completions.create(
+    model="lfm3",
+    messages=[{"role": "user", "content": "Explain leases in one paragraph."}],
+    stream=True,
+)
+for chunk in stream:
+    print(chunk.choices[0].delta.content or "", end="")`;
+
+const javascriptExample = `const response = await fetch("https://<your-domain>/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    Authorization: "Bearer YOUR_INVITE_KEY",
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    model: "lfm3",
+    messages: [{ role: "user", content: "Explain leases in one paragraph." }],
+    stream: true,
+  }),
+});
+
+const reader = response.body.getReader();`;
+
+const codeTabs: Array<{
+  id: string;
+  label: string;
+  language: string;
+  code: string;
+}> = [
+  { id: 'curl', label: 'cURL', language: 'bash', code: curlExample },
+  { id: 'python', label: 'Python', language: 'python', code: pythonExample },
+  { id: 'javascript', label: 'JavaScript', language: 'javascript', code: javascriptExample },
+];
+
+const plannedModels = [
+  { name: 'Qwen3-8B', params: '8B', vram: '8 GB', ram: '16 GB', backend: 'Ollama', fit: 'Standard GPU' },
+  { name: 'Qwen3-14B', params: '14B', vram: '12 GB', ram: '24 GB', backend: 'Ollama', fit: 'Large GPU' },
+  { name: 'Qwen3-30B-A3B', params: '30B-A3B', vram: '20 GB', ram: '32 GB', backend: 'Ollama', fit: 'XL GPU' },
+  { name: 'Qwen3-32B', params: '32B', vram: '24 GB', ram: '32 GB', backend: 'Ollama', fit: 'XL+ GPU' },
+];
 ---
 
 <BaseLayout
@@ -7,51 +109,311 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   description="EasyAI routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs. Contributors set the limits; the scheduler does the rest."
   canonicalPath="/"
 >
-  <section class="section">
-    <div class="container">
-      <p class="eyebrow">Contributed inference network</p>
-      <h1 class="hero-title">One API. A network of ordinary computers.</h1>
-      <p class="lede">
-        EasyAI routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs.
-        Contributors set the limits; the scheduler does the rest.
-      </p>
-      <div class="hero-actions">
-        <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
-        <a class="button button--secondary" href="/docs">Read the API docs</a>
+  <div data-status-root>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero__grid">
+        <div class="hero__copy">
+          <p class="eyebrow">Contributed inference network</p>
+          <h1 id="hero-title">One API. A network of ordinary computers.</h1>
+          <p class="lede">
+            EasyAI routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs.
+            Contributors set the limits; the scheduler does the rest.
+          </p>
+          <div class="hero__actions">
+            <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
+            <a class="button button--secondary" href="/docs">Read the API docs</a>
+          </div>
+          <p class="hero__note">Windows 10/11 · invite-only · LFM3 live now.</p>
+        </div>
+
+        <div class="hero__panel">
+          <NetworkPanel />
+        </div>
       </div>
-      <p class="hero-note">Windows 10/11 · invite-only</p>
+    </section>
+
+    <StatStrip cells={statCells} />
+  </div>
+
+  <section class="section" aria-labelledby="ways-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Two ways in" />
+          <h2 id="ways-title">Call the API, or share spare capacity.</h2>
+        </div>
+        <p class="lede">
+          Both routes meet at the scheduler. One asks for inference; the other provides it.
+        </p>
+      </div>
+
+      <div class="ways__grid">
+        <article class="path-card path-card--contribute">
+          <SectionLabel label="Contribute" />
+          <h3>Share spare capacity.</h3>
+          <p class="path-card__lede">
+            The worker app runs on your PC and accepts jobs only inside the limits you set.
+          </p>
+          <ul class="path-card__list">
+            <li>Share GPU time when the machine is idle.</li>
+            <li>Set power, thermal, network, and schedule limits.</li>
+            <li>Pause, stop, or uninstall at any time.</li>
+          </ul>
+          <a class="button button--primary path-card__action" href="/contribute#qualify">
+            Check your PC
+          </a>
+        </article>
+
+        <article class="path-card">
+          <SectionLabel label="Build" />
+          <h3>Call the API.</h3>
+          <p class="path-card__lede">
+            Send an OpenAI-compatible request and stream the answer from a live model.
+          </p>
+          <ul class="path-card__list">
+            <li>Chat completions with streaming responses.</li>
+            <li>LFM3-1.7B is live; Qwen3 models are planned.</li>
+            <li>Access is invite-only while the network grows.</li>
+          </ul>
+          <a class="button button--secondary path-card__action" href="#access">
+            Request API access
+          </a>
+        </article>
+      </div>
     </div>
   </section>
 
-  <section class="section scaffold">
+  <section class="section how" aria-labelledby="how-title">
     <div class="container">
-      <h2>Home page scaffold</h2>
-      <p>
-        This temporary page is replaced by the full home page: live network panel, stat
-        strip, model cards, API example, and access band.
+      <div class="section-head">
+        <div>
+          <SectionLabel label="How it works" />
+          <h2 id="how-title">Three steps to contribute.</h2>
+        </div>
+        <p class="lede">
+          The worker app is a Windows service with a tray UI. You keep control of the limits;
+          the scheduler handles placement.
+        </p>
+      </div>
+
+      <ol class="how__grid">
+        <li class="step">
+          <span class="step__number">01</span>
+          <h3>Check</h3>
+          <p>
+            Run the local check. It measures your hardware and estimates a tier. Nothing is
+            uploaded until you request an invite.
+          </p>
+        </li>
+        <li class="step">
+          <span class="step__number">02</span>
+          <h3>Install</h3>
+          <p>
+            After an invite, install the worker app and confirm the model and backend it
+            should serve.
+          </p>
+        </li>
+        <li class="step">
+          <span class="step__number">03</span>
+          <h3>Set limits</h3>
+          <p>
+            Choose power, thermal, network, and schedule limits. Jobs outside them are
+            refused on your machine.
+          </p>
+        </li>
+      </ol>
+
+      <p class="how__footer">
+        <a href="/how-it-works">See how a request moves →</a>
       </p>
     </div>
   </section>
+
+  <section class="section" aria-labelledby="models-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Models" />
+          <h2 id="models-title">One model live. Four planned.</h2>
+        </div>
+        <p class="lede">
+          LFM3-1.7B runs today. Qwen3 models are in planning; they are not available to call
+          or host yet.
+        </p>
+      </div>
+
+      <div class="models__live">
+        <ModelCard
+          name="LFM3-1.7B"
+          status="live"
+          params="1.7B"
+          vram="~4 GB or CPU"
+          ram="8 GB"
+          backend="Ollama"
+          fit="CPU / 4–7 GB GPU"
+          href="/models#lfm3-1-7b"
+        />
+        <aside class="models__aside">
+          <h3>Runs on ordinary hardware</h3>
+          <p>
+            LFM3-1.7B runs on a CPU or a 4–7 GB GPU with 8 GB of system RAM. The worker app
+            checks the real machine before it accepts jobs.
+          </p>
+          <a class="button button--secondary" href="/contribute#qualify">Check your PC</a>
+        </aside>
+      </div>
+
+      <p class="models__strip-label">Planned</p>
+      <div class="models__strip">
+        {plannedModels.map((model) => <ModelCard {...model} status="planned" />)}
+      </div>
+
+      <p class="models__footnote">
+        Specs are estimates from 4-bit footprints plus ~15% headroom. The signed manifest is
+        authoritative. Minimum specs are per worker, not per request.
+      </p>
+      <p class="models__footer"><a href="/models">See all models →</a></p>
+    </div>
+  </section>
+
+  <section class="section trust" aria-labelledby="trust-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Trust" />
+          <h2 id="trust-title">Limits and failure handling are part of the design.</h2>
+        </div>
+        <p class="lede">
+          The worker is a guest on a contributor's PC. The scheduler plans around limits,
+          heartbeats, and clean failure.
+        </p>
+      </div>
+
+      <div class="trust__grid">
+        <article class="trust__item">
+          <h3>Limits are enforced locally.</h3>
+          <p>
+            Power, thermal, network, and schedule limits are checked on the worker machine.
+            A job outside those limits is refused.
+          </p>
+        </article>
+        <article class="trust__item">
+          <h3>No prompt logging by default.</h3>
+          <p>
+            EasyAI does not log prompt text by default. The assigned worker sees the prompt
+            and intermediate inference data to run the job.
+          </p>
+        </article>
+        <article class="trust__item">
+          <h3>Failed workers replan.</h3>
+          <p>
+            If a worker drops, the scheduler retries inside a bounded plan — at most two
+            attempts — then fails the request cleanly.
+          </p>
+        </article>
+      </div>
+
+      <p class="trust__footer"><a href="/security">Read the security model →</a></p>
+    </div>
+  </section>
+
+  <section class="api-band" aria-labelledby="api-title">
+    <div class="container api-band__grid">
+      <div class="api-band__copy">
+        <SectionLabel label="API" tone="inverse" />
+        <p class="api-band__endpoint">POST /v1/chat/completions</p>
+        <h2 id="api-title">Chat completions, OpenAI-compatible.</h2>
+        <p class="api-band__lede">
+          Send messages to a live model and stream the response. The request shape matches
+          the OpenAI chat completions API; the model key is <code>lfm3</code>.
+        </p>
+        <a class="button button--primary" href="#access">Request access</a>
+      </div>
+
+      <div class="api-band__code">
+        <CodeBlock tabs={codeTabs} title="Chat completions examples" theme="dark" id="home-api" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section access-band" id="access" aria-labelledby="access-title">
+    <div class="container access-band__grid">
+      <div>
+        <SectionLabel label="Access" />
+        <h2 id="access-title">Access is invite-only.</h2>
+        <p class="lede">
+          Tell us whether you want to call the API, contribute a PC, or both. We review
+          requests manually and email invites when capacity opens.
+        </p>
+      </div>
+
+      <div class="access-band__panel" data-waitlist>
+        <p class="access-band__eyebrow">Waitlist</p>
+        <p class="access-band__placeholder">
+          The request form is being connected. No email is collected on this page yet.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    import { startStatusPolling } from '../scripts/status';
+
+    const root = document.querySelector<HTMLElement>('[data-status-root]');
+    if (root) startStatusPolling(root);
+  </script>
 </BaseLayout>
 
 <style>
-  .hero-title {
+  /* Hero */
+  .hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding-block: var(--space-10) var(--space-9);
+  }
+
+  .hero::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 70% 80% at 20% 10%, #000 0%, transparent 75%);
+    mask-image: radial-gradient(ellipse 70% 80% at 20% 10%, #000 0%, transparent 75%);
+    pointer-events: none;
+  }
+
+  .hero__grid {
+    display: grid;
+    gap: var(--space-9);
+  }
+
+  .hero__copy {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-5);
+  }
+
+  .hero__copy .eyebrow {
+    margin-bottom: 0;
+  }
+
+  .hero h1 {
     max-width: 18ch;
   }
 
-  .lede {
-    margin-top: var(--space-5);
-  }
-
-  .hero-actions {
+  .hero__actions {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-3);
-    margin-top: var(--space-7);
+    margin-top: var(--space-2);
   }
 
-  .hero-note {
-    margin-top: var(--space-5);
+  .hero__note {
     color: var(--muted);
     font-family: var(--font-mono);
     font-size: var(--text-label);
@@ -61,19 +423,457 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text-transform: uppercase;
   }
 
-  .scaffold {
-    border-top: var(--border-width) solid var(--line);
+  .hero__panel {
+    min-width: 0;
+  }
+
+  @media (max-width: 767px) {
+    .hero__actions,
+    .path-card__action,
+    .api-band__copy .button {
+      width: 100%;
+    }
+
+    .hero__actions .button {
+      width: 100%;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .hero {
+      padding-block: var(--space-12) var(--space-10);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .hero__grid {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: var(--space-10);
+      align-items: center;
+    }
+  }
+
+  /* Section headers */
+  .section-head {
+    display: grid;
+    gap: var(--space-4);
+    margin-bottom: var(--space-8);
+  }
+
+  .section-head h2 {
+    max-width: 22ch;
+  }
+
+  .section-head .lede {
+    max-width: 52ch;
+  }
+
+  @media (min-width: 900px) {
+    .section-head {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      align-items: end;
+      gap: var(--space-9);
+      margin-bottom: var(--space-10);
+    }
+  }
+
+  /* Two ways in */
+  .ways__grid {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .path-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+
+  .path-card--contribute {
+    border-top: var(--rail-width) solid var(--accent);
+  }
+
+  .path-card h3 {
+    font-size: clamp(1.375rem, 2vw, 1.75rem);
+  }
+
+  .path-card__lede {
+    max-width: 44ch;
     color: var(--muted);
   }
 
-  .scaffold h2 {
-    color: var(--ink);
+  .path-card__list {
+    display: grid;
+    gap: var(--space-2);
+    margin: var(--space-1) 0 var(--space-3);
+    padding: 0;
+    list-style: none;
+  }
+
+  .path-card__list li {
+    position: relative;
+    padding-left: var(--space-5);
+    color: var(--muted);
+  }
+
+  .path-card__list li::before {
+    content: '—';
+    position: absolute;
+    left: 0;
+    color: var(--faint);
+  }
+
+  .path-card__action {
+    margin-top: auto;
+  }
+
+  @media (min-width: 768px) {
+    .path-card {
+      padding: var(--space-8);
+    }
+  }
+
+  @media (min-width: 900px) {
+    .ways__grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-6);
+    }
+  }
+
+  /* How it works */
+  .how {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--surface-sunken);
+  }
+
+  .how__grid {
+    display: grid;
+    gap: var(--space-6);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: none;
+  }
+
+  .step {
+    padding-top: var(--space-5);
+    border-top: var(--border-width) solid var(--line-strong);
+  }
+
+  .step__number {
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+  }
+
+  .step h3 {
+    margin-top: var(--space-3);
+    font-size: 1.375rem;
+  }
+
+  .step p {
+    max-width: 40ch;
+    margin-top: var(--space-3);
+    color: var(--muted);
+  }
+
+  .how__footer {
+    margin-top: var(--space-8);
+  }
+
+  .how__footer a {
+    font-weight: 600;
+  }
+
+  @media (min-width: 900px) {
+    .how__grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-8);
+    }
+  }
+
+  /* Models */
+  .models__live {
+    display: grid;
+    gap: var(--space-5);
+    margin-bottom: var(--space-9);
+  }
+
+  .models__live .model-card {
+    height: 100%;
+  }
+
+  .models__aside {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface-sunken);
+  }
+
+  .models__aside h3 {
     font-size: var(--text-h4);
   }
 
-  .scaffold p {
-    max-width: 60ch;
-    margin-top: var(--space-3);
+  .models__aside p {
+    color: var(--muted);
+  }
+
+  .models__strip-label {
+    margin-bottom: var(--space-3);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .models__strip {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .models__footnote {
+    max-width: 78ch;
+    margin-top: var(--space-6);
+    color: var(--muted);
     font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .models__footer {
+    margin-top: var(--space-5);
+  }
+
+  .models__footer a {
+    font-weight: 600;
+  }
+
+  @media (min-width: 768px) {
+    .models__live {
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+      gap: var(--space-6);
+    }
+  }
+
+  @media (min-width: 640px) {
+    .models__strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .models__strip {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  /* Trust */
+  .trust {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--surface);
+  }
+
+  .trust__grid {
+    display: grid;
+    gap: var(--space-6);
+  }
+
+  .trust__item {
+    padding-top: var(--space-5);
+    border-top: var(--border-width) solid var(--line);
+  }
+
+  .trust__item h3 {
+    font-size: var(--text-h4);
+  }
+
+  .trust__item p {
+    margin-top: var(--space-3);
+    color: var(--muted);
+  }
+
+  .trust__footer {
+    margin-top: var(--space-8);
+    font-weight: 600;
+  }
+
+  @media (min-width: 900px) {
+    .trust__grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-8);
+    }
+  }
+
+  /* API band */
+  .api-band {
+    padding-block: var(--section-space);
+    background: #141416;
+    color: #f2f2ee;
+  }
+
+  .api-band__grid {
+    display: grid;
+    gap: var(--space-8);
+    align-items: center;
+  }
+
+  .api-band__copy {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-4);
+  }
+
+  .api-band__endpoint {
+    padding: 6px 10px;
+    border: 1px solid #33333a;
+    border-radius: var(--radius-chip);
+    color: #7fd6a8;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.02em;
+  }
+
+  .api-band h2 {
+    max-width: 18ch;
+    color: #f2f2ee;
+  }
+
+  .api-band__lede {
+    max-width: 44ch;
+    color: #b9b9b1;
+  }
+
+  .api-band__lede code {
+    padding: 0.1em 0.3em;
+    border-radius: var(--radius-tag);
+    background: #26262b;
+    color: #f2f2ee;
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+  }
+
+  .api-band__code {
+    min-width: 0;
+  }
+
+  @media (min-width: 768px) {
+    .api-band {
+      padding-block: var(--section-space-wide);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .api-band__grid {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: var(--space-10);
+    }
+  }
+
+  /* Access */
+  .access-band {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--accent-soft);
+  }
+
+  .access-band__grid {
+    display: grid;
+    gap: var(--space-8);
+    align-items: center;
+  }
+
+  .access-band h2 {
+    max-width: 16ch;
+  }
+
+  .access-band .lede {
+    max-width: 46ch;
+    margin-top: var(--space-4);
+    color: var(--ink);
+  }
+
+  .access-band__panel {
+    max-width: 520px;
+    padding: var(--space-6);
+    border: var(--border-width) dashed var(--line-strong);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .access-band__eyebrow {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .access-band__placeholder {
+    margin-top: var(--space-3);
+    color: var(--muted);
+  }
+
+  @media (min-width: 900px) {
+    .access-band__grid {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: var(--space-10);
+    }
+  }
+
+  /* Motion */
+  @media (prefers-reduced-motion: no-preference) {
+    .hero__copy > * {
+      animation: hero-enter var(--motion-hero) var(--ease-standard) both;
+    }
+
+    .hero__copy > *:nth-child(2) {
+      animation-delay: 60ms;
+    }
+
+    .hero__copy > *:nth-child(3) {
+      animation-delay: 120ms;
+    }
+
+    .hero__copy > *:nth-child(4) {
+      animation-delay: 180ms;
+    }
+
+    .hero__copy > *:nth-child(5) {
+      animation-delay: 240ms;
+    }
+
+    .hero__panel {
+      animation: hero-enter var(--motion-hero) var(--ease-standard) 120ms both;
+    }
+  }
+
+  @keyframes hero-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 </style>

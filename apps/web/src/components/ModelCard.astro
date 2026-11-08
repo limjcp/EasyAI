@@ -1,0 +1,174 @@
+---
+import StatusChip, { type StatusChipStatus } from './StatusChip.astro';
+
+export interface Props {
+  name: string;
+  status: 'live' | 'planned' | 'qualification';
+  params: string;
+  vram: string;
+  ram: string;
+  backend: string;
+  fit: string;
+  href?: string;
+}
+
+const { name, status, params, vram, ram, backend, fit, href } = Astro.props;
+
+const chip: Record<Props['status'], { status: StatusChipStatus; label: string }> = {
+  live: { status: 'live', label: 'Catalog live' },
+  planned: { status: 'planned', label: 'Planned' },
+  qualification: { status: 'limited', label: 'In qualification' },
+};
+
+const titleId = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}-title`;
+---
+
+<article
+  class:list={['model-card', `model-card--${status}`]}
+  data-model-status={status}
+  aria-labelledby={titleId}
+>
+  <header class="model-card__header">
+    <h3 class="model-card__title" id={titleId}>{name}</h3>
+    <StatusChip status={chip[status].status} label={chip[status].label} />
+  </header>
+
+  <dl class="model-card__specs">
+    <div class="model-card__spec">
+      <dt>Params</dt>
+      <dd>{params}</dd>
+    </div>
+    <div class="model-card__spec">
+      <dt>Min VRAM</dt>
+      <dd>{vram}</dd>
+    </div>
+    <div class="model-card__spec">
+      <dt>Min RAM</dt>
+      <dd>{ram}</dd>
+    </div>
+    <div class="model-card__spec">
+      <dt>Backend</dt>
+      <dd>{backend}</dd>
+    </div>
+    <div class="model-card__spec model-card__spec--wide">
+      <dt>Fits</dt>
+      <dd>{fit}</dd>
+    </div>
+  </dl>
+
+  {
+    href && (
+      <p class="model-card__footer">
+        <a class="model-card__link" href={href}>
+          View model details
+          <span aria-hidden="true">→</span>
+        </a>
+      </p>
+    )
+  }
+</article>
+
+<style>
+  .model-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    min-width: 0;
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .model-card--live {
+    border-left: var(--rail-width) solid var(--accent);
+  }
+
+  .model-card--planned,
+  .model-card--qualification {
+    border-style: dashed;
+    border-color: var(--line-strong);
+    background: transparent;
+  }
+
+  .model-card--planned .model-card__title,
+  .model-card--qualification .model-card__title {
+    color: var(--muted);
+  }
+
+  .model-card--planned dt,
+  .model-card--planned dd,
+  .model-card--qualification dt,
+  .model-card--qualification dd {
+    color: var(--muted);
+  }
+
+  .model-card__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .model-card__title {
+    font-size: var(--text-h4);
+    line-height: var(--leading-h4);
+    letter-spacing: -0.01em;
+  }
+
+  .model-card__specs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+    margin: 0;
+  }
+
+  .model-card__spec {
+    min-width: 0;
+  }
+
+  .model-card__spec--wide {
+    grid-column: 1 / -1;
+  }
+
+  .model-card__spec dt {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .model-card__spec dd {
+    margin-top: 2px;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .model-card__footer {
+    margin-top: auto;
+  }
+
+  .model-card__link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    color: var(--accent);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .model-card__link:hover {
+    color: var(--accent-hover);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+</style>

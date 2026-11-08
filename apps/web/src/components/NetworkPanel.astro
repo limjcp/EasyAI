@@ -1,0 +1,291 @@
+---
+export interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+---
+
+<section
+  class:list={['network-panel', className]}
+  data-status-surface
+  data-stale="true"
+  aria-labelledby="network-panel-title"
+>
+  <div class="network-panel__header">
+    <h2 class="network-panel__title" id="network-panel-title">Network</h2>
+    <p class="network-panel__status">
+      <span class="network-panel__status-dot" aria-hidden="true"></span>
+      <span data-status-header>Status unavailable</span>
+    </p>
+  </div>
+
+  <ol class="network-panel__path" aria-label="Request path">
+    <li class="network-panel__node" data-status-component="client" data-state="unknown">
+      <span class="network-panel__dot" aria-hidden="true"></span>
+      <span class="network-panel__node-label">Client</span>
+      <span class="visually-hidden" data-status-component-state>unknown</span>
+    </li>
+    <li class="network-panel__arrow" aria-hidden="true">→</li>
+    <li class="network-panel__node" data-status-component="gateway" data-state="unknown">
+      <span class="network-panel__dot" aria-hidden="true"></span>
+      <span class="network-panel__node-label">Gateway</span>
+      <span class="visually-hidden" data-status-component-state>unknown</span>
+    </li>
+    <li class="network-panel__arrow" aria-hidden="true">→</li>
+    <li class="network-panel__node" data-status-component="scheduler" data-state="unknown">
+      <span class="network-panel__dot" aria-hidden="true"></span>
+      <span class="network-panel__node-label">Scheduler</span>
+      <span class="visually-hidden" data-status-component-state>unknown</span>
+    </li>
+    <li class="network-panel__arrow" aria-hidden="true">→</li>
+    <li class="network-panel__node" data-status-component="workerNetwork" data-state="unknown">
+      <span class="network-panel__dot" aria-hidden="true"></span>
+      <span class="network-panel__node-label">Worker</span>
+      <span class="visually-hidden" data-status-component-state>unknown</span>
+    </li>
+  </ol>
+
+  <dl class="network-panel__stats">
+    <div class="network-panel__stat">
+      <dt>Workers online</dt>
+      <dd class="tabular">
+        <span data-status-value="workers.active">—</span>
+        <span class="network-panel__stat-note">
+          of <span data-status-value="workers.total">—</span>
+        </span>
+      </dd>
+    </div>
+    <div class="network-panel__stat">
+      <dt>Models live</dt>
+      <dd class="tabular" data-status-value="models.live">—</dd>
+    </div>
+    <div class="network-panel__stat">
+      <dt>p50 first token</dt>
+      <dd class="tabular" data-status-value="p50">—</dd>
+    </div>
+  </dl>
+
+  <p class="network-panel__footer">
+    <a href="/status">Network status →</a>
+  </p>
+</section>
+
+<style>
+  .network-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-6);
+    min-height: 280px;
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+
+  .network-panel__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-bottom: var(--space-4);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .network-panel__title {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .network-panel__status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .network-panel__status-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--faint);
+  }
+
+  .network-panel[data-status='operational'] .network-panel__status-dot {
+    background: var(--accent);
+  }
+
+  .network-panel[data-status='degraded'] .network-panel__status-dot {
+    background: var(--warn-ink);
+  }
+
+  .network-panel[data-status='operational'] .network-panel__status {
+    color: var(--accent);
+  }
+
+  .network-panel[data-status='degraded'] .network-panel__status {
+    color: var(--warn-ink);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .network-panel[data-status='operational'] .network-panel__status-dot {
+      animation: network-pulse 2.4s var(--ease-standard) infinite;
+    }
+  }
+
+  .network-panel__path {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .network-panel__node {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .network-panel__dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--faint);
+  }
+
+  .network-panel__node[data-state='operational'] .network-panel__dot {
+    background: var(--accent);
+  }
+
+  .network-panel__node[data-state='degraded'] .network-panel__dot {
+    background: var(--warn-ink);
+  }
+
+  .network-panel__node[data-state='operational'] .network-panel__node-label {
+    color: var(--ink);
+  }
+
+  .network-panel__arrow {
+    color: var(--faint);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .network-panel__stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-3);
+    margin: 0;
+    padding-top: var(--space-4);
+    border-top: var(--border-width) solid var(--line);
+  }
+
+  .network-panel__stat {
+    min-width: 0;
+  }
+
+  .network-panel__stat dt {
+    min-height: 2.4em;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .network-panel__stat dd {
+    margin-top: var(--space-1);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 1.125rem;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+
+  .network-panel[data-stale] .network-panel__stat dd {
+    color: var(--muted);
+  }
+
+  .network-panel__stat-note {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .network-panel__footer {
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .network-panel__footer a {
+    color: var(--muted);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .network-panel__footer a:hover {
+    color: var(--ink);
+  }
+
+  @media (max-width: 479px) {
+    .network-panel__path {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-1);
+    }
+
+    .network-panel__node {
+      justify-content: flex-start;
+      font-size: 11px;
+    }
+
+    .network-panel__arrow {
+      align-self: center;
+      transform: rotate(90deg);
+    }
+  }
+
+  @keyframes network-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    50% {
+      opacity: 0.55;
+      transform: scale(0.82);
+    }
+  }
+</style>

@@ -1,0 +1,254 @@
+---
+export interface CodeTab {
+  id: string;
+  label: string;
+  language?: string;
+  code: string;
+}
+
+export interface Props {
+  tabs: CodeTab[];
+  title?: string;
+  theme?: 'light' | 'dark';
+  id?: string;
+}
+
+const { tabs, title, theme = 'light', id } = Astro.props;
+
+interface BlockIdStore {
+  count: number;
+}
+
+const store = ((globalThis as { __easyaiBlockIds?: BlockIdStore }).__easyaiBlockIds ??= {
+  count: 0,
+});
+store.count += 1;
+
+const blockId = id ?? `code-block-${store.count}`;
+const tabId = (tab: CodeTab): string => `${blockId}-tab-${tab.id}`;
+const panelId = (tab: CodeTab): string => `${blockId}-panel-${tab.id}`;
+---
+
+<div class:list={['code-block', `code-block--${theme}`]} data-code-block>
+  <div class="code-block__bar">
+    <div class="code-block__tabs" role="tablist" aria-label={title ?? 'Code examples'}>
+      {
+        tabs.map((tab, index) => (
+          <button
+            class="code-block__tab"
+            type="button"
+            role="tab"
+            id={tabId(tab)}
+            aria-controls={panelId(tab)}
+            aria-selected={index === 0 ? 'true' : 'false'}
+            tabindex={index === 0 ? 0 : -1}
+            data-code-tab
+          >
+            {tab.label}
+          </button>
+        ))
+      }
+    </div>
+    <button class="code-block__copy" type="button" data-code-copy aria-label="Copy code example">
+      Copy
+    </button>
+  </div>
+
+  {
+    tabs.map((tab, index) => (
+      <div
+        class="code-block__panel"
+        role="tabpanel"
+        id={panelId(tab)}
+        aria-labelledby={tabId(tab)}
+        data-code-panel
+        hidden={index !== 0}
+      >
+        <pre tabindex="0"><code class={`language-${tab.language ?? tab.id}`}>{tab.code}</code></pre>
+      </div>
+    ))
+  }
+
+  <span class="visually-hidden" role="status" aria-live="polite" data-code-status></span>
+</div>
+
+<script>
+  const RESET_MS = 2000;
+
+  function initCodeBlock(root: HTMLElement): void {
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-code-tab]'));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>('[data-code-panel]'));
+    const copyButton = root.querySelector<HTMLButtonElement>('[data-code-copy]');
+    const liveRegion = root.querySelector<HTMLElement>('[data-code-status]');
+
+    if (tabs.length === 0) return;
+
+    let resetTimer: number | undefined;
+
+    const selectedIndex = (): number => {
+      const index = tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true');
+      return index === -1 ? 0 : index;
+    };
+
+    const select = (index: number, moveFocus = false): void => {
+      tabs.forEach((tab, tabIndex) => {
+        const isSelected = tabIndex === index;
+        tab.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        tab.tabIndex = isSelected ? 0 : -1;
+        panels[tabIndex]?.toggleAttribute('hidden', !isSelected);
+      });
+
+      if (moveFocus) tabs[index]?.focus();
+    };
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => select(index));
+
+      tab.addEventListener('keydown', (event) => {
+        let next = index;
+
+        if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+        else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        else return;
+
+        event.preventDefault();
+        select(next, true);
+      });
+    });
+
+    const announce = (message: string): void => {
+      if (liveRegion) liveRegion.textContent = message;
+      if (!copyButton) return;
+
+      if (resetTimer !== undefined) window.clearTimeout(resetTimer);
+      copyButton.textContent = message;
+      resetTimer = window.setTimeout(() => {
+        copyButton.textContent = 'Copy';
+        if (liveRegion) liveRegion.textContent = '';
+      }, RESET_MS);
+    };
+
+    copyButton?.addEventListener('click', async () => {
+      const panel = panels[selectedIndex()] ?? panels[0];
+      const source = panel?.querySelector('code')?.textContent ?? '';
+
+      try {
+        await navigator.clipboard.writeText(source);
+        announce('Copied');
+      } catch {
+        announce('Copy failed');
+      }
+    });
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-code-block]').forEach(initCodeBlock);
+</script>
+
+<style>
+  .code-block {
+    --code-bg: var(--surface-sunken);
+    --code-bar: var(--canvas);
+    --code-line: var(--line);
+    --code-ink: var(--ink);
+    --code-muted: var(--muted);
+    --code-accent: var(--accent);
+
+    overflow: hidden;
+    border: var(--border-width) solid var(--code-line);
+    border-radius: var(--radius-card);
+    background: var(--code-bg);
+    color: var(--code-ink);
+  }
+
+  .code-block--dark {
+    --code-bg: #141416;
+    --code-bar: #1b1b1f;
+    --code-line: #33333a;
+    --code-ink: #f2f2ee;
+    --code-muted: #a6a6a0;
+    --code-accent: #7fd6a8;
+  }
+
+  .code-block__bar {
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    min-height: 36px;
+    border-bottom: var(--border-width) solid var(--code-line);
+    background: var(--code-bar);
+  }
+
+  .code-block__tabs {
+    display: flex;
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .code-block__tab {
+    flex: none;
+    min-height: 36px;
+    padding: 0 var(--space-4);
+    border-right: var(--border-width) solid var(--code-line);
+    color: var(--code-muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .code-block__tab[aria-selected='true'] {
+    background: var(--code-bg);
+    color: var(--code-ink);
+    box-shadow: inset 0 -2px 0 var(--code-accent);
+  }
+
+  .code-block__tab:hover {
+    color: var(--code-ink);
+  }
+
+  .code-block__copy {
+    flex: none;
+    min-height: 36px;
+    padding: 0 var(--space-4);
+    border-left: var(--border-width) solid var(--code-line);
+    color: var(--code-muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .code-block__copy:hover {
+    color: var(--code-ink);
+  }
+
+  .code-block__panel {
+    min-height: 260px;
+  }
+
+  .code-block__panel:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .code-block pre {
+    min-height: 260px;
+    margin: 0;
+    padding: var(--space-5);
+    overflow-x: auto;
+    color: var(--code-ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+    line-height: var(--leading-code);
+    tab-size: 2;
+  }
+
+  .code-block code {
+    font-family: inherit;
+  }
+</style>

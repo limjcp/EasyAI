@@ -1,0 +1,106 @@
+---
+export interface StatCell {
+  label: string;
+  valueKey: string;
+  valueFormat?: 'integer' | 'compact' | 'duration';
+  value?: string;
+  context: string;
+  ariaLabel: string;
+}
+
+export interface Props {
+  cells: StatCell[];
+}
+
+const { cells } = Astro.props;
+---
+
+<section class="stat-strip" data-status-surface data-stale="true" aria-label="Network stats">
+  <div class="container">
+    <div class="stat-strip__grid">
+      {
+        cells.map((cell) => (
+          <div class="stat" role="group" aria-label={cell.ariaLabel}>
+            <p class="stat__label">{cell.label}</p>
+            <p
+              class="stat__value tabular"
+              data-status-value={cell.valueKey}
+              data-status-format={cell.valueFormat ?? 'integer'}
+            >
+              {cell.value ?? '—'}
+            </p>
+            <p class="stat__context">{cell.context}</p>
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .stat-strip {
+    border-block: var(--border-width) solid var(--line);
+    background: var(--surface);
+  }
+
+  .stat-strip__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    margin: 0;
+    background: var(--line);
+  }
+
+  .stat {
+    display: grid;
+    align-content: start;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-5);
+    background: var(--surface);
+  }
+
+  .stat__label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .stat__value {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: clamp(1.5rem, 2.4vw, 2rem);
+    font-weight: 500;
+    line-height: 1.1;
+    transition: color var(--motion-base) var(--ease-standard);
+  }
+
+  .stat-strip[data-stale] .stat__value {
+    color: var(--muted);
+  }
+
+  .stat__context {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 768px) {
+    .stat-strip__grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .stat {
+      padding: var(--space-6);
+    }
+
+    .stat:first-child {
+      padding-left: 0;
+    }
+  }
+</style>
