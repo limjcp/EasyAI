@@ -16,11 +16,14 @@ import {
   inferenceJobs,
   jobAssignments,
   verificationJobs,
+  workerReputation,
 } from '../src/db/schema.js';
 import { readPromptHold } from '../src/jobs/promptHold.js';
 import { estimateTokens } from '../src/jobs/service.js';
+import { appendTokenChunks, STREAM_EOF } from '../src/jobs/tokenStream.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
-import { promptHoldKey } from '../src/redis/keys.js';
+import { promptHoldKey, tokensKey } from '../src/redis/keys.js';
+import { compareOutputs } from '../src/verification/compare.js';
 import {
   awaitVerificationIdle,
   onJobCompleted,
@@ -32,6 +35,7 @@ import {
   isSampled,
   verificationSampleRate,
 } from '../src/verification/sampling.js';
+import { recordVerdict } from '../src/verification/verdict.js';
 import {
   createJobsScenario,
   type JobsScenario,
@@ -137,6 +141,364 @@ function completedArgs(
   };
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/** Poll a test fixture until it produces a value or the timeout expires. */
+async function waitFor<T>(
+  read: () => Promise<T | null>,
+  timeoutMs = 15_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await read();
+    if (value !== null) {
+      return value;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error('timed out waiting for fixture');
+    }
+    await sleep(20);
+  }
+}
+
+/** Both fixture workers advertise the same backend/build as the source. */
+async function advertiseBackend(
+  scenario: JobsScenario,
+  backend: string | undefined,
+): Promise<void> {
+  await Promise.all(
+    scenario.workerIds.map((workerId) =>
+      db
+        .update(hardwareProfiles)
+        .set({
+          backendCapabilities: {
+            models: [scenario.modelKey],
+            backends: ['llama.cpp'],
+            ...(backend === undefined
+              ? {}
+              : { backend, llamacppBuild: 'test-build' }),
+          },
+        })
+        .where(eq(hardwareProfiles.workerId, workerId)),
+    ),
+  );
+}
+
+interface StartedVerification {
+  pending: Promise<void>;
+  sourceJobId: string;
+  verification: typeof verificationJobs.$inferSelect;
+  shadowJobId: string;
+  shadowAssignmentId: string;
+}
+
+/**
+ * Start the sampled hook and wait for its durable PENDING row, leaving the
+ * shadow job undispatched-to-completion so the caller can simulate the worker.
+ */
+async function startVerification(
+  scenario: JobsScenario,
+  output = LONG_ENOUGH_OUTPUT,
+): Promise<StartedVerification> {
+  const { jobId } = await seedCompletedSource(scenario);
+  const pending = onJobCompleted(completedArgs(scenario, jobId, output));
+
+  const verification = await waitFor(async () => {
+    const [row] = await db
+      .select()
+      .from(verificationJobs)
+      .where(eq(verificationJobs.sourceJobId, jobId))
+      .limit(1);
+    return row ?? null;
+  });
+  const shadowJobId = verification.shadowJobId;
+  if (shadowJobId === null) {
+    throw new Error('verification row has no shadow job');
+  }
+
+  const [assignment] = await db
+    .select({ id: jobAssignments.id })
+    .from(jobAssignments)
+    .where(eq(jobAssignments.jobId, shadowJobId))
+    .limit(1);
+  if (!assignment) {
+    throw new Error('shadow assignment missing');
+  }
+
+  return {
+    pending,
+    sourceJobId: jobId,
+    verification,
+    shadowJobId,
+    shadowAssignmentId: assignment.id,
+  };
+}
+
+/** Simulate a worker's token stream followed by its completion sentinel. */
+async function streamShadowOutput(
+  assignmentId: string,
+  words: readonly string[],
+): Promise<void> {
+  await appendTokenChunks(
+    assignmentId,
+    words.map((token, index) => ({ token, index })),
+  );
+  await appendTokenChunks(assignmentId, [
+    { token: STREAM_EOF, index: words.length },
+  ]);
+}
+
+/** Insert a completed source job plus the PENDING verification row. */
+async function seedVerdictSource(
+  scenario: JobsScenario,
+  workerId: string,
+): Promise<string> {
+  const [job] = await db
+    .insert(inferenceJobs)
+    .values({
+      userId: scenario.userId,
+      modelId: scenario.modelId,
+      status: 'COMPLETED',
+      completedAt: new Date(),
+      maxOutputTokens: 64,
+    })
+    .returning({ id: inferenceJobs.id });
+  if (!job) {
+    throw new Error('source job insert failed');
+  }
+  scenario.trackJob(job.id);
+
+  await db.insert(verificationJobs).values({
+    id: randomUUID(),
+    sourceJobId: job.id,
+    workerId,
+    verdict: 'PENDING',
+  });
+
+  return job.id;
+}
+
+async function reputationRow(
+  workerId: string,
+): Promise<typeof workerReputation.$inferSelect | null> {
+  const [row] = await db
+    .select()
+    .from(workerReputation)
+    .where(eq(workerReputation.workerId, workerId))
+    .limit(1);
+  return row ?? null;
+}
+
+describe('compareOutputs', () => {
+  it('returns MATCH with agreement 1 for identical text', () => {
+    const text = 'the quick brown fox jumps over the lazy dog';
+    const result = compareOutputs(text, text);
+    expect(result).toEqual({
+      verdict: 'MATCH',
+      agreement: 1,
+      tokenCountRatio: 1,
+    });
+    expect(result.reason).toBeUndefined();
+  });
+
+  it('tolerates one renamed word in forty', () => {
+    const words = Array.from({ length: 40 }, (_, index) => `word${index}`);
+    const changed = [...words];
+    changed[20] = 'different';
+    const result = compareOutputs(words.join(' '), changed.join(' '));
+    expect(result.verdict).toBe('MATCH');
+    expect(result.tokenCountRatio).toBe(1);
+    expect(result.agreement).toBeCloseTo(39 / 40);
+  });
+
+  it('flags half the text removed as a length mismatch', () => {
+    const words = Array.from({ length: 40 }, (_, index) => `word${index}`);
+    const result = compareOutputs(words.join(' '), words.slice(0, 20).join(' '));
+    expect(result.verdict).toBe('INCONCLUSIVE');
+    expect(result.reason).toBe('LENGTH_MISMATCH');
+    expect(result.tokenCountRatio).toBeCloseTo(0.5);
+  });
+
+  it('returns MISMATCH for completely different text of equal length', () => {
+    const left = Array.from({ length: 40 }, (_, index) => `left${index}`);
+    const right = Array.from({ length: 40 }, (_, index) => `right${index}`);
+    const result = compareOutputs(left.join(' '), right.join(' '));
+    expect(result.verdict).toBe('MISMATCH');
+    expect(result.reason).toBeUndefined();
+    expect(result.agreement).toBe(0);
+    expect(result.tokenCountRatio).toBe(1);
+  });
+
+  it('returns EMPTY_OUTPUT when either side is empty', () => {
+    const result = compareOutputs('the source output', '   ');
+    expect(result.verdict).toBe('INCONCLUSIVE');
+    expect(result.reason).toBe('EMPTY_OUTPUT');
+    expect(result.agreement).toBe(0);
+    expect(result.tokenCountRatio).toBe(0);
+  });
+
+  it('compares only the first 4096 words of a 5000-word output', () => {
+    const head = Array.from({ length: 4_096 }, (_, index) => `word${index}`);
+    const tailA = Array.from({ length: 904 }, () => 'tail-a');
+    const tailB = Array.from({ length: 904 }, () => 'tail-b');
+    const result = compareOutputs(
+      [...head, ...tailA].join(' '),
+      [...head, ...tailB].join(' '),
+    );
+    expect(result.verdict).toBe('MATCH');
+    expect(result.agreement).toBe(1);
+    expect(result.tokenCountRatio).toBe(1);
+  });
+});
+
+describe('recordVerdict', () => {
+  it('records a MATCH and increments the match counter', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      const workerId = scenario.workerIds[0]!;
+      const sourceJobId = await seedVerdictSource(scenario, workerId);
+
+      await recordVerdict({
+        sourceJobId,
+        verdict: 'MATCH',
+        agreement: 1,
+        tokenCountRatio: 1,
+      });
+
+      const [verification] = await db
+        .select()
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, sourceJobId));
+      expect(verification?.verdict).toBe('MATCH');
+      expect(verification?.reason).toBeNull();
+      expect(verification?.agreement).toBe(1);
+      expect(verification?.tokenCountRatio).toBe(1);
+      expect(verification?.completedAt).not.toBeNull();
+
+      const reputation = await reputationRow(workerId);
+      expect(reputation?.verificationMatches).toBe(1);
+      expect(reputation?.verificationMismatches).toBe(0);
+      expect(reputation?.lastVerifiedAt).not.toBeNull();
+      expect(reputation?.quarantinedAt).toBeNull();
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('does nothing when no verification row exists', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      const workerId = scenario.workerIds[0]!;
+      await expect(
+        recordVerdict({ sourceJobId: randomUUID(), verdict: 'MATCH' }),
+      ).resolves.toBeUndefined();
+      expect(await reputationRow(workerId)).toBeNull();
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('quarantines only on the third mismatch with a rate of at least 50%', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      const workerId = scenario.workerIds[0]!;
+      const sourceJobIds = [
+        await seedVerdictSource(scenario, workerId),
+        await seedVerdictSource(scenario, workerId),
+        await seedVerdictSource(scenario, workerId),
+      ];
+
+      await recordVerdict({ sourceJobId: sourceJobIds[0]!, verdict: 'MISMATCH' });
+      expect((await reputationRow(workerId))?.verificationMismatches).toBe(1);
+      expect((await reputationRow(workerId))?.quarantinedAt).toBeNull();
+
+      await recordVerdict({ sourceJobId: sourceJobIds[1]!, verdict: 'MISMATCH' });
+      expect((await reputationRow(workerId))?.verificationMismatches).toBe(2);
+      expect((await reputationRow(workerId))?.quarantinedAt).toBeNull();
+
+      await recordVerdict({ sourceJobId: sourceJobIds[2]!, verdict: 'MISMATCH' });
+      const reputation = await reputationRow(workerId);
+      expect(reputation?.verificationMismatches).toBe(3);
+      expect(reputation?.quarantinedAt).not.toBeNull();
+      expect(reputation?.quarantineReason).toBe('VERIFICATION_MISMATCH');
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('does not clear an existing quarantine on a later MATCH', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      const workerId = scenario.workerIds[0]!;
+      const quarantinedAt = new Date();
+      await db.insert(workerReputation).values({
+        workerId,
+        verificationMatches: 1,
+        verificationMismatches: 3,
+        quarantinedAt,
+        quarantineReason: 'VERIFICATION_MISMATCH',
+      });
+      const sourceJobId = await seedVerdictSource(scenario, workerId);
+
+      await recordVerdict({ sourceJobId, verdict: 'MATCH' });
+
+      const reputation = await reputationRow(workerId);
+      expect(reputation?.verificationMatches).toBe(2);
+      expect(reputation?.verificationMismatches).toBe(3);
+      expect(reputation?.quarantinedAt?.getTime()).toBe(quarantinedAt.getTime());
+      expect(reputation?.quarantineReason).toBe('VERIFICATION_MISMATCH');
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('leaves both counters unchanged for INCONCLUSIVE', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      const workerId = scenario.workerIds[0]!;
+      await db.insert(workerReputation).values({
+        workerId,
+        verificationMatches: 2,
+        verificationMismatches: 1,
+      });
+      const sourceJobId = await seedVerdictSource(scenario, workerId);
+
+      await recordVerdict({
+        sourceJobId,
+        verdict: 'INCONCLUSIVE',
+        reason: 'NON_DETERMINISTIC_BACKEND',
+      });
+
+      const reputation = await reputationRow(workerId);
+      expect(reputation?.verificationMatches).toBe(2);
+      expect(reputation?.verificationMismatches).toBe(1);
+      expect(reputation?.lastVerifiedAt).not.toBeNull();
+      expect(reputation?.quarantinedAt).toBeNull();
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+});
+
 describe('verification sampling', () => {
   it('is stable for the same id and exact at the rate bounds', () => {
     const jobId = `stable-${randomUUID()}`;
@@ -192,34 +554,24 @@ describe('verification coordinator', () => {
     try {
       const sourceWorkerId = scenario.workerIds[0]!;
       const shadowWorkerId = scenario.workerIds[1]!;
-
       // Both advertise the runtime the shadow must match against.
-      const capabilities = {
-        models: [scenario.modelKey],
-        backends: ['llama.cpp'],
-        backend: 'llamacpp',
-        llamacppBuild: 'test-build',
-      };
-      await Promise.all(
-        [sourceWorkerId, shadowWorkerId].map((workerId) =>
-          db
-            .update(hardwareProfiles)
-            .set({ backendCapabilities: capabilities })
-            .where(eq(hardwareProfiles.workerId, workerId)),
-        ),
-      );
+      await advertiseBackend(scenario, 'llamacpp');
 
       const { jobId, assignmentId } = await seedCompletedSource(scenario);
       expect(estimateTokens(LONG_ENOUGH_OUTPUT)).toBeGreaterThanOrEqual(8);
 
-      await onJobCompleted(completedArgs(scenario, jobId));
+      // Dispatch runs detached but the verification row lands before the
+      // verdict path starts, so the PENDING state is observable.
+      const pending = onJobCompleted(completedArgs(scenario, jobId));
+      const verification = await waitFor(async () => {
+        const [row] = await db
+          .select()
+          .from(verificationJobs)
+          .where(eq(verificationJobs.sourceJobId, jobId))
+          .limit(1);
+        return row ?? null;
+      });
 
-      const rows = await db
-        .select()
-        .from(verificationJobs)
-        .where(eq(verificationJobs.sourceJobId, jobId));
-      expect(rows).toHaveLength(1);
-      const verification = rows[0]!;
       expect(verification.verdict).toBe('PENDING');
       expect(verification.sourceJobId).toBe(jobId);
       expect(verification.sourceAssignmentId).toBe(assignmentId);
@@ -228,7 +580,10 @@ describe('verification coordinator', () => {
       expect(verification.completedAt).toBeNull();
 
       const shadowJobId = verification.shadowJobId!;
-      redisKeys.push(promptHoldKey(shadowJobId), verificationPromptKey(jobId));
+      redisKeys.push(
+        promptHoldKey(shadowJobId),
+        verificationPromptKey(jobId),
+      );
 
       const [shadow] = await db
         .select()
@@ -236,9 +591,13 @@ describe('verification coordinator', () => {
         .where(eq(inferenceJobs.id, shadowJobId));
       expect(shadow?.purpose).toBe('verification');
       expect(shadow?.verificationOfJobId).toBe(jobId);
-      expect(['PENDING', 'RESERVED', 'ASSIGNED', 'READY']).toContain(
-        shadow?.status,
-      );
+      expect([
+        'PENDING',
+        'RESERVED',
+        'ASSIGNED',
+        'READY',
+        'STREAMING',
+      ]).toContain(shadow?.status);
 
       const shadowAssignments = await db
         .select()
@@ -271,6 +630,27 @@ describe('verification coordinator', () => {
       expect(await redis.get(verificationPromptKey(jobId))).toBe(
         SOURCE_PROMPT,
       );
+
+      // The simulated worker re-executes the same prompt and agrees, so the
+      // coordinator records MATCH and clears every verification artefact.
+      const shadowAssignmentId = shadowAssignments[0]!.id;
+      redisKeys.push(tokensKey(shadowAssignmentId));
+      await streamShadowOutput(
+        shadowAssignmentId,
+        LONG_ENOUGH_OUTPUT.split(' '),
+      );
+      await pending;
+
+      const [completed] = await db
+        .select()
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, jobId));
+      expect(completed?.verdict).toBe('MATCH');
+      expect(completed?.agreement).toBe(1);
+      expect(completed?.completedAt).not.toBeNull();
+      expect(await readPromptHold(shadowJobId)).toBeNull();
+      expect(await redis.get(verificationPromptKey(jobId))).toBeNull();
+      expect(await redis.xLastEntry(tokensKey(shadowAssignmentId))).toBeNull();
 
       await awaitVerificationIdle();
     } finally {
@@ -452,7 +832,7 @@ describe('verification coordinator', () => {
     }
   });
 
-  it('keeps a PENDING row when shadow dispatch fails after insertion', async () => {
+  it('records NO_WORKER when shadow dispatch fails after insertion', async () => {
     process.env[SAMPLE_ENV] = '1';
     const scenario = await createJobsScenario({
       workerCount: 2,
@@ -510,8 +890,10 @@ describe('verification coordinator', () => {
         .where(eq(verificationJobs.sourceJobId, jobId));
       expect(rows).toHaveLength(1);
       const verification = rows[0]!;
-      expect(verification.verdict).toBe('PENDING');
+      expect(verification.verdict).toBe('INCONCLUSIVE');
+      expect(verification.reason).toBe('NO_WORKER');
       expect(verification.workerId).toBe(sourceWorkerId);
+      expect(verification.completedAt).not.toBeNull();
 
       const shadowJobId = verification.shadowJobId!;
       redisKeys.push(promptHoldKey(shadowJobId), verificationPromptKey(jobId));
@@ -523,8 +905,179 @@ describe('verification coordinator', () => {
       expect(shadow?.status).toBe('FAILED');
       expect(shadow?.failureCode).toBe('NO_CAPACITY');
 
-      // The holds are already written and expire on their own if unused.
-      expect(await readPromptHold(shadowJobId)).toBe(SOURCE_PROMPT);
+      // The verdict path deletes both prompt keys.
+      expect(await readPromptHold(shadowJobId)).toBeNull();
+      expect(
+        await (await getRedis()).get(verificationPromptKey(jobId)),
+      ).toBeNull();
+    } finally {
+      await deleteKeys(redisKeys);
+      await scenario.cleanup();
+    }
+  }, 20_000);
+
+  it('records MISMATCH and quarantines a worker whose shadow disagrees', async () => {
+    process.env[SAMPLE_ENV] = '1';
+    const scenario = await createJobsScenario({
+      workerCount: 2,
+      stageCount: 1,
+    });
+    const redisKeys: string[] = [];
+    try {
+      await advertiseBackend(scenario, 'llamacpp');
+      const sourceWorkerId = scenario.workerIds[0]!;
+      // Two prior disagreements put this verdict one short of quarantine.
+      await db.insert(workerReputation).values({
+        workerId: sourceWorkerId,
+        verificationMismatches: 2,
+      });
+
+      const sourceOutput =
+        'alpha bravo charlie delta echo foxtrot golf hotel india juliet';
+      const garbageOutput =
+        'kilo lima mike november oscar papa quebec romeo sierra tango';
+
+      const started = await startVerification(scenario, sourceOutput);
+      redisKeys.push(
+        promptHoldKey(started.shadowJobId),
+        verificationPromptKey(started.sourceJobId),
+        tokensKey(started.shadowAssignmentId),
+      );
+      expect(started.verification.verdict).toBe('PENDING');
+
+      await streamShadowOutput(
+        started.shadowAssignmentId,
+        garbageOutput.split(' '),
+      );
+      await started.pending;
+
+      const [verification] = await db
+        .select()
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, started.sourceJobId));
+      expect(verification?.verdict).toBe('MISMATCH');
+      expect(verification?.reason).toBeNull();
+      expect(verification?.agreement).toBe(0);
+      expect(verification?.tokenCountRatio).toBe(1);
+      expect(verification?.completedAt).not.toBeNull();
+
+      const reputation = await reputationRow(sourceWorkerId);
+      expect(reputation?.verificationMismatches).toBe(3);
+      expect(reputation?.quarantinedAt).not.toBeNull();
+      expect(reputation?.quarantineReason).toBe('VERIFICATION_MISMATCH');
+
+      // Verdict cleanup removes the shadow token stream and both prompt keys.
+      const redis = await getRedis();
+      expect(await readPromptHold(started.shadowJobId)).toBeNull();
+      expect(await redis.get(verificationPromptKey(started.sourceJobId))).toBe(
+        null,
+      );
+      expect(
+        await redis.xLastEntry(tokensKey(started.shadowAssignmentId)),
+      ).toBeNull();
+    } finally {
+      await deleteKeys(redisKeys);
+      await scenario.cleanup();
+    }
+  }, 20_000);
+
+  it('records SHADOW_FAILED when the shadow job fails', async () => {
+    process.env[SAMPLE_ENV] = '1';
+    const scenario = await createJobsScenario({
+      workerCount: 2,
+      stageCount: 1,
+    });
+    const redisKeys: string[] = [];
+    try {
+      await advertiseBackend(scenario, 'llamacpp');
+      const sourceWorkerId = scenario.workerIds[0]!;
+      const started = await startVerification(scenario);
+      redisKeys.push(
+        promptHoldKey(started.shadowJobId),
+        verificationPromptKey(started.sourceJobId),
+        tokensKey(started.shadowAssignmentId),
+      );
+
+      // A gap in the worker's chunk indices fails the shadow executor, which
+      // finalises the job FAILED without a NO_CAPACITY dispatch code.
+      await appendTokenChunks(started.shadowAssignmentId, [
+        { token: 'out-of-order', index: 5 },
+      ]);
+      await started.pending;
+
+      const [verification] = await db
+        .select()
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, started.sourceJobId));
+      expect(verification?.verdict).toBe('INCONCLUSIVE');
+      expect(verification?.reason).toBe('SHADOW_FAILED');
+      expect(verification?.completedAt).not.toBeNull();
+
+      const [shadow] = await db
+        .select()
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.id, started.shadowJobId));
+      expect(shadow?.status).toBe('FAILED');
+
+      const reputation = await reputationRow(sourceWorkerId);
+      expect(reputation?.verificationMatches).toBe(0);
+      expect(reputation?.verificationMismatches).toBe(0);
+      expect(reputation?.quarantinedAt).toBeNull();
+    } finally {
+      await deleteKeys(redisKeys);
+      await scenario.cleanup();
+    }
+  }, 20_000);
+
+  it('records NON_DETERMINISTIC_BACKEND when the source capability is missing', async () => {
+    process.env[SAMPLE_ENV] = '1';
+    const scenario = await createJobsScenario({
+      workerCount: 2,
+      stageCount: 1,
+    });
+    const redisKeys: string[] = [];
+    try {
+      await advertiseBackend(scenario, 'llamacpp');
+      const sourceWorkerId = scenario.workerIds[0]!;
+      const started = await startVerification(scenario);
+      redisKeys.push(
+        promptHoldKey(started.shadowJobId),
+        verificationPromptKey(started.sourceJobId),
+        tokensKey(started.shadowAssignmentId),
+      );
+
+      // The source worker re-registers without a backend before the verdict:
+      // a missing capability must never penalise it, even on disagreement.
+      await db
+        .update(hardwareProfiles)
+        .set({
+          backendCapabilities: {
+            models: [scenario.modelKey],
+            backends: ['llama.cpp'],
+          },
+        })
+        .where(eq(hardwareProfiles.workerId, sourceWorkerId));
+
+      await streamShadowOutput(
+        started.shadowAssignmentId,
+        LONG_ENOUGH_OUTPUT.split(' '),
+      );
+      await started.pending;
+
+      const [verification] = await db
+        .select()
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, started.sourceJobId));
+      expect(verification?.verdict).toBe('INCONCLUSIVE');
+      expect(verification?.reason).toBe('NON_DETERMINISTIC_BACKEND');
+      expect(verification?.agreement).toBeNull();
+      expect(verification?.tokenCountRatio).toBeNull();
+      expect(verification?.completedAt).not.toBeNull();
+
+      const reputation = await reputationRow(sourceWorkerId);
+      expect(reputation?.verificationMatches).toBe(0);
+      expect(reputation?.verificationMismatches).toBe(0);
+      expect(reputation?.quarantinedAt).toBeNull();
     } finally {
       await deleteKeys(redisKeys);
       await scenario.cleanup();

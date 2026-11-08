@@ -850,12 +850,13 @@ describe('gateway worker-executed mode', () => {
         .from(verificationJobs)
         .where(eq(verificationJobs.sourceJobId, jobId!));
       expect(verification).toBeDefined();
-      expect(verification?.verdict).toBe('PENDING');
+      expect(verification?.verdict).toBe('INCONCLUSIVE');
+      expect(verification?.reason).toBe('NO_WORKER');
       shadowJobId = verification?.shadowJobId ?? null;
       expect(shadowJobId).toEqual(expect.any(String));
 
       // The only worker produced the source output, so the shadow is excluded
-      // and dispatch fails; the durable PENDING row must still exist.
+      // and dispatch fails; the durable row still records NO_WORKER.
       const [shadow] = await db
         .select()
         .from(inferenceJobs)
