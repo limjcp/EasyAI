@@ -100,12 +100,18 @@ function stringCapability(
 }
 
 async function shadowJobRowExists(shadowJobId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: inferenceJobs.id })
-    .from(inferenceJobs)
-    .where(eq(inferenceJobs.id, shadowJobId))
-    .limit(1);
-  return row !== undefined;
+  try {
+    const [row] = await db
+      .select({ id: inferenceJobs.id })
+      .from(inferenceJobs)
+      .where(eq(inferenceJobs.id, shadowJobId))
+      .limit(1);
+    return row !== undefined;
+  } catch {
+    // R-C1-10 inserts only when the row is confirmed: a failed lookup is not
+    // confirmation, so the caller records nothing.
+    return false;
+  }
 }
 
 /**
@@ -185,7 +191,12 @@ async function runVerification(args: JobCompletedArgs): Promise<void> {
       .orderBy(desc(hardwareProfiles.observedAt), desc(hardwareProfiles.id))
       .limit(1);
     const capabilities = profile?.backendCapabilities ?? null;
+    // Design §5.2: only a worker that advertised a backend can feed the
+    // shadow. Reuse the profile lookup above rather than querying again.
     const requireBackend = stringCapability(capabilities, 'backend');
+    if (requireBackend === undefined || requireBackend.length === 0) {
+      return;
+    }
     const requireLlamacppBuild = stringCapability(
       capabilities,
       'llamacppBuild',

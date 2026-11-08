@@ -168,6 +168,14 @@ describe('verification sampling', () => {
     process.env[SAMPLE_ENV] = '-3';
     expect(verificationSampleRate()).toBe(0);
 
+    // A parsed infinity is numeric, not unparseable: clamp it rather than
+    // falling back to the default.
+    process.env[SAMPLE_ENV] = 'Infinity';
+    expect(verificationSampleRate()).toBe(1);
+
+    process.env[SAMPLE_ENV] = '-Infinity';
+    expect(verificationSampleRate()).toBe(0);
+
     process.env[SAMPLE_ENV] = 'not-a-number';
     expect(verificationSampleRate()).toBe(0.01);
   });
@@ -338,6 +346,108 @@ describe('verification coordinator', () => {
         .where(eq(verificationJobs.sourceJobId, jobId));
       expect(rows).toHaveLength(0);
     } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('skips a source worker that advertised no backend', async () => {
+    process.env[SAMPLE_ENV] = '1';
+    const scenario = await createJobsScenario({
+      workerCount: 2,
+      stageCount: 1,
+    });
+    try {
+      // Design §5.2 gate: capability backends alone are not enough; the exact
+      // `backend_capabilities.backend` field must be advertised.
+      await Promise.all(
+        scenario.workerIds.map((workerId) =>
+          db
+            .update(hardwareProfiles)
+            .set({
+              backendCapabilities: {
+                models: [scenario.modelKey],
+                backends: ['llama.cpp'],
+              },
+            })
+            .where(eq(hardwareProfiles.workerId, workerId)),
+        ),
+      );
+
+      const { jobId } = await seedCompletedSource(scenario);
+      const redis = await getRedis();
+      await onJobCompleted(completedArgs(scenario, jobId));
+
+      const rows = await db
+        .select({ id: verificationJobs.id })
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, jobId));
+      expect(rows).toHaveLength(0);
+
+      const shadowRows = await db
+        .select({ id: inferenceJobs.id })
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.verificationOfJobId, jobId));
+      expect(shadowRows).toHaveLength(0);
+
+      // The gate precedes the prompt-hold writes, so even the backup key for
+      // the source cannot exist.
+      expect(await redis.get(verificationPromptKey(jobId))).toBeNull();
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('writes no verification row when shadow preparation fails before insertion', async () => {
+    process.env[SAMPLE_ENV] = '1';
+    const scenario = await createJobsScenario({
+      workerCount: 2,
+      stageCount: 1,
+    });
+    const redisKeys: string[] = [];
+    try {
+      const sourceWorkerId = scenario.workerIds[0]!;
+      await db
+        .update(hardwareProfiles)
+        .set({
+          backendCapabilities: {
+            models: [scenario.modelKey],
+            backends: ['llama.cpp'],
+            backend: 'llamacpp',
+          },
+        })
+        .where(eq(hardwareProfiles.workerId, sourceWorkerId));
+
+      const { jobId } = await seedCompletedSource(scenario);
+      redisKeys.push(verificationPromptKey(jobId));
+
+      // An unknown model makes `loadJobContextForPlan` throw before the shadow
+      // inference_jobs insert, so the existence check finds nothing and
+      // R-C1-10 records no verification row.
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await expect(
+          onJobCompleted({
+            ...completedArgs(scenario, jobId),
+            modelId: randomUUID(),
+          }),
+        ).resolves.toBeUndefined();
+      } finally {
+        logged.mockRestore();
+      }
+
+      const rows = await db
+        .select({ id: verificationJobs.id })
+        .from(verificationJobs)
+        .where(eq(verificationJobs.sourceJobId, jobId));
+      expect(rows).toHaveLength(0);
+
+      const shadowRows = await db
+        .select({ id: inferenceJobs.id })
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.verificationOfJobId, jobId));
+      expect(shadowRows).toHaveLength(0);
+    } finally {
+      await deleteKeys(redisKeys);
       await scenario.cleanup();
     }
   });

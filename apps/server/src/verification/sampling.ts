@@ -30,8 +30,9 @@ export function isSampled(jobId: string, rate: number): boolean {
 
 /**
  * Reads `VERIFICATION_SAMPLE_RATE` on every call so operators and tests can
- * change it without a restart. Missing, empty or non-numeric values fall back
- * to the 1% default; valid values are clamped to `[0, 1]`.
+ * change it without a restart. Missing, empty or unparseable values fall back
+ * to the 1% default; numeric values (including infinities) are clamped to
+ * `[0, 1]`.
  */
 export function verificationSampleRate(): number {
   const raw = process.env.VERIFICATION_SAMPLE_RATE;
@@ -39,7 +40,7 @@ export function verificationSampleRate(): number {
     return DEFAULT_VERIFICATION_SAMPLE_RATE;
   }
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) {
+  if (Number.isNaN(parsed)) {
     return DEFAULT_VERIFICATION_SAMPLE_RATE;
   }
   return Math.min(1, Math.max(0, parsed));

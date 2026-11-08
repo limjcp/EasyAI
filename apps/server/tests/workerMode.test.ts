@@ -811,13 +811,26 @@ describe('gateway worker-executed mode', () => {
   it('still returns 200 when sampled verification cannot dispatch', async () => {
     env[WORKER_MODE_ENV] = 'true';
     env[VERIFICATION_SAMPLE_ENV] = '1';
-    setVerificationDrainForTests(true);
     const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
     const app = buildApp();
     const redis = await getRedis();
     let jobId: string | null = null;
     let shadowJobId: string | null = null;
     try {
+      setVerificationDrainForTests(true);
+      // Design §5.2: verification needs the source worker's advertised
+      // backend. The shared fixture omits it, so opt this worker in.
+      await db
+        .update(hardwareProfiles)
+        .set({
+          backendCapabilities: {
+            models: [scenario.modelKey],
+            backends: ['llama.cpp'],
+            backend: 'llamacpp',
+          },
+        })
+        .where(eq(hardwareProfiles.workerId, scenario.workerIds[0]!));
+
       const result = await runWorkerModeChat({
         chatApp: app,
         workerApp: app,
