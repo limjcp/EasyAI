@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
+import { eq } from 'drizzle-orm';
 import type {
   FastifyBaseLogger,
   FastifyInstance,
@@ -8,7 +9,11 @@ import type {
 } from 'fastify';
 import { z } from 'zod';
 import { authenticateUser } from '../auth/middleware.js';
+import { assertPromptCipherConfigured } from '../config.js';
+import { db } from '../db/client.js';
+import { jobAssignments } from '../db/schema.js';
 import { formatChunk, formatDone, formatError } from '../gateway/sse.js';
+import { errorSummary } from '../logger.js';
 import { writePromptHold } from '../jobs/promptHold.js';
 import {
   DEFAULT_MAX_OUTPUT_TOKENS,
@@ -25,7 +30,7 @@ import {
 } from '../jobs/service.js';
 import { StreamTokenExecutor } from '../jobs/tokenStream.js';
 import { getRedis } from '../redis/client.js';
-import { promptHoldKey } from '../redis/keys.js';
+import { promptHoldKey, tokensKey } from '../redis/keys.js';
 import { onJobCompleted } from '../verification/coordinator.js';
 
 /**
@@ -182,6 +187,34 @@ async function releasePromptHold(jobId: string): Promise<void> {
 }
 
 /**
+ * Terminal token-stream cleanup. Worker-produced chunks are execution payload
+ * and must not outlive the job, so every assignment row's stream is deleted.
+ * The assignment ids come from Postgres (never `SCAN job:tokens:*`, which
+ * would walk unrelated keys); failures are logged without payload and never
+ * fail the response.
+ */
+async function releaseTokenStreams(
+  jobId: string,
+  log: Pick<FastifyBaseLogger, 'warn'>,
+): Promise<void> {
+  try {
+    const assignments = await db
+      .select({ id: jobAssignments.id })
+      .from(jobAssignments)
+      .where(eq(jobAssignments.jobId, jobId));
+    if (assignments.length === 0) {
+      return;
+    }
+    const redis = await getRedis();
+    await Promise.all(
+      assignments.map((assignment) => redis.del(tokensKey(assignment.id))),
+    );
+  } catch {
+    log.warn({ jobId, event: 'token_stream_cleanup_failed' });
+  }
+}
+
+/**
  * Worker-executed variant of `runChatCompletion`/`streamChatCompletion`.
  *
  * Ordering is the contract: the prompt hold is written before `executeJob`
@@ -231,6 +264,7 @@ async function executeWorkerJob(
     return outcome;
   } finally {
     await releasePromptHold(submitted.jobId);
+    await releaseTokenStreams(submitted.jobId, log);
   }
 }
 
@@ -376,6 +410,8 @@ async function streamCompletion(
 }
 
 export function registerChatRoutes(app: FastifyInstance): void {
+  // Server boot check: production must not run with plaintext prompt holds.
+  assertPromptCipherConfigured(process.env);
   app.register(
     async (scope) => {
       scope.post(
@@ -414,7 +450,10 @@ export function registerChatRoutes(app: FastifyInstance): void {
               if (error instanceof JobError) {
                 return sendError(reply, error.statusCode, error.code);
               }
-              request.log.error({ err: error }, 'chat stream failed');
+              request.log.error(
+                { err: errorSummary(error) },
+                'chat stream failed',
+              );
               return sendError(reply, 500, 'INTERNAL');
             }
           }
@@ -449,7 +488,10 @@ export function registerChatRoutes(app: FastifyInstance): void {
             if (error instanceof JobError) {
               return sendError(reply, error.statusCode, error.code);
             }
-            request.log.error({ err: error }, 'chat completion failed');
+            request.log.error(
+              { err: errorSummary(error) },
+              'chat completion failed',
+            );
             return sendError(reply, 500, 'INTERNAL');
           }
         },

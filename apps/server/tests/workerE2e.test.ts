@@ -10,7 +10,6 @@ import {
   CannedBackend,
   runWorker,
   type InferenceBackend,
-  type TokenChunk,
   type WorkerConfig,
   type WorkerLogger,
 } from '@easyai/worker';
@@ -26,7 +25,6 @@ import {
   workers,
 } from '../src/db/schema.js';
 import { readPromptHold } from '../src/jobs/promptHold.js';
-import { STREAM_EOF, readTokenStream } from '../src/jobs/tokenStream.js';
 import { closeRedis, getRedis } from '../src/redis/client.js';
 import { capacityKey, hbKey, tokensKey } from '../src/redis/keys.js';
 import { createJobsScenario, type JobsScenario } from './helpers/jobsScenario.js';
@@ -254,20 +252,6 @@ async function assignmentsFor(jobId: string) {
     .orderBy(jobAssignments.stageIndex);
 }
 
-/** Reads every buffered entry; ends after a short empty read. */
-async function readStreamChunks(assignmentId: string): Promise<TokenChunk[]> {
-  const chunks: TokenChunk[] = [];
-  let lastId = '0';
-  for (;;) {
-    const entry = await readTokenStream(assignmentId, lastId, 100);
-    if (!entry) {
-      return chunks;
-    }
-    lastId = entry.id;
-    chunks.push(entry.chunk);
-  }
-}
-
 /** Last index a worker has actually appended to the assignment stream. */
 async function lastStreamIndex(assignmentId: string): Promise<number | null> {
   const redis = await getRedis();
@@ -437,18 +421,16 @@ describe('worker end-to-end execution', () => {
         models: [scenario.modelKey],
       });
 
-      // The worker's five canned tokens, then the completion terminator.
+      // Token streams are terminal: the gateway deletes every assignment's
+      // stream when the job settles, so nothing readable remains afterwards.
       const [assignment] = await assignmentsFor(jobId!);
       expect(assignment).toBeDefined();
       assignmentIds.push(assignment!.id);
       expect(assignment?.status).toBe('COMPLETED');
-
-      const chunks = await readStreamChunks(assignment!.id);
-      expect(chunks.map((chunk) => chunk.token)).toEqual([
-        ...CANNED_WORDS,
-        STREAM_EOF,
-      ]);
-      expect(chunks.map((chunk) => chunk.index)).toEqual([0, 1, 2, 3, 4, 5]);
+      const terminalRedis = await getRedis();
+      expect(
+        await terminalRedis.xLastEntry(tokensKey(assignment!.id)),
+      ).toBeNull();
 
       // Durable job state and output billing.
       const job = await jobRow(jobId!);

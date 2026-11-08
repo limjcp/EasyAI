@@ -37,9 +37,10 @@ export function tokensKey(assignmentId: string): string {
 
 /**
  * Ephemeral hold for the one prompt a worker needs at accept time. The value
- * is the prompt text itself: it is execution payload, is never logged, and is
- * never persisted to Postgres. The gateway write path (Task 3) sets it after
- * submission and deletes it when the job settles.
+ * is execution payload: it is never logged and never persisted to Postgres.
+ * It is encrypted at rest (`PROMPT_ENCRYPTION_KEY`) when configured; legacy
+ * plaintext values remain readable during a rolling upgrade. The gateway write
+ * path (Task 3) sets it after submission and deletes it when the job settles.
  */
 export function promptHoldKey(jobId: string): string {
   return `job:prompt:${jobId}`;

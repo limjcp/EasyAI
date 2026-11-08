@@ -27,6 +27,7 @@ import { compareOutputs } from '../src/verification/compare.js';
 import {
   awaitVerificationIdle,
   onJobCompleted,
+  readVerificationPrompt,
   resolveVerification,
   setVerificationDrainForTests,
   verificationPromptKey,
@@ -50,15 +51,23 @@ import {
  */
 
 const SAMPLE_ENV = 'VERIFICATION_SAMPLE_RATE';
+const PROMPT_KEY_ENV = 'PROMPT_ENCRYPTION_KEY';
+/** Deterministic 32-byte AES key; encryption is exercised, not benchmarked. */
+const TEST_PROMPT_KEY = Buffer.alloc(32, 7).toString('base64');
 const SOURCE_PROMPT = 'user: verify the deterministic output';
 const LONG_ENOUGH_OUTPUT =
   'this output is long enough to pass the eight-token floor';
 
 let previousSampleRate: string | undefined;
+let previousPromptKey: string | undefined;
 
 beforeEach(() => {
   previousSampleRate = process.env[SAMPLE_ENV];
   process.env[SAMPLE_ENV] = '0';
+  // Every hold written by this suite is encrypted, so the raw backup value
+  // must never be the plaintext prompt.
+  previousPromptKey = process.env[PROMPT_KEY_ENV];
+  process.env[PROMPT_KEY_ENV] = TEST_PROMPT_KEY;
   setVerificationDrainForTests(true);
 });
 
@@ -67,6 +76,11 @@ afterEach(() => {
     delete process.env[SAMPLE_ENV];
   } else {
     process.env[SAMPLE_ENV] = previousSampleRate;
+  }
+  if (previousPromptKey === undefined) {
+    delete process.env[PROMPT_KEY_ENV];
+  } else {
+    process.env[PROMPT_KEY_ENV] = previousPromptKey;
   }
   setVerificationDrainForTests(false);
 });
@@ -776,12 +790,14 @@ describe('verification coordinator', () => {
         .where(eq(creditTransactions.referenceId, shadowJobId));
       expect(transactions).toHaveLength(0);
 
-      // Both prompt holds exist before the worker can accept the shadow.
+      // Both prompt holds exist before the worker can accept the shadow. The
+      // backup is ciphertext at rest, bound to the source job id.
       expect(await readPromptHold(shadowJobId)).toBe(SOURCE_PROMPT);
       const redis = await getRedis();
-      expect(await redis.get(verificationPromptKey(jobId))).toBe(
-        SOURCE_PROMPT,
-      );
+      const backup = await redis.get(verificationPromptKey(jobId));
+      expect(backup).toMatch(/^v1:/);
+      expect(backup).not.toBe(SOURCE_PROMPT);
+      expect(await readVerificationPrompt(jobId)).toBe(SOURCE_PROMPT);
 
       // The simulated worker re-executes the same prompt and agrees, so the
       // coordinator records MATCH and clears every verification artefact.

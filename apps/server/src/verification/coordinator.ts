@@ -21,6 +21,11 @@ import {
   jobAssignments,
   verificationJobs,
 } from '../db/schema.js';
+import {
+  decryptPrompt,
+  encryptPrompt,
+  promptCipherReady,
+} from '../jobs/promptCipher.js';
 import { writePromptHold } from '../jobs/promptHold.js';
 import {
   executeJob,
@@ -64,6 +69,25 @@ const TERMINAL_SHADOW_STATUSES: ReadonlySet<string> = new Set([
  */
 export function verificationPromptKey(sourceJobId: string): string {
   return `job:verify-prompt:${sourceJobId}`;
+}
+
+/**
+ * Reads the source prompt backup for comparison consumers. Ciphertext
+ * (`v1:`) is decrypted with the source job id as AAD; legacy plaintext values
+ * pass through unchanged so a rolling upgrade never strands an in-flight
+ * verification.
+ */
+export async function readVerificationPrompt(
+  sourceJobId: string,
+): Promise<string | null> {
+  const redis = await getRedis();
+  const value = await redis.get(verificationPromptKey(sourceJobId));
+  if (value === null) {
+    return null;
+  }
+  return value.startsWith('v1:')
+    ? decryptPrompt(value, sourceJobId)
+    : value;
 }
 
 export interface JobCompletedArgs {
@@ -549,9 +573,14 @@ async function runVerification(args: JobCompletedArgs): Promise<void> {
       VERIFICATION_PROMPT_TTL_SECONDS,
     );
     const redis = await getRedis();
+    // The backup is prompt text at rest: encrypt it with the source job id as
+    // AAD when a key is configured. Legacy plaintext values (rolling upgrade)
+    // remain readable at the delete path; nothing else reads this key today.
     await redis.setWithTtl(
       verificationPromptKey(args.jobId),
-      args.prompt,
+      promptCipherReady()
+        ? encryptPrompt(args.prompt, args.jobId)
+        : args.prompt,
       VERIFICATION_PROMPT_TTL_SECONDS,
     );
 
