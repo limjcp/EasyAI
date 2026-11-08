@@ -3,15 +3,15 @@ import TierResultCard from './TierResultCard.astro';
 ---
 
 <section class="qualify" id="qualify" data-qualify aria-label="PC qualification check">
-  <div class="qualify__panel" data-qualify-panel aria-busy="false">
-    <p
-      class="visually-hidden"
-      data-qualify-announcer
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-    ></p>
+  <p
+    class="visually-hidden"
+    data-qualify-announcer
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+  ></p>
 
+  <div class="qualify__panel" data-qualify-panel aria-busy="false">
     <div class="qualify__state" data-qualify-state="ready">
       <p class="eyebrow qualify__eyebrow">Local check</p>
       <h2 class="qualify__title">Check this PC</h2>
@@ -242,6 +242,7 @@ import TierResultCard from './TierResultCard.astro';
 
 <style>
   .qualify {
+    position: relative;
     min-width: 0;
     scroll-margin-top: var(--scroll-padding);
   }
@@ -421,7 +422,7 @@ import TierResultCard from './TierResultCard.astro';
   }
 
   .qualify__step-index {
-    color: var(--faint);
+    color: var(--muted);
     font-family: var(--font-mono);
     font-size: 11px;
   }

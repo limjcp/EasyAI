@@ -27,3 +27,30 @@ test('cancel returns to pre-flight and says nothing was uploaded', async ({ page
   await expect(notice).toBeVisible();
   await expect(notice).toContainText('Nothing was uploaded.');
 });
+
+test('live region stays outside the aria-busy panel while busy', async ({ page }) => {
+  await page.goto('/contribute#qualify');
+  await page.getByRole('button', { name: /start the check/i }).click();
+
+  const panel = page.locator('[data-qualify-panel]');
+  await expect(panel).toHaveAttribute('aria-busy', 'true');
+
+  const announcer = page.locator('[data-qualify-announcer]');
+  await expect(announcer).toHaveAttribute('role', 'status');
+  await expect(announcer).toHaveAttribute('aria-live', 'polite');
+  await expect(announcer).not.toBeEmpty();
+
+  const placement = await page.evaluate(() => {
+    const busyPanel = document.querySelector('[data-qualify-panel]');
+    const liveRegion = document.querySelector('[data-qualify-announcer]');
+    return {
+      busy: busyPanel?.getAttribute('aria-busy') ?? null,
+      insideBusy: Boolean(busyPanel && liveRegion && busyPanel.contains(liveRegion)),
+    };
+  });
+
+  expect(placement.busy).toBe('true');
+  expect(placement.insideBusy).toBe(false);
+
+  await page.getByRole('button', { name: /^cancel$/i }).click();
+});

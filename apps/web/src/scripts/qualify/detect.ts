@@ -6,10 +6,21 @@ export interface HardwareEstimate {
   cores: number;
   ramGb: number | null;
   vramGb: number | null;
+  vramConfident: boolean;
   gpuName: string | null;
   webgpu: boolean;
   webgl: boolean;
   wasm: boolean;
+}
+
+export interface VramLookup {
+  vramGb: number | null;
+  confident: boolean;
+}
+
+export interface GpuAdapterLimitsLike {
+  maxBufferSize?: number;
+  maxStorageBufferBindingSize?: number;
 }
 
 interface GpuAdapterInfoLike {
@@ -21,6 +32,7 @@ interface GpuAdapterInfoLike {
 
 interface GpuAdapterLike {
   info?: GpuAdapterInfoLike;
+  limits?: GpuAdapterLimitsLike;
   requestAdapterInfo?: () => Promise<GpuAdapterInfoLike>;
 }
 
@@ -41,51 +53,79 @@ interface WebglProbe {
   renderer: string | null;
 }
 
+interface VramRule {
+  pattern: RegExp;
+  vramGb: number;
+  confident: boolean;
+}
+
 /**
- * Conservative VRAM estimates for dedicated desktop GPUs whose renderer
- * string is unambiguous. Laptop, mobile, integrated, and software renderers
- * return null: the browser cannot read exact VRAM, and guessing would
- * overstate the tier.
+ * Conservative renderer-string lookup. Ambiguous cards map to their lowest
+ * plausible memory variant and are marked low confidence; an explicit memory
+ * size, or a card whose desktop variants share one size, is confident.
+ * Laptop, mobile, integrated, and software renderers are rejected below:
+ * the browser cannot read exact VRAM, and guessing would overstate the tier.
  */
-const VRAM_RULES: ReadonlyArray<{ pattern: RegExp; vramGb: number }> = [
-  { pattern: /rtx\s*4090/i, vramGb: 24 },
-  { pattern: /rtx\s*4080/i, vramGb: 16 },
-  { pattern: /rtx\s*4070\s*ti/i, vramGb: 12 },
-  { pattern: /rtx\s*4070/i, vramGb: 12 },
-  { pattern: /rtx\s*4060\s*ti/i, vramGb: 8 },
-  { pattern: /rtx\s*4060/i, vramGb: 8 },
-  { pattern: /rtx\s*3090/i, vramGb: 24 },
-  { pattern: /rtx\s*3080\s*ti/i, vramGb: 12 },
-  { pattern: /rtx\s*3080/i, vramGb: 10 },
-  { pattern: /rtx\s*3070\s*ti/i, vramGb: 8 },
-  { pattern: /rtx\s*3070/i, vramGb: 8 },
-  { pattern: /rtx\s*3060\s*ti/i, vramGb: 8 },
-  { pattern: /rtx\s*3060/i, vramGb: 12 },
-  { pattern: /rtx\s*2080\s*ti/i, vramGb: 11 },
-  { pattern: /rtx\s*2080/i, vramGb: 8 },
-  { pattern: /rtx\s*2070/i, vramGb: 8 },
-  { pattern: /rtx\s*2060/i, vramGb: 6 },
-  { pattern: /gtx\s*1660/i, vramGb: 6 },
-  { pattern: /gtx\s*1080\s*ti/i, vramGb: 11 },
-  { pattern: /gtx\s*1080/i, vramGb: 8 },
-  { pattern: /gtx\s*1070/i, vramGb: 8 },
-  { pattern: /gtx\s*1060/i, vramGb: 6 },
-  { pattern: /rx\s*7900\s*xtx/i, vramGb: 24 },
-  { pattern: /rx\s*7900\s*xt/i, vramGb: 20 },
-  { pattern: /rx\s*7800\s*xt/i, vramGb: 16 },
-  { pattern: /rx\s*7700\s*xt/i, vramGb: 12 },
-  { pattern: /rx\s*7600/i, vramGb: 8 },
-  { pattern: /rx\s*6950/i, vramGb: 16 },
-  { pattern: /rx\s*6900/i, vramGb: 16 },
-  { pattern: /rx\s*6800\s*xt/i, vramGb: 16 },
-  { pattern: /rx\s*6800/i, vramGb: 16 },
-  { pattern: /rx\s*6700\s*xt/i, vramGb: 12 },
-  { pattern: /rx\s*6600\s*xt/i, vramGb: 8 },
-  { pattern: /rx\s*6600/i, vramGb: 8 },
-  { pattern: /arc\s*a770/i, vramGb: 16 },
-  { pattern: /arc\s*a750/i, vramGb: 8 },
-  { pattern: /arc\s*a580/i, vramGb: 8 },
+const VRAM_RULES: readonly VramRule[] = [
+  { pattern: /rtx\s*4090/i, vramGb: 24, confident: true },
+  { pattern: /rtx\s*4080/i, vramGb: 16, confident: true },
+  { pattern: /rtx\s*4070\s*ti/i, vramGb: 12, confident: true },
+  { pattern: /rtx\s*4070/i, vramGb: 12, confident: true },
+  { pattern: /rtx\s*4060\s*ti[^0-9]*16\s*gb/i, vramGb: 16, confident: true },
+  { pattern: /rtx\s*4060\s*ti/i, vramGb: 8, confident: false },
+  { pattern: /rtx\s*4060/i, vramGb: 8, confident: true },
+  { pattern: /rtx\s*3090/i, vramGb: 24, confident: true },
+  { pattern: /rtx\s*3080[^0-9]*12\s*gb/i, vramGb: 12, confident: true },
+  { pattern: /rtx\s*3080\s*ti/i, vramGb: 12, confident: true },
+  { pattern: /rtx\s*3080/i, vramGb: 10, confident: false },
+  { pattern: /rtx\s*3070\s*ti/i, vramGb: 8, confident: true },
+  { pattern: /rtx\s*3070/i, vramGb: 8, confident: true },
+  { pattern: /rtx\s*3060[^0-9]*12\s*gb/i, vramGb: 12, confident: true },
+  { pattern: /rtx\s*3060[^0-9]*8\s*gb/i, vramGb: 8, confident: true },
+  { pattern: /rtx\s*3060\s*ti/i, vramGb: 8, confident: true },
+  { pattern: /rtx\s*3060/i, vramGb: 8, confident: false },
+  { pattern: /rtx\s*2080\s*ti/i, vramGb: 11, confident: true },
+  { pattern: /rtx\s*2080/i, vramGb: 8, confident: true },
+  { pattern: /rtx\s*2070/i, vramGb: 8, confident: true },
+  { pattern: /rtx\s*2060[^0-9]*12\s*gb/i, vramGb: 12, confident: true },
+  { pattern: /rtx\s*2060/i, vramGb: 6, confident: false },
+  { pattern: /gtx\s*1660/i, vramGb: 6, confident: true },
+  { pattern: /gtx\s*1080\s*ti/i, vramGb: 11, confident: true },
+  { pattern: /gtx\s*1080/i, vramGb: 8, confident: true },
+  { pattern: /gtx\s*1070/i, vramGb: 8, confident: true },
+  { pattern: /gtx\s*1060[^0-9]*6\s*gb/i, vramGb: 6, confident: true },
+  { pattern: /gtx\s*1060[^0-9]*3\s*gb/i, vramGb: 3, confident: true },
+  { pattern: /gtx\s*1060/i, vramGb: 3, confident: false },
+  { pattern: /rx\s*7900\s*xtx/i, vramGb: 24, confident: true },
+  { pattern: /rx\s*7900\s*xt/i, vramGb: 20, confident: true },
+  { pattern: /rx\s*7800\s*xt/i, vramGb: 16, confident: true },
+  { pattern: /rx\s*7700\s*xt/i, vramGb: 12, confident: true },
+  { pattern: /rx\s*7600/i, vramGb: 8, confident: true },
+  { pattern: /rx\s*6950/i, vramGb: 16, confident: true },
+  { pattern: /rx\s*6900/i, vramGb: 16, confident: true },
+  { pattern: /rx\s*6800\s*xt/i, vramGb: 16, confident: true },
+  { pattern: /rx\s*6800/i, vramGb: 16, confident: true },
+  { pattern: /rx\s*6700\s*xt/i, vramGb: 12, confident: true },
+  { pattern: /rx\s*6600\s*xt/i, vramGb: 8, confident: true },
+  { pattern: /rx\s*6600/i, vramGb: 8, confident: true },
+  { pattern: /arc\s*a770/i, vramGb: 16, confident: true },
+  { pattern: /arc\s*a750/i, vramGb: 8, confident: true },
+  { pattern: /arc\s*a580/i, vramGb: 8, confident: true },
 ];
+
+export function lookupVramGb(renderer: string): VramLookup {
+  const name = renderer.trim();
+  if (name.length === 0) return { vramGb: null, confident: false };
+  if (SHARED_OR_SOFTWARE_GPU.test(name)) return { vramGb: null, confident: false };
+  if (LAPTOP_GPU.test(name)) return { vramGb: null, confident: false };
+
+  for (const rule of VRAM_RULES) {
+    if (rule.pattern.test(name)) {
+      return { vramGb: rule.vramGb, confident: rule.confident };
+    }
+  }
+  return { vramGb: null, confident: false };
+}
 
 const SHARED_OR_SOFTWARE_GPU =
   /swiftshader|llvmpipe|software|microsoft basic|intel.*(uhd|hd graphics|iris)|radeon\s+(graphics|vega)|vega\s+\d+|apple\s+m\d|adreno|mali|powervr/i;
@@ -160,8 +200,13 @@ function pickGpuName(info: GpuAdapterInfoLike | undefined): string | null {
   return null;
 }
 
-async function readGpu(gpu: GpuApiLike): Promise<{ webgpu: boolean; gpuName: string | null }> {
+async function readGpu(gpu: GpuApiLike): Promise<{
+  webgpu: boolean;
+  gpuName: string | null;
+  limits: GpuAdapterLimitsLike | undefined;
+}> {
   let gpuName: string | null = null;
+  let limits: GpuAdapterLimitsLike | undefined;
 
   try {
     const adapter = await withTimeout(
@@ -170,6 +215,7 @@ async function readGpu(gpu: GpuApiLike): Promise<{ webgpu: boolean; gpuName: str
     );
 
     if (adapter) {
+      limits = adapter.limits;
       let info = adapter.info;
       if (!info && typeof adapter.requestAdapterInfo === 'function') {
         info = (await withTimeout(adapter.requestAdapterInfo(), 1000)) ?? undefined;
@@ -180,7 +226,7 @@ async function readGpu(gpu: GpuApiLike): Promise<{ webgpu: boolean; gpuName: str
     // Adapter probing is best effort. The worker benchmark still runs.
   }
 
-  return { webgpu: true, gpuName };
+  return { webgpu: true, gpuName, limits };
 }
 
 function readWebgl(): WebglProbe {
@@ -222,15 +268,58 @@ function hasWasm(): boolean {
   }
 }
 
-function estimateVramGb(gpuName: string | null): number | null {
-  if (!gpuName) return null;
-  if (SHARED_OR_SOFTWARE_GPU.test(gpuName)) return null;
-  if (LAPTOP_GPU.test(gpuName)) return null;
+const MIB = 1024 * 1024;
 
-  for (const rule of VRAM_RULES) {
-    if (rule.pattern.test(gpuName)) return rule.vramGb;
-  }
+/**
+ * WebGPU does not expose total VRAM. Adapter limits are allocation ceilings,
+ * not memory sizes, so they are used only as a conservative low-end signal:
+ * an adapter stuck near WebGPU's default limits cannot be assumed to back a
+ * high-tier GPU. Generous limits never raise an estimate. The cap lands on an
+ * existing tier boundary and forces low confidence, so the UI never presents
+ * the result as precise.
+ */
+function capFromAdapterLimits(limits: GpuAdapterLimitsLike | undefined): number | null {
+  if (!limits) return null;
+
+  const bufferSize =
+    typeof limits.maxBufferSize === 'number' && Number.isFinite(limits.maxBufferSize)
+      ? limits.maxBufferSize
+      : null;
+  const storageSize =
+    typeof limits.maxStorageBufferBindingSize === 'number' &&
+    Number.isFinite(limits.maxStorageBufferBindingSize)
+      ? limits.maxStorageBufferBindingSize
+      : null;
+  const ceiling = bufferSize ?? storageSize;
+
+  if (ceiling === null || ceiling <= 0) return null;
+  if (ceiling <= 256 * MIB) return 4;
+  if (ceiling <= 512 * MIB) return 8;
+  if (ceiling <= 1024 * MIB) return 12;
   return null;
+}
+
+/**
+ * Combine the renderer lookup with the WebGPU adapter limits. The renderer
+ * supplies the model; the limits can cap it downward when the adapter reports
+ * minimal allocation ceilings. Anything uncertain is marked low confidence.
+ */
+export function estimateVram(
+  renderer: string | null,
+  limits?: GpuAdapterLimitsLike,
+): VramLookup {
+  if (!renderer) return { vramGb: null, confident: false };
+
+  const lookup = lookupVramGb(renderer);
+  if (lookup.vramGb === null) return lookup;
+
+  const cap = capFromAdapterLimits(limits);
+  if (cap === null) return lookup;
+
+  return {
+    vramGb: Math.min(lookup.vramGb, cap),
+    confident: false,
+  };
 }
 
 /**
@@ -249,19 +338,24 @@ export async function detectHardware(): Promise<HardwareEstimate> {
 
   let webgpu = Boolean(nav.gpu);
   let gpuName = webglProbe.renderer;
+  let limits: GpuAdapterLimitsLike | undefined;
 
   if (!mobile && nav.gpu) {
     const probe = await readGpu(nav.gpu);
     webgpu = probe.webgpu;
     if (probe.gpuName) gpuName = probe.gpuName;
+    limits = probe.limits;
   }
+
+  const vram = estimateVram(gpuName, limits);
 
   return {
     platform,
     mobile,
     cores,
     ramGb,
-    vramGb: estimateVramGb(gpuName),
+    vramGb: vram.vramGb,
+    vramConfident: vram.confident,
     gpuName,
     webgpu,
     webgl: webglProbe.webgl,

@@ -222,7 +222,8 @@ function tierView(
     !benchmark ||
     benchmark.kind === 'wasm' ||
     hardware.vramGb === null ||
-    hardware.ramGb === null;
+    hardware.ramGb === null ||
+    !hardware.vramConfident;
   const model = meta.modelStatus === 'planned' ? `${meta.model} (planned)` : meta.model;
 
   const fine = 'Nothing was uploaded. The native worker app is authoritative.';
@@ -753,6 +754,7 @@ export function startQualification(root: HTMLElement): void {
             cores: 0,
             ramGb: null,
             vramGb: null,
+            vramConfident: false,
             gpuName: null,
             webgpu: false,
             webgl: false,
@@ -846,6 +848,7 @@ export function startQualification(root: HTMLElement): void {
       cores: Math.floor(cores),
       ramGb,
       vramGb,
+      vramConfident: vramGb !== null,
       gpuName: null,
       webgpu: false,
       webgl: false,
