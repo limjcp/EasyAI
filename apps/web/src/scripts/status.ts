@@ -65,6 +65,95 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+export type PublicStatusListener = (status: PublicStatus | null) => void;
+
+export interface PublicStatusPollingOptions {
+  /** Called whenever polling pauses: hidden tab, `pagehide`, or cleanup. */
+  onPause?: () => void;
+}
+
+/**
+ * Poll the public status endpoint every 30 seconds while the tab is visible.
+ *
+ * The first request runs immediately when the tab is visible. Each request is
+ * aborted by the next one, on `pagehide`, and on cleanup. Hiding the tab
+ * pauses polling; returning to it triggers an immediate refresh. The listener
+ * receives `null` when the endpoint fails or returns an invalid payload.
+ * Returns a cleanup function.
+ */
+export function startPublicStatusPolling(
+  listener: PublicStatusListener,
+  options: PublicStatusPollingOptions = {},
+): () => void {
+  let disposed = false;
+  let pollTimer: number | undefined;
+  let request: AbortController | null = null;
+
+  const clearTimer = (): void => {
+    if (pollTimer !== undefined) {
+      window.clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  };
+
+  const pause = (): void => {
+    clearTimer();
+    options.onPause?.();
+  };
+
+  const schedule = (): void => {
+    if (disposed) return;
+    clearTimer();
+    if (document.visibilityState !== 'visible') return;
+    pollTimer = window.setTimeout(() => {
+      void load();
+    }, POLL_INTERVAL_MS);
+  };
+
+  const load = async (): Promise<void> => {
+    if (disposed || document.visibilityState !== 'visible') return;
+
+    request?.abort();
+    const current = new AbortController();
+    request = current;
+
+    const status = await fetchPublicStatus(current.signal);
+    if (disposed || current.signal.aborted) return;
+
+    listener(status);
+    schedule();
+  };
+
+  const onVisibilityChange = (): void => {
+    if (disposed) return;
+    if (document.visibilityState === 'visible') {
+      void load();
+      return;
+    }
+    pause();
+  };
+
+  const onPageHide = (): void => {
+    request?.abort();
+    request = null;
+    pause();
+  };
+
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pagehide', onPageHide);
+
+  if (document.visibilityState === 'visible') void load();
+
+  return () => {
+    disposed = true;
+    request?.abort();
+    request = null;
+    pause();
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pagehide', onPageHide);
+  };
+}
+
 /**
  * Start polling the public status endpoint and writing the result into the
  * provided root. Only `[data-status-value]` elements inside the root are
@@ -72,9 +161,7 @@ function prefersReducedMotion(): boolean {
  */
 export function startStatusPolling(root: HTMLElement): () => void {
   let disposed = false;
-  let pollTimer: number | undefined;
   let tickerTimer: number | undefined;
-  let request: AbortController | null = null;
   let generatedAtMs: number | null = null;
   let renderGeneration = 0;
 
@@ -227,66 +314,18 @@ export function startStatusPolling(root: HTMLElement): () => void {
     renderComponents(null);
   };
 
-  const schedule = (): void => {
-    if (disposed) return;
-    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    pollTimer = undefined;
-    if (document.visibilityState !== 'visible') return;
-    pollTimer = window.setTimeout(() => {
-      void load();
-    }, POLL_INTERVAL_MS);
-  };
-
-  const load = async (): Promise<void> => {
-    if (disposed || document.visibilityState !== 'visible') return;
-
-    request?.abort();
-    const current = new AbortController();
-    request = current;
-
-    const status = await fetchPublicStatus(current.signal);
-    if (disposed || current.signal.aborted) return;
-
-    if (status) renderStatus(status);
-    else renderFailure();
-
-    schedule();
-  };
-
-  const onVisibilityChange = (): void => {
-    if (disposed) return;
-    if (document.visibilityState === 'visible') {
-      void load();
-      return;
-    }
-
-    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    pollTimer = undefined;
-    stopTicker();
-  };
-
-  const onPageHide = (): void => {
-    request?.abort();
-    request = null;
-    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    pollTimer = undefined;
-    stopTicker();
-  };
-
   setSurfaces('unknown', true);
-  document.addEventListener('visibilitychange', onVisibilityChange);
-  window.addEventListener('pagehide', onPageHide);
 
-  if (document.visibilityState === 'visible') void load();
+  const stopPolling = startPublicStatusPolling(
+    (status) => {
+      if (status) renderStatus(status);
+      else renderFailure();
+    },
+    { onPause: stopTicker },
+  );
 
   return () => {
     disposed = true;
-    request?.abort();
-    request = null;
-    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    pollTimer = undefined;
-    stopTicker();
-    document.removeEventListener('visibilitychange', onVisibilityChange);
-    window.removeEventListener('pagehide', onPageHide);
+    stopPolling();
   };
 }

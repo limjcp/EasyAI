@@ -141,7 +141,7 @@ const specRows: SpecRow[] = [
         </div>
         <p class="lede">
           Catalog live means the model is registered and supported. The serving chip reads the
-          public status endpoint and changes only when that snapshot changes.
+          public status endpoint every 30 seconds while this tab is visible.
         </p>
       </div>
 
@@ -269,7 +269,8 @@ const specRows: SpecRow[] = [
   </section>
 
   <script>
-    import { fetchPublicStatus } from '../lib/public-api';
+    import { startPublicStatusPolling } from '../scripts/status';
+    import type { PublicStatus } from '../lib/public-api';
 
     const root = document.querySelector<HTMLElement>('[data-model-serving]');
 
@@ -280,23 +281,34 @@ const specRows: SpecRow[] = [
       if (chipLabel) chipLabel.textContent = label;
     };
 
-    const load = async (): Promise<void> => {
-      if (!root) return;
-
-      const status = await fetchPublicStatus();
-
+    const render = (status: PublicStatus | null): void => {
       if (!status || status.status === 'unknown') {
         setChip('unknown', 'Status unavailable');
         return;
       }
 
+      const generatedAt = Date.parse(status.generatedAt);
+      const stale =
+        !Number.isFinite(generatedAt) ||
+        Date.now() - generatedAt > status.staleAfterSeconds * 1000;
+
+      if (stale) {
+        setChip('delayed', 'Data delayed');
+        return;
+      }
+
       const model = status.models.find((entry) => entry.key === 'lfm3');
 
-      if (model && model.activeWorkers > 0) setChip('live', 'Serving now');
+      if (!model) {
+        setChip('unknown', 'Status unavailable');
+        return;
+      }
+
+      if (model.activeWorkers > 0) setChip('live', 'Serving now');
       else setChip('delayed', 'Waiting for workers');
     };
 
-    void load();
+    if (root) startPublicStatusPolling(render);
   </script>
 </BaseLayout>
 
