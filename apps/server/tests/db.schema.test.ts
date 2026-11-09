@@ -10,6 +10,7 @@ import {
   models,
   users,
   verificationJobs,
+  waitlistEntries,
   workerReputation,
   workers,
 } from '../src/db/schema.js';
@@ -131,6 +132,37 @@ describe('schema', () => {
         .delete(executionPlans)
         .where(eq(executionPlans.modelId, model!.id));
       await db.delete(models).where(eq(models.id, model!.id));
+    }
+  });
+
+  it('waitlist_entries(email, audience) is unique per audience', async () => {
+    const waitlistEmail = `waitlist-schema-${runId}@example.test`;
+    try {
+      await db.insert(waitlistEntries).values({
+        email: waitlistEmail,
+        audience: 'api',
+        source: 'schema-test',
+      });
+      await expectDatabaseError(
+        () =>
+          db.insert(waitlistEntries).values({
+            email: waitlistEmail,
+            audience: 'api',
+            source: 'schema-test',
+          }),
+        /duplicate key value|unique constraint/i,
+      );
+
+      // The same address may express interest in a different audience.
+      await db.insert(waitlistEntries).values({
+        email: waitlistEmail,
+        audience: 'contributor',
+        source: 'schema-test',
+      });
+    } finally {
+      await db
+        .delete(waitlistEntries)
+        .where(eq(waitlistEntries.email, waitlistEmail));
     }
   });
 

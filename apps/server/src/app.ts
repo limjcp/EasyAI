@@ -4,6 +4,7 @@ import { registerAdminWorkersRoutes } from './routes/adminWorkers.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerPublicRoutes } from './routes/models.js';
 import { registerModelsAdminRoutes } from './routes/modelsAdmin.js';
+import { registerPublicSiteRoutes } from './routes/publicSite.js';
 import { registerWorkerRoutes } from './routes/worker.js';
 
 /** Global JSON body cap required by the API contract. */
@@ -13,6 +14,11 @@ export function buildApp(): FastifyInstance {
   const app = Fastify({
     logger: loggerOptions,
     bodyLimit: MAX_JSON_BODY_BYTES,
+    // The control plane must sit behind Caddy on localhost so `request.ip` is
+    // the Caddy-forwarded client address used by the waitlist rate limit. The
+    // firewall MUST block direct access to this port; otherwise a client could
+    // spoof `X-Forwarded-For`. No second proxy layer is trusted.
+    trustProxy: true,
   });
 
   app.get('/health', async () => ({ status: 'ok' }));
@@ -26,6 +32,7 @@ export function buildApp(): FastifyInstance {
     });
   });
 
+  registerPublicSiteRoutes(app);
   registerWorkerRoutes(app);
   registerModelsAdminRoutes(app);
   registerAdminWorkersRoutes(app);

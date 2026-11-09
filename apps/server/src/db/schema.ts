@@ -413,6 +413,45 @@ export const creditTransactions = pgTable(
   }),
 );
 
+/**
+ * Invite-only waitlist requests from the public website. Records interest only;
+ * nothing here grants access. `(email, audience)` is unique so repeat
+ * submissions are deduplicated, and `email` is CITEXT like `users.email`.
+ */
+export const waitlistEntries = pgTable(
+  'waitlist_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: citext('email').notNull(),
+    audience: text('audience').notNull(),
+    tier: text('tier'),
+    os: text('os'),
+    gpu: text('gpu'),
+    note: text('note'),
+    source: text('source'),
+    status: text('status').notNull().default('pending'),
+    createdAt: tz('created_at').notNull().defaultNow(),
+  },
+  (table) => ({
+    emailAudienceUnique: uniqueIndex('waitlist_entries_email_audience_key').on(
+      table.email,
+      table.audience,
+    ),
+    statusCreatedIdx: index('waitlist_entries_status_created_idx').on(
+      table.status,
+      table.createdAt,
+    ),
+    audienceCheck: check(
+      'waitlist_entries_audience_check',
+      sql`${table.audience} in ('api', 'contributor', 'both')`,
+    ),
+    statusCheck: check(
+      'waitlist_entries_status_check',
+      sql`${table.status} in ('pending', 'invited', 'rejected')`,
+    ),
+  }),
+);
+
 export const workerReputation = pgTable('worker_reputation', {
   workerId: uuid('worker_id')
     .primaryKey()
