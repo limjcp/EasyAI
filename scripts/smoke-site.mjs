@@ -70,12 +70,31 @@ async function remoteRequest(base, pathname, init) {
   return response;
 }
 
+async function expectCacheHeader(base, pathname, expected) {
+  try {
+    const response = await remoteRequest(base, pathname);
+    const cacheControl = response.headers.get('cache-control') ?? '';
+    if (response.status !== 200) {
+      fail(`${pathname}: expected 200 for cache check, got ${response.status}`);
+    } else if (!cacheControl.toLowerCase().includes(expected)) {
+      fail(
+        `${pathname}: Cache-Control expected ${expected} (${cacheControl || 'empty'})`,
+      );
+    } else {
+      pass(`${pathname}: Cache-Control ${cacheControl}`);
+    }
+  } catch (error) {
+    fail(`${pathname}: cache check request failed (${error.message})`);
+  }
+}
+
 async function checkRemote(baseUrl) {
   const base = new URL(baseUrl);
   console.log(`\nRemote check: ${base.href}`);
 
   const routes = [
     { path: '/', expected: 200 },
+    { path: '/status', expected: 200 },
     { path: '/docs/quickstart', expected: 200 },
     { path: '/v1/public/status', expected: [200, 503] },
     { path: '/health', expected: 200 },
@@ -89,6 +108,10 @@ async function checkRemote(baseUrl) {
     } catch (error) {
       fail(`${route.path}: request failed (${error.message})`);
     }
+  }
+
+  for (const pathname of ['/', '/status', '/docs/quickstart']) {
+    await expectCacheHeader(base, pathname, 'no-cache');
   }
 
   try {

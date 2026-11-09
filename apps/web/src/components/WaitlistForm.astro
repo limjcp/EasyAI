@@ -107,6 +107,13 @@ const consentErrorId = `${idPrefix}-consent-error`;
       Request an invite
     </button>
   </form>
+
+  <div class="waitlist__success" data-waitlist-success role="status" hidden>
+    <p class="waitlist__success-title" data-waitlist-success-title tabindex="-1">
+      You’re on the list.
+    </p>
+    <p class="waitlist__success-detail">We’ll email you when access opens.</p>
+  </div>
 </section>
 
 <script>
@@ -293,7 +300,8 @@ const consentErrorId = `${idPrefix}-consent-error`;
     background: var(--accent-soft);
   }
 
-  .waitlist__success:focus-visible {
+  .waitlist__success:focus-visible,
+  .waitlist__success-title:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 4px;
   }

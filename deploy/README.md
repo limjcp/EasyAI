@@ -54,8 +54,9 @@ Behavior in the snippet:
 - Static files are served from `/srv/easyai/web` with directory-style route
   resolution.
 - Missing paths return `404.html` with a 404 status.
-- `_astro/*` is cached as `immutable`; HTML is `no-cache`; fonts and images get
-  a one-week cache.
+- Every HTML response, including extensionless routes such as `/status` and
+  `/docs/quickstart`, gets `Cache-Control: no-cache`. Hashed `_astro/*` assets
+  are `immutable`; fonts and images get a one-week cache.
 - Security headers are set on every response.
 
 Keep port 3000 firewalled. The API trusts `X-Forwarded-For` only because Caddy

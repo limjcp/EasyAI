@@ -164,24 +164,6 @@ function validate(form: HTMLFormElement): HTMLElement | null {
   return firstInvalid[0] ?? null;
 }
 
-function successPanel(): HTMLElement {
-  const panel = document.createElement('div');
-  panel.className = 'waitlist__success';
-  panel.setAttribute('role', 'status');
-  panel.tabIndex = -1;
-
-  const title = document.createElement('p');
-  title.className = 'waitlist__success-title';
-  title.textContent = 'You’re on the list.';
-
-  const detail = document.createElement('p');
-  detail.className = 'waitlist__success-detail';
-  detail.textContent = 'We’ll email you when access opens.';
-
-  panel.append(title, detail);
-  return panel;
-}
-
 async function handleSubmit(form: HTMLFormElement): Promise<void> {
   const invalid = validate(form);
   if (invalid) {
@@ -222,9 +204,17 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
   }
 
   if (result.ok) {
-    const success = successPanel();
-    form.replaceWith(success);
-    success.focus();
+    const host = form.closest<HTMLElement>('[data-waitlist]');
+    const success = host?.querySelector<HTMLElement>('[data-waitlist-success]');
+    const title = success?.querySelector<HTMLElement>('[data-waitlist-success-title]');
+    if (!success || !title) {
+      showFormError(form, GENERIC_ERROR);
+      return;
+    }
+
+    form.hidden = true;
+    success.hidden = false;
+    title.focus();
     return;
   }
 
