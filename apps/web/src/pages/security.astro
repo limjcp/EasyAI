@@ -7,6 +7,7 @@ import SectionLabel from '../components/SectionLabel.astro';
   title="Security model (draft)"
   description="Draft summary of the EasyAI trust model, access controls, prompt exposure, worker verification, and how to report a vulnerability."
   canonicalPath="/security"
+  noindex
 >
   <section class="legal-hero" aria-labelledby="security-title">
     <div class="container">
@@ -30,6 +31,12 @@ import SectionLabel from '../components/SectionLabel.astro';
         <strong>Draft for review.</strong> This page is a plain-language draft for the operator’s
         review. Placeholders in [brackets] must be replaced, and the text checked by legal and
         security reviewers, before launch.
+      </p>
+
+      <p class="prelaunch-note">
+        <strong>Pre-launch status.</strong> The invite waitlist and public status page are not live
+        in this build. The statements below describe the invite-only launch and do not claim that
+        the site is collecting waitlist data today.
       </p>
 
       <div class="prose">
@@ -88,11 +95,11 @@ import SectionLabel from '../components/SectionLabel.astro';
         <h2>Prompts and completion data</h2>
         <p>
           Prompt text is not written to Postgres or application logs by default. For a
-          worker-executed job, the gateway holds the prompt briefly in Redis, encrypted at rest,
-          and deletes the hold when the job settles. Completion chunks travel through a per-job
-          Redis stream, and the stream is deleted when the job settles. Logs redact authorization
-          headers, prompts, and message bodies; route errors log job IDs and error codes, not prompt
-          text.
+          worker-executed job, the gateway holds the prompt briefly in Redis, encrypted at rest in
+          the hosted service, and deletes the hold when the job settles. Completion chunks travel
+          through a per-job Redis stream, and the stream is deleted when the job settles. Logs
+          redact authorization headers, prompts, and message bodies; route errors log job IDs and
+          error codes, not prompt text.
         </p>
         <p>
           A worker must receive the prompt to run it, so the assigned worker can inspect prompt and
@@ -118,15 +125,15 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Public status and data minimisation</h2>
         <p>
-          The public status endpoint exposes aggregate counts and timing only: active and total
-          workers, models, jobs, tokens, components, and per-model latency. It does not expose
-          worker IDs, IP addresses, regions, prompts, emails, or user IDs. Quarantined workers are
-          excluded from public capacity. A reachable service with zero active workers is reported
-          as degraded, never operational.
+          When the public status page launches, it will expose aggregate counts and timing only:
+          active and total workers, models, jobs, tokens, components, and per-model latency. It will
+          not expose worker IDs, IP addresses, regions, prompts, emails, or user IDs. Quarantined
+          workers will be excluded from public capacity. A reachable service with zero active
+          workers will be reported as degraded, never operational.
         </p>
         <p>
-          This site uses no analytics or tracking cookies. Waitlist data is limited to the fields
-          described in the <a href="/privacy">privacy notice</a>.
+          This site uses no analytics or tracking cookies. When the waitlist opens, its data will
+          be limited to the fields described in the <a href="/privacy">privacy notice</a>.
         </p>
 
         <h2>Planned, not live</h2>
@@ -144,10 +151,9 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Reporting a vulnerability</h2>
         <p>
-          Email <a href="mailto:[SECURITY CONTACT EMAIL]">[SECURITY CONTACT EMAIL]</a> with the
-          affected endpoint or component, the steps to reproduce, and the impact. Do not include
-          real prompts, API keys, or personal data. Do not test against other people’s accounts or
-          workers.
+          Email [SECURITY CONTACT EMAIL] with the affected endpoint or component, the steps to
+          reproduce, and the impact. Do not include real prompts, API keys, or personal data. Do not
+          test against other people’s accounts or workers.
         </p>
         <p>
           The operator will triage reports during [SUPPORT WINDOW]. This draft does not promise a
@@ -200,12 +206,22 @@ import SectionLabel from '../components/SectionLabel.astro';
   }
 
   .draft-note {
-    margin-bottom: var(--space-8);
+    margin-bottom: var(--space-4);
     padding: var(--space-5);
     border: var(--border-width) solid var(--warn-line);
     border-radius: var(--radius-card);
     background: var(--warn-bg);
     color: var(--warn-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .prelaunch-note {
+    margin-bottom: var(--space-8);
+    padding: var(--space-4) var(--space-5);
+    border-left: var(--rail-width) solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
   }

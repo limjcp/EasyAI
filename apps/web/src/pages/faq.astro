@@ -176,7 +176,7 @@ const categories: FaqCategory[] = [
         id: 'are-prompts-stored',
         question: 'Are prompts stored?',
         answer:
-          'Prompt text is not written to Postgres or server logs by default. For a worker-executed job, the gateway holds the prompt briefly in Redis, encrypted at rest, and deletes the hold when the job settles. Completion text is streamed to the client and its per-job Redis stream is deleted when the job settles. Sampled verification copies are deleted when the verdict is recorded.',
+          'Prompt text is not written to Postgres or server logs by default. For a worker-executed job, the gateway holds the prompt briefly in Redis, encrypted at rest in the hosted service, and deletes the hold when the job settles. Completion text is streamed to the client and its per-job Redis stream is deleted when the job settles. Sampled verification copies are deleted when the verdict is recorded.',
         links: [{ href: '/privacy', label: 'Privacy notice' }],
       },
       {

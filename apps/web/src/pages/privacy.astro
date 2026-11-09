@@ -5,8 +5,9 @@ import SectionLabel from '../components/SectionLabel.astro';
 
 <BaseLayout
   title="Privacy notice (draft)"
-  description="Draft privacy notice for the EasyAI pilot: what the waitlist and API collect, how prompts are processed, and how to request deletion."
+  description="Draft privacy notice for the EasyAI pilot: what the waitlist and API will collect, how prompts are processed, and how to request deletion."
   canonicalPath="/privacy"
+  noindex
 >
   <section class="legal-hero" aria-labelledby="privacy-title">
     <div class="container">
@@ -31,29 +32,34 @@ import SectionLabel from '../components/SectionLabel.astro';
         before launch.
       </p>
 
+      <p class="prelaunch-note">
+        <strong>Pre-launch status.</strong> The invite waitlist and public status page are not live
+        in this build. The practices below describe the invite-only launch; this site is not
+        collecting waitlist entries today.
+      </p>
+
       <div class="prose">
         <h2>Who is responsible</h2>
         <p>
           EasyAI is operated by [LEGAL ENTITY NAME], [POSTAL ADDRESS]. For privacy questions,
-          access requests, or deletion requests, email
-          <a href="mailto:[PRIVACY CONTACT EMAIL]">[PRIVACY CONTACT EMAIL]</a>.
+          access requests, or deletion requests, email [PRIVACY CONTACT EMAIL].
         </p>
 
         <h2>What this notice covers</h2>
         <p>
-          This notice covers this website, the invite waitlist, and the hosted API. It does not
-          cover local data held by the Windows worker app on a contributor’s PC, or third-party
-          sites that this site links to.
+          This notice covers this website, the invite waitlist when it opens, and the hosted API.
+          It does not cover local data held by the Windows worker app on a contributor’s PC, or
+          third-party sites that this site links to.
         </p>
 
         <h2>What we collect</h2>
         <ul>
           <li>
-            <strong>Waitlist and invites.</strong> Your email address is required. The form may
-            also ask for an audience, a hardware tier, your operating system, a GPU description,
-            and a short note. We record the page you submitted from and your consent. The browser
-            hardware check runs locally; nothing from that check is uploaded until you submit the
-            form.
+            <strong>Waitlist and invites (at launch).</strong> The invite waitlist will ask for
+            your email address. The form may also ask for an audience, a hardware tier, your
+            operating system, a GPU description, and a short note. When you submit it, we will
+            record the page you submitted from and your consent. The browser hardware check runs
+            locally; nothing from that check is uploaded unless you submit the form.
           </li>
           <li>
             <strong>API use.</strong> We store the account email, the API key prefix and a hash of
@@ -64,26 +70,29 @@ import SectionLabel from '../components/SectionLabel.astro';
           <li>
             <strong>Contributor workers.</strong> We store the account email, the device public
             key, the hardware profile you report, heartbeat and capacity snapshots, job metrics,
-            and revocation events. The public status page shows aggregates only; it does not show
-            worker IDs, addresses, regions, prompts, or emails.
+            and revocation events. The public status page, once it launches, will show aggregates
+            only; it will not show worker IDs, addresses, regions, prompts, or emails.
           </li>
           <li>
             <strong>Server logs.</strong> Operational logs record the route, status, request ID,
-            and timing. Logs redact authorization headers, prompts, and message bodies. Waitlist
-            logs record a hashed email prefix, not the address itself.
+            and timing. Logs redact authorization headers, prompts, and message bodies. When the
+            waitlist opens, its logs will record a hashed email prefix, not the address itself.
           </li>
         </ul>
 
         <h2>How we use it</h2>
         <ul>
-          <li>Review waitlist requests and send invites and API keys manually.</li>
+          <li>
+            Review waitlist requests and send invites and API keys manually after the waitlist
+            opens.
+          </li>
           <li>Authenticate requests, place jobs, and account for usage.</li>
           <li>Run sampled output verification and quarantine workers that fail checks.</li>
           <li>Detect abuse, fraud, and attempts to bypass limits.</li>
           <li>Debug failures and keep the service working.</li>
           <li>Comply with applicable law and respond to lawful requests.</li>
         </ul>
-        <p>We do not use waitlist data for advertising.</p>
+        <p>We will not use waitlist data for advertising.</p>
 
         <h2>Cookies and local storage</h2>
         <p>
@@ -97,9 +106,9 @@ import SectionLabel from '../components/SectionLabel.astro';
           Prompts sent through the API are processed by an independent worker PC. The assigned
           worker sees the prompt and intermediate inference data. Prompt text is not written to
           Postgres or server logs by default. For worker-executed jobs, the gateway holds the
-          prompt briefly in Redis, encrypted at rest, and deletes the hold when the job settles.
-          Completion text is streamed to the client and its per-job Redis stream is deleted when
-          the job settles.
+          prompt briefly in Redis, encrypted at rest in the hosted service, and deletes the hold
+          when the job settles. Completion text is streamed to the client and its per-job Redis
+          stream is deleted when the job settles.
         </p>
         <p>
           A sampled completed job may be re-run on a second worker for verification. Those prompt
@@ -111,7 +120,7 @@ import SectionLabel from '../components/SectionLabel.astro';
         <h2>How long we keep it</h2>
         <ul>
           <li>
-            <strong>Waitlist entries:</strong> until the invite decision and for
+            <strong>Waitlist entries:</strong> at launch, kept until the invite decision and for
             [WAITLIST RETENTION PERIOD] afterward, unless you ask for deletion sooner.
           </li>
           <li>
@@ -141,11 +150,10 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Your choices</h2>
         <p>
-          Ask for access, correction, or deletion at
-          <a href="mailto:[PRIVACY CONTACT EMAIL]">[PRIVACY CONTACT EMAIL]</a>. You can withdraw
-          waitlist consent at any time; we will delete the entry unless we must keep it for a legal
-          reason. Deleting an account stops future API requests, though metadata may remain for the
-          periods above. You can revoke a worker in the app.
+          Ask for access, correction, or deletion at [PRIVACY CONTACT EMAIL]. Once the waitlist is
+          live, you can withdraw consent at any time; we will delete the entry unless we must keep
+          it for a legal reason. Deleting an account stops future API requests, though metadata may
+          remain for the periods above. You can revoke a worker in the app.
         </p>
 
         <h2>Changes</h2>
@@ -156,8 +164,7 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Contact</h2>
         <p>
-          Privacy questions and requests:
-          <a href="mailto:[PRIVACY CONTACT EMAIL]">[PRIVACY CONTACT EMAIL]</a>.
+          Privacy questions and requests: [PRIVACY CONTACT EMAIL].
         </p>
       </div>
     </div>
@@ -200,12 +207,22 @@ import SectionLabel from '../components/SectionLabel.astro';
   }
 
   .draft-note {
-    margin-bottom: var(--space-8);
+    margin-bottom: var(--space-4);
     padding: var(--space-5);
     border: var(--border-width) solid var(--warn-line);
     border-radius: var(--radius-card);
     background: var(--warn-bg);
     color: var(--warn-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .prelaunch-note {
+    margin-bottom: var(--space-8);
+    padding: var(--space-4) var(--space-5);
+    border-left: var(--rail-width) solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
   }

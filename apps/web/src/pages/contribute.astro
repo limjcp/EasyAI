@@ -17,8 +17,9 @@ const controls = [
     detail: 'Stop accepting jobs without uninstalling the app. The worker leaves the scheduling pool.',
   },
   {
-    title: 'CPU, GPU, and RAM limits',
-    detail: 'Set the ceilings the worker must stay under. The app enforces them on the machine.',
+    title: 'Schedule and idle limits',
+    detail:
+      'Choose whether contribution is enabled, the idle-only wait, and active hours. The app enforces those settings locally. CPU, GPU, temperature, and bandwidth ceilings are not exposed in this build.',
   },
   {
     title: 'Idle-only option',
@@ -75,7 +76,11 @@ const faqs = [
         <ul class="hero__points">
           <li>Windows 10/11 64-bit today. macOS and Linux are not supported yet.</li>
           <li>8 GB RAM minimum; a 4 GB GPU helps, and a 4-core CPU can still contribute.</li>
-          <li>You choose CPU, GPU, RAM, and schedule limits. The worker enforces them locally.</li>
+          <li>
+            You choose whether the worker runs, the idle-only wait, and active hours. The app
+            enforces those settings locally; CPU, GPU, temperature, and bandwidth ceilings are not
+            exposed in this build.
+          </li>
         </ul>
 
         <p class="hero__privacy">
