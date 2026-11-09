@@ -161,10 +161,11 @@ polls every 30 seconds only while the tab is visible and pauses when hidden.
   without a fresh `operational` snapshot.
 - Queue depth and GPU-hours are not reported by the public endpoint and render
   as an em dash. Incidents come from the `incidents` content collection.
-- The home network panel and stat strip use the same endpoint and the same
-  no-fake-green rules. The header and footer status chips are static
-  placeholders; the live surfaces are the home panel, stat strip, and
-  `/status`.
+- The home network panel, stat strip, `/status` page, and the header,
+  mobile-menu, and footer chips all consume the same shared status snapshot.
+  The document-level subscriber keeps one request per page per 30 seconds and
+  pauses with the tab, so the chips cannot disagree with the page about
+  `operational` versus unavailable.
 
 ## Waitlist review and invites
 
@@ -259,10 +260,15 @@ pnpm --filter @easyai/web test:e2e -- a11y.spec.ts responsive.spec.ts
   `/faq`, and `/status`; zero violations is the pass condition.
 - Responsive checks cover 320, 360, 768, and 1440 px with no horizontal
   overflow on `/`.
-- The mobile menu focuses its first control, traps Tab, closes with Escape, and
-  returns focus.
+- The mobile menu moves focus to the `Close menu` button when opened.
+  `Shift+Tab` from `Close menu` wraps to the last link, `Tab` from the last
+  link wraps back to `Close menu`, and Escape closes the dialog and returns
+  focus to the `Open menu` trigger with `aria-expanded="false"`.
 - Reduced motion disables CSS animation/transition durations and smooth
   scrolling.
+- Mocked status tests on `/status` and `/models` assert that one shared
+  request updates the banner and all global chips, failure leaves the chips
+  unavailable and never green, and zero active workers renders `Degraded`.
 
 Manual checks performed for the acceptance pass (2026-11-09):
 
@@ -271,8 +277,7 @@ Manual checks performed for the acceptance pass (2026-11-09):
   overflow; content reflowed without clipping.
 - Keyboard walk: on all seven routes the first 12 Tab stops, starting with the
   skip link, were reachable and each focused control had a non-none visible
-  focus ring (computed 2px `--focus` outline). The automated test below covers
-  the mobile menu's Tab trap, Escape close, and focus return.
+  focus ring (computed 2px `--focus` outline).
 - Contrast: axe reported zero violations in light and dark themes on all seven
   routes.
 - Target size: primary controls, form fields, code-block tabs/copy, mobile

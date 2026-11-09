@@ -99,6 +99,8 @@ export function startPublicStatusPolling(
 
   const pause = (): void => {
     clearTimer();
+    request?.abort();
+    request = null;
     options.onPause?.();
   };
 
@@ -152,6 +154,105 @@ export function startPublicStatusPolling(
     pause();
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('pagehide', onPageHide);
+  };
+}
+
+/**
+ * The effective public status, after applying freshness and capacity rules.
+ *
+ * `unknown` is an explicit unknown payload. `delayed` is a stale snapshot.
+ * A null payload (failure) is treated as unavailable.
+ */
+export type PublicStatusDisplayLevel =
+  | 'operational'
+  | 'degraded'
+  | 'unknown'
+  | 'delayed';
+
+export function effectivePublicStatus(
+  status: PublicStatus | null,
+): PublicStatusDisplayLevel {
+  if (!status) return 'unknown';
+  if (status.status === 'unknown') return 'unknown';
+
+  const parsed = Date.parse(status.generatedAt);
+  const stale =
+    !Number.isFinite(parsed) ||
+    Date.now() - parsed > status.staleAfterSeconds * 1000;
+  if (stale) return 'delayed';
+
+  const componentsHealthy =
+    status.components.gateway === 'operational' &&
+    status.components.scheduler === 'operational' &&
+    status.components.workerNetwork === 'operational';
+
+  return status.status === 'operational' &&
+    status.workers.active > 0 &&
+    status.models.length > 0 &&
+    componentsHealthy
+    ? 'operational'
+    : 'degraded';
+}
+
+interface StatusBus {
+  listeners: Set<PublicStatusListener>;
+  pauseCallbacks: Set<() => void>;
+  stop: () => void;
+  lastStatus: PublicStatus | null;
+  hasResult: boolean;
+}
+
+let statusBus: StatusBus | null = null;
+
+/**
+ * Subscribe to one shared status poll per page.
+ *
+ * Every subscriber receives the same snapshot and the same visibility pause
+ * and resume behavior as `startPublicStatusPolling`. The first subscriber
+ * starts the poller; the last one stops it. Later subscribers receive the
+ * latest known snapshot immediately, so page and chrome consumers cannot
+ * disagree.
+ */
+export function subscribePublicStatus(
+  listener: PublicStatusListener,
+  options: PublicStatusPollingOptions = {},
+): () => void {
+  if (!statusBus) {
+    const bus: StatusBus = {
+      listeners: new Set(),
+      pauseCallbacks: new Set(),
+      stop: () => {},
+      lastStatus: null,
+      hasResult: false,
+    };
+
+    statusBus = bus;
+    bus.stop = startPublicStatusPolling(
+      (status) => {
+        bus.lastStatus = status;
+        bus.hasResult = true;
+        for (const current of Array.from(bus.listeners)) current(status);
+      },
+      {
+        onPause: () => {
+          for (const callback of Array.from(bus.pauseCallbacks)) callback();
+        },
+      },
+    );
+  }
+
+  const bus = statusBus;
+  bus.listeners.add(listener);
+  if (options.onPause) bus.pauseCallbacks.add(options.onPause);
+  if (bus.hasResult) listener(bus.lastStatus);
+
+  return () => {
+    bus.listeners.delete(listener);
+    if (options.onPause) bus.pauseCallbacks.delete(options.onPause);
+    if (bus.listeners.size === 0) {
+      bus.stop();
+      if (statusBus === bus) statusBus = null;
+    }
   };
 }
 
@@ -283,8 +384,9 @@ export function startStatusPolling(root: HTMLElement): () => void {
 
   const renderStatus = (status: PublicStatus): void => {
     renderGeneration += 1;
+    const view = effectivePublicStatus(status);
 
-    if (status.status === 'unknown') {
+    if (view === 'unknown') {
       generatedAtMs = null;
       stopTicker();
       setSurfaces('unknown', true);
@@ -297,10 +399,20 @@ export function startStatusPolling(root: HTMLElement): () => void {
 
     const parsed = Date.parse(status.generatedAt);
     generatedAtMs = Number.isFinite(parsed) ? Math.min(parsed, Date.now()) : Date.now();
-    setSurfaces(status.status, status.status !== 'operational');
     renderValues(status);
+
+    if (view === 'delayed') {
+      stopTicker();
+      setSurfaces('unknown', true);
+      setHeader('Data delayed');
+      announce('Network data is delayed');
+      renderComponents(null);
+      return;
+    }
+
+    setSurfaces(view, view !== 'operational');
     renderComponents(status);
-    announce(status.status === 'operational' ? 'Network live' : 'Network degraded');
+    announce(view === 'operational' ? 'Network live' : 'Network degraded');
     startTicker();
   };
 
@@ -317,7 +429,7 @@ export function startStatusPolling(root: HTMLElement): () => void {
 
   setSurfaces('unknown', true);
 
-  const stopPolling = startPublicStatusPolling(
+  const stopPolling = subscribePublicStatus(
     (status) => {
       if (status) renderStatus(status);
       else renderFailure();
@@ -563,33 +675,14 @@ export function startStatusPage(root: HTMLElement): () => void {
   const renderStatus = (status: PublicStatus): void => {
     lastKnown = status;
     const updated = formatUtc(status.generatedAt);
-    const parsed = Date.parse(status.generatedAt);
-    const stale =
-      !Number.isFinite(parsed) ||
-      Date.now() - parsed > status.staleAfterSeconds * 1000;
-
-    // The server derives the top-level state, but never trust a green label
-    // from a payload that has no capacity or an unhealthy component.
-    const componentsHealthy =
-      status.components.gateway === 'operational' &&
-      status.components.scheduler === 'operational' &&
-      status.components.workerNetwork === 'operational';
-    const level: PublicStatusLevel =
-      status.status === 'operational' &&
-      status.workers.active > 0 &&
-      status.models.length > 0 &&
-      componentsHealthy
-        ? 'operational'
-        : status.status === 'unknown'
-          ? 'unknown'
-          : 'degraded';
+    const view = effectivePublicStatus(status);
 
     renderValues(status);
     renderComponents(status);
     renderModels(status);
     renderCapacity(status);
 
-    if (level === 'unknown') {
+    if (view === 'unknown') {
       markDelayed();
       renderBanner(
         'unknown',
@@ -602,7 +695,7 @@ export function startStatusPage(root: HTMLElement): () => void {
       return;
     }
 
-    if (stale) {
+    if (view === 'delayed') {
       markDelayed();
       renderBanner(
         'unknown',
@@ -615,7 +708,7 @@ export function startStatusPage(root: HTMLElement): () => void {
       return;
     }
 
-    if (level === 'operational') {
+    if (view === 'operational') {
       renderBanner(
         'operational',
         false,
@@ -665,12 +758,10 @@ export function startStatusPage(root: HTMLElement): () => void {
 
   setSurface('unknown', true);
 
-  const stopPolling = startPublicStatusPolling(
-    (status) => {
-      if (status) renderStatus(status);
-      else renderFailure();
-    },
-  );
+  const stopPolling = subscribePublicStatus((status) => {
+    if (status) renderStatus(status);
+    else renderFailure();
+  });
 
   return () => {
     disposed = true;

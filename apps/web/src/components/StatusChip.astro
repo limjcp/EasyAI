@@ -6,9 +6,17 @@ export interface Props {
   label?: string;
   showLabel?: boolean;
   class?: string;
+  /** Mark a chip that follows the shared public status snapshot. */
+  global?: boolean;
 }
 
-const { status = 'unknown', label, showLabel = true, class: className } = Astro.props;
+const {
+  status = 'unknown',
+  label,
+  showLabel = true,
+  class: className,
+  global: isGlobal = false,
+} = Astro.props;
 
 const defaultLabels: Record<StatusChipStatus, string> = {
   live: 'Live',
@@ -22,7 +30,12 @@ const defaultLabels: Record<StatusChipStatus, string> = {
 const text = label ?? defaultLabels[status];
 ---
 
-<span class:list={['status-chip', className]} data-status-chip data-status={status}>
+<span
+  class:list={['status-chip', className]}
+  data-status-chip
+  data-status={status}
+  data-global-status={isGlobal ? 'true' : undefined}
+>
   <span class="status-chip__dot" aria-hidden="true"></span>
   <span class:list={['status-chip__label', { 'visually-hidden': !showLabel }]}>{text}</span>
 </span>

@@ -65,7 +65,7 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
                 {label}
                 {href === '/status' && (
                   <span aria-hidden="true">
-                    <StatusChip status="unknown" label="Status unavailable" showLabel={false} />
+                    <StatusChip status="unknown" label="Status unavailable" showLabel={false} global />
                   </span>
                 )}
               </a>
@@ -78,7 +78,7 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
     <div class="menu-sheet__footer">
       <p class="menu-status">
         <span>Network status</span>
-        <StatusChip status="unknown" />
+        <StatusChip status="unknown" global />
       </p>
       <a class="button button--secondary" href="/contribute#invite" data-menu-close-on-click>
         Request access

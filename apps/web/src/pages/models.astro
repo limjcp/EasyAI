@@ -269,7 +269,7 @@ const specRows: SpecRow[] = [
   </section>
 
   <script>
-    import { startPublicStatusPolling } from '../scripts/status';
+    import { subscribePublicStatus } from '../scripts/status';
     import type { PublicStatus } from '../lib/public-api';
 
     const root = document.querySelector<HTMLElement>('[data-model-serving]');
@@ -308,7 +308,7 @@ const specRows: SpecRow[] = [
       else setChip('delayed', 'Waiting for workers');
     };
 
-    if (root) startPublicStatusPolling(render);
+    if (root) subscribePublicStatus(render);
   </script>
 </BaseLayout>
 

@@ -9,13 +9,29 @@ for (const width of [320, 360, 768, 1440]) {
   });
 }
 
-test('mobile menu traps focus and closes with Escape', async ({ page }) => {
+test('mobile menu traps focus and restores it with Escape', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
-  await page.getByRole('button', { name: /menu/i }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+
+  const trigger = page.getByRole('button', { name: 'Open menu', exact: true });
+  const dialog = page.getByRole('dialog');
+  const close = dialog.getByRole('button', { name: 'Close menu', exact: true });
+  const lastLink = dialog.getByRole('link', { name: /check your pc/i });
+
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await expect(close).toBeFocused();
+
+  await page.keyboard.press('Shift+Tab');
+  await expect(lastLink).toBeFocused();
+
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('reduced motion disables animations and smooth scrolling', async ({ page }) => {
