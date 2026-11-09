@@ -309,8 +309,14 @@ async function startPipelineWorkers(options: {
   return { front, rpc: rpcWorkers, workerIds: ids };
 }
 
-/** Waits until each pipeline stage has `count` eligible workers. */
-async function waitForStageEligibility(
+/**
+ * Waits until every pipeline stage has at least `expectedPerStage` eligible
+ * workers and the union of all stage-eligible worker ids is exactly
+ * `expectedWorkerIds`. Under parallel worker startup the stages become ready
+ * at different times; returning on per-stage counts alone can observe a stale
+ * set where one worker is eligible for two stages and another for none.
+ */
+async function waitForExactStageEligibility(
   stages: ReadonlyArray<{
     workerGroup: string;
     backend: string;
@@ -318,28 +324,33 @@ async function waitForStageEligibility(
     requiredRamMb?: number;
     llamacppBuild?: string;
   }>,
-  expectedPerStage: number,
+  expectedWorkerIds: readonly string[],
+  expectedPerStage = 1,
   timeoutMs = 20_000,
 ): Promise<string[]> {
-  let lastCounts: number[] = [];
+  const expected = new Set(expectedWorkerIds);
   const eligible = await waitFor(
     async () => {
       const results = await Promise.all(
         stages.map((stage) => stageEligibleWorkers(stage, MODEL_KEY)),
       );
-      lastCounts = results.map((rows) => rows.length);
-      return results.every((rows) => rows.length >= expectedPerStage)
-        ? results
-        : null;
+      if (!results.every((rows) => rows.length >= expectedPerStage)) {
+        return null;
+      }
+      const union = new Set(results.flat().map((row) => row.workerId));
+      if (
+        union.size !== expected.size ||
+        [...expected].some((workerId) => !union.has(workerId))
+      ) {
+        return null;
+      }
+      return results;
     },
-    `pipeline stages with ${expectedPerStage} eligible worker(s) each`,
+    `pipeline stages covering exactly ${expected.size} eligible worker(s)`,
     timeoutMs,
     100,
   );
-  if (eligible.flat().length === 0) {
-    throw new Error(`no eligible workers (stage counts: ${lastCounts.join(',')})`);
-  }
-  return eligible.flat().map((row) => row.workerId);
+  return [...new Set(eligible.flat().map((row) => row.workerId))];
 }
 
 interface ScenarioUser {
@@ -559,9 +570,9 @@ describe('pipeline-parallel end-to-end', () => {
         },
         rpc: peers,
       });
-      const eligibleWorkerIds = await waitForStageEligibility(
+      const eligibleWorkerIds = await waitForExactStageEligibility(
         PIPELINE_STAGES,
-        1,
+        workers.workerIds,
       );
       expect(new Set(eligibleWorkerIds)).toEqual(new Set(workers.workerIds));
 
@@ -686,9 +697,9 @@ describe('pipeline-parallel end-to-end', () => {
         },
         rpc: peers,
       });
-      const eligibleWorkerIds = await waitForStageEligibility(
+      const eligibleWorkerIds = await waitForExactStageEligibility(
         PIPELINE_STAGES,
-        1,
+        workers.workerIds,
       );
       expect(new Set(eligibleWorkerIds)).toEqual(new Set(workers.workerIds));
 

@@ -10,6 +10,7 @@
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
+import { errorSummary } from '../logger.js';
 import {
   WorkerRegistryError,
   isProtocolCompatible,
@@ -114,14 +115,17 @@ export function handleRouteError(
 ): FastifyReply {
   if (error instanceof WorkerRegistryError) {
     if (error.statusCode >= 500) {
-      request.log.error({ err: error }, 'worker registry failure');
+      request.log.error(
+        { err: errorSummary(error) },
+        'worker registry failure',
+      );
     }
     return sendError(reply, error.statusCode, error.code);
   }
   if (error instanceof ZodError) {
     return sendError(reply, 400, 'VALIDATION_FAILED');
   }
-  request.log.error({ err: error }, 'worker route failed');
+  request.log.error({ err: errorSummary(error) }, 'worker route failed');
   return sendError(reply, 500, 'INTERNAL');
 }
 

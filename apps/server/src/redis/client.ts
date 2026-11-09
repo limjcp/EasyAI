@@ -46,6 +46,12 @@ export interface RedisStore {
    * next contiguous index without replaying the stream.
    */
   xLastEntry(key: string): Promise<StreamEntry | null>;
+  /**
+   * Bounded key enumeration: ioredis uses `SCAN MATCH pattern COUNT 100` and
+   * accumulates the batches; the in-memory fallback supports a single `*`
+   * glob (prefix/suffix). Never a `KEYS` call.
+   */
+  scanKeys(pattern: string): Promise<string[]>;
   ping(): Promise<string>;
   close(): Promise<void>;
 }
@@ -72,6 +78,38 @@ function compareStreamIds(left: string, right: string): number {
     return msDelta;
   }
   return Number(leftSeq ?? 0) - Number(rightSeq ?? 0);
+}
+
+/**
+ * Rejects patterns the in-memory fallback deliberately does not implement
+ * (multiple wildcards, `?`), so callers fail loudly instead of silently
+ * matching everything or nothing.
+ */
+function assertSupportedGlob(pattern: string): void {
+  const wildcard = pattern.indexOf('*');
+  if (
+    pattern.includes('?') ||
+    (wildcard !== -1 && pattern.indexOf('*', wildcard + 1) !== -1)
+  ) {
+    throw new TypeError(
+      'InMemoryRedis.scanKeys supports a single * wildcard',
+    );
+  }
+}
+
+/** Matches a key against a pattern with at most one `*` (prefix/suffix). */
+function globMatches(key: string, pattern: string): boolean {
+  const wildcard = pattern.indexOf('*');
+  if (wildcard === -1) {
+    return key === pattern;
+  }
+  const prefix = pattern.slice(0, wildcard);
+  const suffix = pattern.slice(wildcard + 1);
+  return (
+    key.length >= prefix.length + suffix.length &&
+    key.startsWith(prefix) &&
+    key.endsWith(suffix)
+  );
 }
 
 /**
@@ -131,20 +169,27 @@ class InMemoryRedis implements RedisStore {
   }
 
   async del(key: string): Promise<void> {
+    // Redis DEL is type-agnostic: a key may be a string entry or a stream, so
+    // both stores must drop it. Leaving the stream behind would make deleted
+    // token streams readable through `xRead`/`xLastEntry`.
     this.entries.delete(key);
+    this.streams.delete(key);
   }
 
   async ttl(key: string): Promise<number> {
     const entry = this.entries.get(key);
-    if (!entry) {
-      return -2;
+    if (entry) {
+      const remainingMs = entry.expiresAtMs - Date.now();
+      if (remainingMs <= 0) {
+        this.entries.delete(key);
+      } else {
+        return Math.ceil(remainingMs / 1000);
+      }
     }
-    const remainingMs = entry.expiresAtMs - Date.now();
-    if (remainingMs <= 0) {
-      this.entries.delete(key);
-      return -2;
-    }
-    return Math.ceil(remainingMs / 1000);
+    // Streams carry no expiry in this fallback, so a live stream key reports
+    // -1 exactly like a Redis key without a TTL; only a key absent from both
+    // maps is -2.
+    return this.streams.has(key) ? -1 : -2;
   }
 
   async xAdd(
@@ -201,6 +246,27 @@ class InMemoryRedis implements RedisStore {
     const entries = this.streams.get(key) ?? [];
     const last = entries[entries.length - 1];
     return last ? { id: last.id, fields: { ...last.fields } } : null;
+  }
+
+  async scanKeys(pattern: string): Promise<string[]> {
+    assertSupportedGlob(pattern);
+    const now = Date.now();
+    const keys = new Set<string>();
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAtMs <= now) {
+        this.entries.delete(key);
+        continue;
+      }
+      if (globMatches(key, pattern)) {
+        keys.add(key);
+      }
+    }
+    for (const key of this.streams.keys()) {
+      if (globMatches(key, pattern)) {
+        keys.add(key);
+      }
+    }
+    return [...keys];
   }
 
   async ping(): Promise<string> {
@@ -308,6 +374,23 @@ class IoRedisStore implements RedisStore {
       fields[flatFields[index]!] = flatFields[index + 1]!;
     }
     return { id, fields };
+  }
+
+  async scanKeys(pattern: string): Promise<string[]> {
+    const keys: string[] = [];
+    let cursor = '0';
+    do {
+      const [nextCursor, batch] = await this.client.scan(
+        cursor,
+        'MATCH',
+        pattern,
+        'COUNT',
+        100,
+      );
+      cursor = nextCursor;
+      keys.push(...batch);
+    } while (cursor !== '0');
+    return keys;
   }
 
   async ping(): Promise<string> {
