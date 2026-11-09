@@ -1,0 +1,76 @@
+---
+import type { MarkdownHeading } from 'astro';
+
+export interface Props {
+  headings: MarkdownHeading[];
+  title?: string;
+}
+
+const { headings, title = 'On this page' } = Astro.props;
+const items = headings.filter(
+  (heading) => heading.depth === 2 || heading.depth === 3,
+);
+---
+
+{
+  items.length > 0 && (
+    <nav class="on-this-page" aria-label="On this page">
+      {title && <p class="on-this-page__title">{title}</p>}
+      <ul>
+        {items.map((heading) => (
+          <li
+            class:list={[
+              'on-this-page__item',
+              `on-this-page__item--${heading.depth}`,
+            ]}
+          >
+            <a href={`#${heading.slug}`}>{heading.text}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
+<style>
+  .on-this-page {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .on-this-page__title {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .on-this-page ul {
+    display: grid;
+    gap: var(--space-2);
+    padding: 0;
+    list-style: none;
+  }
+
+  .on-this-page__item a {
+    display: block;
+    padding-block: 2px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    text-decoration: none;
+  }
+
+  .on-this-page__item a:hover {
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .on-this-page__item--3 {
+    padding-left: var(--space-3);
+  }
+</style>

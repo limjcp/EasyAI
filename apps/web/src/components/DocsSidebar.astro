@@ -1,0 +1,122 @@
+---
+export interface DocsEntry {
+  id: string;
+  data: {
+    title: string;
+    description: string;
+    order: number;
+    group: 'Getting started' | 'API' | 'Worker';
+  };
+}
+
+export interface Props {
+  entries: DocsEntry[];
+  currentPath: string;
+  label?: string;
+}
+
+const { entries, currentPath, label = 'Documentation' } = Astro.props;
+
+const groups: Array<{ name: DocsEntry['data']['group']; items: DocsEntry[] }> = [
+  'Getting started',
+  'API',
+  'Worker',
+].map((name) => ({
+  name: name as DocsEntry['data']['group'],
+  items: entries.filter((entry) => entry.data.group === name),
+}));
+
+const visibleGroups = groups.filter((group) => group.items.length > 0);
+const isCurrent = (id: string): boolean => currentPath === `/docs/${id}`;
+---
+
+<nav class="docs-sidebar" aria-label={label}>
+  <a
+    class="docs-sidebar__link docs-sidebar__overview"
+    href="/docs"
+    aria-current={currentPath === '/docs' ? 'page' : undefined}
+  >
+    Overview
+  </a>
+
+  {
+    visibleGroups.map((group) => (
+      <div class="docs-sidebar__group">
+        <p class="docs-sidebar__label">{group.name}</p>
+        <ul>
+          {group.items.map((entry) => (
+            <li>
+              <a
+                class="docs-sidebar__link"
+                href={`/docs/${entry.id}`}
+                aria-current={isCurrent(entry.id) ? 'page' : undefined}
+              >
+                {entry.data.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))
+  }
+</nav>
+
+<style>
+  .docs-sidebar {
+    display: grid;
+    gap: var(--space-6);
+  }
+
+  .docs-sidebar ul {
+    display: grid;
+    gap: 2px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .docs-sidebar__link {
+    display: block;
+    padding: var(--space-2) var(--space-3);
+    border-left: 2px solid transparent;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    text-decoration: none;
+  }
+
+  .docs-sidebar__link:hover {
+    background: var(--surface-sunken);
+    color: var(--ink);
+  }
+
+  .docs-sidebar__link[aria-current='page'] {
+    border-left-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .docs-sidebar__overview {
+    padding-block: var(--space-3);
+    border-bottom: var(--border-width) solid var(--line);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .docs-sidebar__overview[aria-current='page'] {
+    border-left-color: transparent;
+    border-bottom-color: var(--accent);
+    background: transparent;
+  }
+
+  .docs-sidebar__label {
+    margin-bottom: var(--space-2);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+</style>

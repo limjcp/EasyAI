@@ -1,0 +1,611 @@
+---
+import type { MarkdownHeading } from 'astro';
+import { getCollection } from 'astro:content';
+import BaseLayout from './BaseLayout.astro';
+import DocsSidebar from '../components/DocsSidebar.astro';
+import OnThisPage from '../components/OnThisPage.astro';
+
+export interface Props {
+  title: string;
+  description: string;
+  headings?: MarkdownHeading[];
+  currentPath?: string;
+  group?: string;
+}
+
+const {
+  title,
+  description,
+  headings = [],
+  currentPath: requestedPath,
+  group: requestedGroup,
+} = Astro.props;
+
+const GROUP_ORDER = ['Getting started', 'API', 'Worker'] as const;
+
+const entries = (await getCollection('docs')).sort((a, b) => {
+  const groupDelta =
+    GROUP_ORDER.indexOf(a.data.group) - GROUP_ORDER.indexOf(b.data.group);
+  if (groupDelta !== 0) return groupDelta;
+  if (a.data.order !== b.data.order) return a.data.order - b.data.order;
+  return a.data.title.localeCompare(b.data.title);
+});
+
+const currentPath = (
+  requestedPath ??
+  Astro.url.pathname ??
+  '/docs'
+).replace(/\/+$/, '') || '/docs';
+
+const currentEntry = entries.find(
+  (entry) => currentPath === `/docs/${entry.id}`,
+);
+const group = requestedGroup ?? currentEntry?.data.group;
+
+const currentIndex = entries.findIndex(
+  (entry) => currentPath === `/docs/${entry.id}`,
+);
+const previous = currentIndex > 0 ? entries[currentIndex - 1] : undefined;
+const next =
+  currentIndex >= 0 && currentIndex < entries.length - 1
+    ? entries[currentIndex + 1]
+    : undefined;
+---
+
+<BaseLayout
+  title={title}
+  description={description}
+  canonicalPath={currentPath}
+>
+  <div class="docs" data-docs-root>
+    <div class="docs__bar">
+      <div class="container docs__bar-inner">
+        <button
+          class="docs__toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="docs-drawer"
+          data-docs-open
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 20 20"
+            fill="none"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M3 5h14M3 10h14M3 15h14"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"></path>
+          </svg>
+          Docs menu
+        </button>
+        <span class="docs__bar-title">{title}</span>
+      </div>
+    </div>
+
+    <div class="docs__shell">
+      <div class="docs__sidebar">
+        <DocsSidebar entries={entries} currentPath={currentPath} />
+      </div>
+
+      <div class="docs__article-col">
+        <article class="docs-article prose">
+          <header class="docs-header">
+            {group && <p class="eyebrow">Docs · {group}</p>}
+            <h1>{title}</h1>
+            <p class="lede">{description}</p>
+
+            <aside class="docs-callout" aria-label="Invite-only access">
+              <p>
+                <strong>Access is invite-only.</strong> Request access; you'll receive a key
+                when a slot opens.
+              </p>
+              <a class="button button--secondary docs-callout__action" href="/contribute#invite">
+                Request access
+              </a>
+            </aside>
+
+            <details class="docs__toc-details">
+              <summary>On this page</summary>
+              <div class="docs__toc-details-body">
+                <OnThisPage headings={headings} title="" />
+              </div>
+            </details>
+          </header>
+
+          <slot />
+
+          {
+            (previous || next) && (
+              <nav class="docs-pager" aria-label="Docs pagination">
+                {previous ? (
+                  <a class="docs-pager__link" href={`/docs/${previous.id}`} rel="prev">
+                    <span class="docs-pager__label">Previous</span>
+                    <span class="docs-pager__title">{previous.data.title}</span>
+                  </a>
+                ) : (
+                  <span />
+                )}
+                {next ? (
+                  <a
+                    class="docs-pager__link docs-pager__link--next"
+                    href={`/docs/${next.id}`}
+                    rel="next"
+                  >
+                    <span class="docs-pager__label">Next</span>
+                    <span class="docs-pager__title">{next.data.title}</span>
+                  </a>
+                ) : (
+                  <span />
+                )}
+              </nav>
+            )
+          }
+        </article>
+      </div>
+
+      <div class="docs__toc">
+        <OnThisPage headings={headings} />
+      </div>
+    </div>
+  </div>
+
+  <dialog
+    class="docs-drawer"
+    id="docs-drawer"
+    aria-labelledby="docs-drawer-title"
+  >
+    <div class="docs-drawer__bar">
+      <p class="docs-drawer__title" id="docs-drawer-title">Docs menu</p>
+      <button
+        class="docs-drawer__close"
+        type="button"
+        aria-label="Close docs navigation"
+        data-docs-close
+      >
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 20 20"
+          fill="none"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path
+            d="M5 5l10 10M15 5L5 15"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"></path>
+        </svg>
+      </button>
+    </div>
+    <div class="docs-drawer__body">
+      <DocsSidebar
+        entries={entries}
+        currentPath={currentPath}
+        label="Documentation navigation"
+      />
+    </div>
+  </dialog>
+
+  <script>
+    const root = document.querySelector<HTMLElement>('[data-docs-root]');
+    const toggle = document.querySelector<HTMLButtonElement>('[data-docs-open]');
+    const dialog = document.getElementById('docs-drawer') as HTMLDialogElement | null;
+
+    if (root && toggle && dialog) {
+      const closeButton = dialog.querySelector<HTMLButtonElement>('[data-docs-close]');
+      const desktopQuery = window.matchMedia('(min-width: 1024px)');
+      let lastFocused: HTMLElement | null = null;
+
+      const open = (): void => {
+        if (dialog.open) return;
+        lastFocused =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        toggle.setAttribute('aria-expanded', 'true');
+        dialog.showModal();
+        document.documentElement.classList.add('menu-open');
+        closeButton?.focus();
+      };
+
+      const close = (): void => {
+        if (dialog.open) dialog.close();
+      };
+
+      toggle.addEventListener('click', open);
+      closeButton?.addEventListener('click', close);
+
+      for (const link of dialog.querySelectorAll<HTMLElement>('a[href]')) {
+        link.addEventListener('click', close);
+      }
+
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) close();
+      });
+
+      dialog.addEventListener('cancel', () => {
+        toggle.setAttribute('aria-expanded', 'false');
+      });
+
+      dialog.addEventListener('close', () => {
+        toggle.setAttribute('aria-expanded', 'false');
+        document.documentElement.classList.remove('menu-open');
+        (lastFocused ?? toggle).focus();
+      });
+
+      desktopQuery.addEventListener('change', (event) => {
+        if (event.matches) close();
+      });
+    }
+  </script>
+</BaseLayout>
+
+<style>
+  .docs {
+    padding-block: var(--space-4) var(--space-10);
+  }
+
+  .docs__bar {
+    border-bottom: var(--border-width) solid var(--line);
+    background: var(--surface);
+  }
+
+  .docs__bar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 56px;
+  }
+
+  .docs__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 44px;
+    padding: 0 var(--space-3);
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-button);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+
+  .docs__toggle:hover {
+    background: var(--surface-sunken);
+  }
+
+  .docs__bar-title {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .docs__shell {
+    display: grid;
+    grid-template-columns: minmax(0, 680px);
+    justify-content: center;
+    gap: var(--space-7);
+    max-width: 1200px;
+    margin-inline: auto;
+    padding: var(--space-6) 20px var(--space-10);
+  }
+
+  .docs__sidebar,
+  .docs__toc {
+    display: none;
+  }
+
+  .docs__article-col {
+    min-width: 0;
+  }
+
+  .docs-article {
+    min-width: 0;
+    max-width: var(--prose-max);
+    margin-inline: auto;
+  }
+
+  .docs-header {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-4);
+    margin-bottom: var(--space-7);
+  }
+
+  .docs-header .eyebrow {
+    margin-bottom: 0;
+  }
+
+  .docs-header h1 {
+    font-size: clamp(2rem, 5vw, 2.75rem);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+
+  .docs-header .lede {
+    color: var(--muted);
+    font-size: var(--text-lede);
+    line-height: var(--leading-lede);
+  }
+
+  .docs-callout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-5);
+    width: 100%;
+    padding: var(--space-4) var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-card);
+    background: var(--accent-soft);
+  }
+
+  .docs-callout p {
+    max-width: 46ch;
+    color: var(--ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .docs-callout strong {
+    font-weight: 600;
+  }
+
+  .docs-callout__action {
+    min-height: 40px;
+    background: var(--surface);
+  }
+
+  .docs__toc-details {
+    width: 100%;
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .docs__toc-details summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 var(--space-4);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .docs__toc-details summary:hover {
+    color: var(--ink);
+  }
+
+  .docs__toc-details-body {
+    padding: 0 var(--space-4) var(--space-4);
+    border-top: var(--border-width) solid var(--line);
+    padding-top: var(--space-3);
+  }
+
+  .docs-article :global(h2) {
+    font-size: clamp(1.5rem, 2.6vw, 1.75rem);
+  }
+
+  .docs-article :global(h3) {
+    font-size: 1.25rem;
+  }
+
+  .docs-article :global(table) {
+    width: 100%;
+    max-width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .docs-article :global(th),
+  .docs-article :global(td) {
+    padding: var(--space-3);
+    border-bottom: var(--border-width) solid var(--line);
+    overflow-wrap: anywhere;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  @media (max-width: 767px) {
+    .docs-article :global(table) {
+      table-layout: fixed;
+    }
+  }
+
+  .docs-article :global(th) {
+    border-bottom-color: var(--line-strong);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .docs-article :global(pre) {
+    max-width: 100%;
+  }
+
+  .docs-article :global(pre code) {
+    font-size: var(--text-code);
+    line-height: var(--leading-code);
+  }
+
+  .docs-pager {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+    margin-top: var(--space-9);
+    padding-top: var(--space-5);
+    border-top: var(--border-width) solid var(--line-strong);
+  }
+
+  .docs-pager__link {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    text-decoration: none;
+  }
+
+  .docs-pager__link:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-sunken);
+  }
+
+  .docs-pager__link--next {
+    justify-items: end;
+    text-align: right;
+  }
+
+  .docs-pager__label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .docs-pager__title {
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: var(--leading-sm);
+  }
+
+  /* Drawer */
+  .docs-drawer {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(320px, 88vw);
+    max-width: 360px;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-right: var(--border-width) solid var(--line);
+    background: var(--canvas);
+    color: var(--ink);
+  }
+
+  .docs-drawer[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .docs-drawer::backdrop {
+    background: rgb(0 0 0 / 45%);
+  }
+
+  .docs-drawer__bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    min-height: var(--header-height);
+    padding-inline: var(--space-4);
+    border-bottom: var(--border-width) solid var(--line);
+    background: var(--surface);
+  }
+
+  .docs-drawer__title {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .docs-drawer__close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-button);
+    color: var(--ink);
+  }
+
+  .docs-drawer__close:hover {
+    background: var(--surface-sunken);
+  }
+
+  .docs-drawer__body {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-5) var(--space-4);
+  }
+
+  @media (min-width: 1024px) {
+    .docs {
+      padding-block: var(--space-7) var(--space-12);
+    }
+
+    .docs__bar {
+      display: none;
+    }
+
+    .docs__shell {
+      grid-template-columns: 240px minmax(0, 680px);
+      justify-content: center;
+      gap: var(--space-6);
+      padding: var(--space-2) var(--page-margin-wide) var(--space-12);
+    }
+
+    .docs__sidebar {
+      display: block;
+      position: sticky;
+      top: calc(var(--header-height-wide) + var(--space-5));
+      align-self: start;
+      max-height: calc(100dvh - var(--header-height-wide) - var(--space-8));
+      overflow-y: auto;
+    }
+  }
+
+  @media (min-width: 1200px) {
+    .docs__shell {
+      grid-template-columns: 240px minmax(0, 680px) 200px;
+      gap: 20px;
+      padding-inline: 20px;
+    }
+
+    .docs__sidebar {
+      top: calc(var(--header-height-wide) + var(--space-6));
+    }
+
+    .docs__toc {
+      display: block;
+      position: sticky;
+      top: calc(var(--header-height-wide) + var(--space-6));
+      align-self: start;
+      max-height: calc(100dvh - var(--header-height-wide) - var(--space-8));
+      overflow-y: auto;
+    }
+
+    .docs__toc-details {
+      display: none;
+    }
+  }
+</style>
