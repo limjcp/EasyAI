@@ -88,6 +88,52 @@ async function expectCacheHeader(base, pathname, expected) {
   }
 }
 
+async function checkSecurityHeaders(base) {
+  console.log('\nSecurity headers: /');
+  const required = [
+    ['x-content-type-options', 'nosniff'],
+    ['referrer-policy', 'strict-origin-when-cross-origin'],
+    ['permissions-policy', 'camera=(), microphone=(), geolocation=()'],
+  ];
+
+  try {
+    const response = await remoteRequest(base, '/');
+    if (response.status !== 200) {
+      fail(`/ security headers: expected 200, got ${response.status}`);
+      return;
+    }
+
+    for (const [name, expected] of required) {
+      const actual = response.headers.get(name);
+      if (!actual) {
+        fail(`/: missing ${name}`);
+      } else if (
+        actual.replace(/\s+/g, ' ').trim().toLowerCase() !==
+        expected.toLowerCase()
+      ) {
+        fail(`/: ${name} expected ${expected}, got ${actual}`);
+      } else {
+        pass(`${name}: ${actual}`);
+      }
+    }
+
+    // Local Caddy over plain HTTP may omit HSTS. When present, require a
+    // positive max-age; production TLS must set the header from the snippet.
+    const hsts = response.headers.get('strict-transport-security');
+    if (hsts === null) {
+      console.log(
+        'note Strict-Transport-Security absent; Caddy may omit HSTS on plain HTTP. Production TLS must send it.',
+      );
+    } else if (!/max-age=\d+/i.test(hsts)) {
+      fail(`/: Strict-Transport-Security missing max-age (${hsts})`);
+    } else {
+      pass(`strict-transport-security: ${hsts}`);
+    }
+  } catch (error) {
+    fail(`/ security headers: request failed (${error.message})`);
+  }
+}
+
 async function checkRemote(baseUrl) {
   const base = new URL(baseUrl);
   console.log(`\nRemote check: ${base.href}`);
@@ -109,6 +155,8 @@ async function checkRemote(baseUrl) {
       fail(`${route.path}: request failed (${error.message})`);
     }
   }
+
+  await checkSecurityHeaders(base);
 
   for (const pathname of ['/', '/status', '/docs/quickstart']) {
     await expectCacheHeader(base, pathname, 'no-cache');

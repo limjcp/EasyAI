@@ -61,15 +61,16 @@ const waitlistSchema = z.object({
   gpu: z.string().max(120).optional(),
   note: z.string().max(500).optional(),
   source: z.string().max(200),
-  consent: z.boolean(),
+  consent: z.boolean().optional().default(false),
   website: z.string().max(200).optional().default(''),
 });
 
 const emailSchema = z
   .string()
+  .trim()
+  .toLowerCase()
   .email()
-  .max(254)
-  .transform((value) => value.trim().toLowerCase());
+  .max(254);
 
 function sendError(
   reply: FastifyReply,

@@ -1060,15 +1060,17 @@ function durationMs(job: JobRow): number {
 }
 
 /**
- * Elapsed time from the job's execution base to the first emitted token.
- * Negative values (clock adjustment or a resumed job) clamp to zero so the
- * public p50 never reports nonsense.
+ * Elapsed time from request acceptance to the first emitted token. The spec
+ * defines p50 TTFT from request acceptance, so queue and scheduling time count;
+ * `startedAt` is set only at STREAMING and would understate the wait. Negative
+ * values (clock adjustment or a resumed job) clamp to zero so the public p50
+ * never reports nonsense.
  */
 export function timeToFirstTokenMs(
-  startedAtMs: number,
+  acceptedAtMs: number,
   firstTokenAtMs: number,
 ): number {
-  return Math.max(0, firstTokenAtMs - startedAtMs);
+  return Math.max(0, firstTokenAtMs - acceptedAtMs);
 }
 
 async function finalizeFailure(
@@ -1881,7 +1883,9 @@ export async function executeJob(
   }
 
   const tokens: TokenChunk[] = [];
-  const executionStartedAtMs = job.startedAt?.getTime() ?? Date.now();
+  // TTFT starts at request acceptance (`createdAt`), per §12.2 and §9.7:
+  // queue and scheduling time are part of the contributor wait.
+  const acceptedAtMs = job.createdAt.getTime();
   // The TTFT metric is per job, not per stage: the first token emitted by any
   // stage (only the pipeline front emits tokens) fixes the timestamp.
   let firstTokenAtMs: number | null = null;
@@ -2014,10 +2018,7 @@ export async function executeJob(
         : [
             {
               name: 'time_to_first_token_ms',
-              value: timeToFirstTokenMs(
-                executionStartedAtMs,
-                firstTokenAtMs,
-              ),
+              value: timeToFirstTokenMs(acceptedAtMs, firstTokenAtMs),
               unit: 'ms',
             },
           ]),

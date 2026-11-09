@@ -170,3 +170,20 @@ test('home surfaces stay degraded with zero workers', async ({ page }) => {
   ]);
   await expect(page.getByText(/all systems operational/i)).toHaveCount(0);
 });
+
+test('status shows a quiet request access link and the p50 population', async ({
+  page,
+}) => {
+  await mockStatus(page, statusPayload());
+  await page.goto('/status');
+
+  const introLink = page
+    .locator('.status-intro')
+    .getByRole('link', { name: 'Request access' });
+  await expect(introLink).toHaveAttribute('href', '/contribute#invite');
+
+  const p50Stat = page
+    .locator('.status-stat')
+    .filter({ hasText: 'p50 first token' });
+  await expect(p50Stat).toContainText('median across user jobs, 24h');
+});

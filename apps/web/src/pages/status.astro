@@ -31,6 +31,10 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
         Live aggregates from the public status endpoint. The page shows what is actually
         reporting; it does not show worker locations, per-worker data, or a map.
       </p>
+      <p class="status-intro__access">
+        Contributor and API access are invite-only.
+        <a href="/contribute#invite">Request access</a>.
+      </p>
     </div>
   </section>
 
@@ -82,7 +86,7 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
           <dt>p50 first token</dt>
           <dd>
             <span class="status-stat__value tabular" data-status-value="p50">—</span>
-            <span class="status-stat__note">median across live models</span>
+            <span class="status-stat__note">median across user jobs, 24h</span>
           </dd>
         </div>
         <div class="status-stat">
@@ -316,6 +320,13 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
 
   .status-intro .lede {
     margin-top: var(--space-4);
+  }
+
+  .status-intro__access {
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
   }
 
   .status-page {

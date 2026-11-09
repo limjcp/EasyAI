@@ -1,7 +1,12 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { closeDb, db } from '../src/db/client.js';
-import { jobMetrics } from '../src/db/schema.js';
+import {
+  inferenceJobs,
+  jobMetrics,
+  workerReputation,
+  workers,
+} from '../src/db/schema.js';
 import {
   executeJob,
   submitJob,
@@ -9,6 +14,7 @@ import {
 } from '../src/jobs/service.js';
 import { closeRedis } from '../src/redis/client.js';
 import {
+  ACTIVE_WORKER_WINDOW_MS,
   deriveOverallStatus,
   loadPublicStatus,
   publicStatusUnavailable,
@@ -87,6 +93,13 @@ describe('time_to_first_token_ms metric', () => {
       });
       scenario.trackJob(submitted.jobId);
 
+      // TTFT starts at request acceptance, so a queue delay before executeJob
+      // must be included. The old startedAt base would report near zero.
+      await db
+        .update(inferenceJobs)
+        .set({ createdAt: new Date(Date.now() - 5_000) })
+        .where(eq(inferenceJobs.id, submitted.jobId));
+
       await executeJob(submitted);
 
       const rows = await db
@@ -102,7 +115,8 @@ describe('time_to_first_token_ms metric', () => {
       );
       expect(ttft).toHaveLength(1);
       expect(ttft[0]!.unit).toBe('ms');
-      expect(ttft[0]!.value).toBeGreaterThanOrEqual(0);
+      expect(ttft[0]!.value).toBeGreaterThanOrEqual(4_000);
+      expect(ttft[0]!.value).toBeLessThan(60_000);
 
       // The completed user job is visible in the aggregate snapshot, and the
       // model row carries both capacity and the new TTFT sample.
@@ -120,6 +134,175 @@ describe('time_to_first_token_ms metric', () => {
       expect(snapshot.body.jobs24h).toBeGreaterThanOrEqual(1);
       expect(snapshot.body.tokens24h).toBeGreaterThanOrEqual(5);
       expect(snapshot.body.p50TtftMs).not.toBeNull();
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+});
+
+describe('public status C1 exclusions', () => {
+  it('excludes a worker whose heartbeat is stale', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      await db
+        .update(workers)
+        .set({
+          lastSeenAt: new Date(
+            Date.now() - ACTIVE_WORKER_WINDOW_MS - 1_000,
+          ),
+        })
+        .where(eq(workers.id, scenario.workerIds[0]!));
+
+      const snapshot = await loadPublicStatus(new Date());
+      expect(
+        snapshot.body.models.some(
+          (model) => model.key === scenario.modelKey,
+        ),
+      ).toBe(false);
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('excludes a quarantined worker with a fresh heartbeat', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      await db.insert(workerReputation).values({
+        workerId: scenario.workerIds[0]!,
+        quarantinedAt: new Date(),
+      });
+
+      const snapshot = await loadPublicStatus(new Date());
+      expect(
+        snapshot.body.models.some(
+          (model) => model.key === scenario.modelKey,
+        ),
+      ).toBe(false);
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('omits an active model that has zero active workers', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 0,
+      stageCount: 1,
+    });
+    try {
+      const snapshot = await loadPublicStatus(new Date());
+      expect(
+        snapshot.body.models.some(
+          (model) => model.key === scenario.modelKey,
+        ),
+      ).toBe(false);
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
+  it('excludes verification jobs from jobs24h, tokens24h, and p50 TTFT', async () => {
+    const scenario = await createJobsScenario({
+      workerCount: 1,
+      stageCount: 1,
+    });
+    try {
+      const before = (await loadPublicStatus(new Date())).body;
+      const now = new Date();
+      const jobBase = {
+        userId: scenario.userId,
+        modelId: scenario.modelId,
+        status: 'COMPLETED',
+        createdAt: now,
+        completedAt: now,
+      } as const;
+
+      const userJobs = await db
+        .insert(inferenceJobs)
+        .values(
+          Array.from({ length: 3 }, () => ({
+            ...jobBase,
+            purpose: 'user',
+          })),
+        )
+        .returning({ id: inferenceJobs.id });
+      const verificationJobs = await db
+        .insert(inferenceJobs)
+        .values(
+          Array.from({ length: 50 }, () => ({
+            ...jobBase,
+            purpose: 'verification',
+          })),
+        )
+        .returning({ id: inferenceJobs.id });
+      for (const job of [...userJobs, ...verificationJobs]) {
+        scenario.trackJob(job.id);
+      }
+
+      await db.insert(jobMetrics).values([
+        ...userJobs.flatMap((job) => [
+          {
+            jobId: job.id,
+            metricName: 'output_tokens',
+            metricValue: 10,
+            unit: 'tokens',
+            observedAt: now,
+          },
+          {
+            jobId: job.id,
+            metricName: 'time_to_first_token_ms',
+            metricValue: 100,
+            unit: 'ms',
+            observedAt: now,
+          },
+        ]),
+        ...verificationJobs.flatMap((job) => [
+          {
+            jobId: job.id,
+            metricName: 'output_tokens',
+            metricValue: 10_000_000,
+            unit: 'tokens',
+            observedAt: now,
+          },
+          {
+            jobId: job.id,
+            metricName: 'time_to_first_token_ms',
+            metricValue: 10_000_000,
+            unit: 'ms',
+            observedAt: now,
+          },
+        ]),
+      ]);
+
+      const after = (await loadPublicStatus(new Date())).body;
+
+      // Three user jobs must appear; the fifty verification shadows must not.
+      const jobsDelta = after.jobs24h - before.jobs24h;
+      expect(jobsDelta).toBeGreaterThanOrEqual(3);
+      expect(jobsDelta).toBeLessThan(50);
+
+      // User jobs add 30 output tokens; verification adds 500,000,000.
+      const tokensDelta =
+        (after.tokens24h ?? 0) - (before.tokens24h ?? 0);
+      expect(tokensDelta).toBeGreaterThanOrEqual(30);
+      expect(tokensDelta).toBeLessThan(100_000_000);
+
+      // Fifty 10,000,000 ms samples would move the median far outside this.
+      expect(after.p50TtftMs).not.toBeNull();
+      expect(after.p50TtftMs ?? Number.POSITIVE_INFINITY).toBeLessThan(
+        1_000_000,
+      );
+
+      const model = after.models.find(
+        (entry) => entry.key === scenario.modelKey,
+      );
+      expect(model).toBeDefined();
+      expect(model!.p50TtftMs).toBe(100);
     } finally {
       await scenario.cleanup();
     }

@@ -25,6 +25,27 @@ test('status failure shows a dash and delayed label', async ({ page }) => {
   await expect(page.getByText('—').first()).toBeVisible();
 });
 
+test('home publishes Organization and WebSite structured data', async ({ page }) => {
+  await page.goto('/');
+  const script = page.locator('script[type="application/ld+json"]');
+  await expect(script).toHaveCount(1);
+  const data = JSON.parse((await script.textContent()) ?? '{}') as {
+    '@graph'?: Array<Record<string, unknown>>;
+  };
+  const nodes = data['@graph'] ?? [];
+  expect(nodes.map((node) => node['@type'])).toEqual([
+    'Organization',
+    'WebSite',
+  ]);
+  expect(nodes.every((node) => node.name === 'EasyAI')).toBe(true);
+  const origin = new URL(page.url()).origin;
+  expect(
+    nodes.every(
+      (node) => typeof node.url === 'string' && node.url.startsWith(origin),
+    ),
+  ).toBe(true);
+});
+
 test('status transitions are announced without announcing the ticker', async ({ page }) => {
   await page.route('**/v1/public/status', route => route.fulfill({
     status: 200,

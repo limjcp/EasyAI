@@ -1,5 +1,30 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
+
+const logCapture = vi.hoisted(() => {
+  const lines: string[] = [];
+  return {
+    lines,
+    stream: {
+      write(line: string): void {
+        lines.push(line);
+      },
+    },
+  };
+});
+
+vi.mock('../src/logger.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../src/logger.js')>();
+  return {
+    ...actual,
+    loggerOptions: {
+      level: 'info',
+      stream: logCapture.stream,
+    } as unknown as (typeof actual)['loggerOptions'],
+  };
+});
+
 import { buildApp } from '../src/app.js';
 import { closeDb, db } from '../src/db/client.js';
 import { waitlistEntries } from '../src/db/schema.js';
@@ -33,6 +58,63 @@ describe('POST /v1/waitlist', () => {
     }});
     expect(noConsent.statusCode).toBe(400);
     expect(noConsent.json().error.code).toBe('CONSENT_REQUIRED');
+  });
+
+  it('returns CONSENT_REQUIRED when consent is missing', async () => {
+    const missing = await app.inject({ method: 'POST', url: '/v1/waitlist', payload: {
+      email: `missing-consent-${Date.now()}@example.com`, audience: 'api', source: '/'
+    }});
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().error.code).toBe('CONSENT_REQUIRED');
+  });
+
+  it('trims and lowercases email before validation and storage', async () => {
+    const local = `padded-${Date.now()}`;
+    const res = await app.inject({ method: 'POST', url: '/v1/waitlist', payload: {
+      email: `  ${local}@Example.COM  `, audience: 'api', source: '/', consent: true
+    }});
+    expect(res.statusCode).toBe(200);
+    const rows = await db
+      .select()
+      .from(waitlistEntries)
+      .where(eq(waitlistEntries.email, `${local}@example.com`));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('logs only route, status, and an 8-character email hash', async () => {
+    logCapture.lines.length = 0;
+    const email = `privacy-${Date.now()}@example.com`;
+    const note = 'a private note that must not be logged';
+    const gpu = 'a private GPU string that must not be logged';
+
+    const res = await app.inject({ method: 'POST', url: '/v1/waitlist', payload: {
+      email, audience: 'contributor', source: '/contribute', consent: true, note, gpu
+    }});
+    expect(res.statusCode).toBe(200);
+
+    const entries = logCapture.lines.flatMap((line) => {
+      try {
+        return [JSON.parse(line) as Record<string, unknown>];
+      } catch {
+        return [];
+      }
+    });
+    const accepted = entries.find(
+      (entry) =>
+        entry.route === 'waitlist' &&
+        entry.msg === 'waitlist request accepted',
+    );
+    expect(accepted).toBeDefined();
+    expect(accepted!.status).toBe(200);
+    expect(accepted!.emailHash).toMatch(/^[0-9a-f]{8}$/);
+    expect(accepted).not.toHaveProperty('email');
+    expect(accepted).not.toHaveProperty('note');
+    expect(accepted).not.toHaveProperty('gpu');
+
+    const allLogs = logCapture.lines.join('\n');
+    expect(allLogs).not.toContain(email);
+    expect(allLogs).not.toContain(note);
+    expect(allLogs).not.toContain(gpu);
   });
 
   it('silently accepts the honeypot and stores nothing', async () => {

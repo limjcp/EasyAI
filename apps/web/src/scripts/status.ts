@@ -54,8 +54,9 @@ function valueFor(status: PublicStatus, key: string): StatusValue {
     case 'tokens24h':
       return { raw: status.tokens24h, format: 'compact' };
     case 'p50': {
-      const model = status.models.find((entry) => entry.key === 'lfm3') ?? status.models[0];
-      return { raw: status.p50TtftMs ?? model?.p50TtftMs ?? null, format: 'duration' };
+      // The top-level value is the median across user jobs in the last 24h.
+      // Do not substitute a per-model p50: the label and population differ.
+      return { raw: status.p50TtftMs ?? null, format: 'duration' };
     }
     default:
       return { raw: null, format: 'integer' };

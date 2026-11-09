@@ -103,6 +103,28 @@ const plannedModels = [
   { name: 'Qwen3-30B-A3B', params: '30B-A3B', vram: '20 GB', ram: '32 GB', backend: 'Ollama', fit: 'XL GPU' },
   { name: 'Qwen3-32B', params: '32B', vram: '24 GB', ram: '32 GB', backend: 'Ollama', fit: 'XL+ GPU' },
 ];
+
+const siteUrl = (Astro.site ?? new URL(Astro.url.origin)).href.replace(
+  /\/$/,
+  '',
+);
+const structuredDataJson = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      '@id': `${siteUrl}/#organization`,
+      name: 'EasyAI',
+      url: `${siteUrl}/`,
+    },
+    {
+      '@type': 'WebSite',
+      '@id': `${siteUrl}/#website`,
+      name: 'EasyAI',
+      url: `${siteUrl}/`,
+    },
+  ],
+}).replace(/</g, '\\u003c');
 ---
 
 <BaseLayout
@@ -157,7 +179,7 @@ const plannedModels = [
           </p>
           <ul class="path-card__list">
             <li>Share GPU time when the machine is idle.</li>
-            <li>Set power, thermal, network, and schedule limits.</li>
+            <li>Set a VRAM budget, model-cache quota, idle-only wait, and active hours; CPU, power, thermal, and network ceilings are planned.</li>
             <li>Pause, stop, or uninstall at any time.</li>
           </ul>
           <a class="button button--primary path-card__action" href="/contribute#qualify">
@@ -218,8 +240,9 @@ const plannedModels = [
           <span class="step__number">03</span>
           <h3>Set limits</h3>
           <p>
-            Choose power, thermal, network, and schedule limits. Jobs outside them are
-            refused on your machine.
+            Choose a VRAM budget, model-cache quota, idle-only wait, and active hours. Jobs
+            outside them are refused on your machine; CPU, power, thermal, and network ceilings
+            are planned.
           </p>
         </li>
       </ol>
@@ -294,8 +317,9 @@ const plannedModels = [
         <article class="trust__item">
           <h3>Limits are enforced locally.</h3>
           <p>
-            Power, thermal, network, and schedule limits are checked on the worker machine.
-            A job outside those limits is refused.
+            The enable switch, VRAM budget, model-cache quota, idle-only wait, and active hours
+            are checked on the worker machine. A job outside those limits is refused; CPU,
+            power, thermal, and network ceilings are planned.
           </p>
         </article>
         <article class="trust__item">
@@ -351,6 +375,8 @@ const plannedModels = [
       <WaitlistForm idPrefix="home-waitlist" />
     </div>
   </section>
+
+  <script type="application/ld+json" set:html={structuredDataJson} />
 
   <script>
     import { startStatusPolling } from '../scripts/status';

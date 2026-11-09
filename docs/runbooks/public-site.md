@@ -144,7 +144,10 @@ Expected statuses:
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
 
 The smoke script also checks `Cache-Control: no-cache` on `/`, `/status`, and
-`/docs/quickstart`.
+`/docs/quickstart`. It checks `X-Content-Type-Options`, `Referrer-Policy`, and
+`Permissions-Policy` on `/`, and validates `Strict-Transport-Security` when the
+response includes it. Local Caddy over plain HTTP may omit HSTS by design;
+production TLS must send `max-age` from the committed snippet.
 
 ## Status semantics
 
@@ -244,6 +247,9 @@ Publish only after all of these are true:
 - The legal drafts (`/privacy`, `/terms`, `/security`) are reviewed and
   approved; the waitlist must not be public before that review.
 - The Caddy smoke test and the accessibility/responsive checks below pass.
+- The Open Graph image (`/og-image.png`) is a designed asset deferred to
+  pre-launch. `og:image` stays omitted until that file exists; do not point it
+  at a missing path.
 
 If C1 is not merged, stop: do not deploy the waitlist or status endpoints from
 this slice.
@@ -253,7 +259,7 @@ this slice.
 Automated checks:
 
 ```bash
-pnpm --filter @easyai/web test:e2e -- a11y.spec.ts responsive.spec.ts
+pnpm --filter @easyai/web test:e2e -- a11y.spec.ts responsive.spec.ts status.spec.ts
 ```
 
 - axe runs on `/`, `/how-it-works`, `/models`, `/contribute`, `/docs/quickstart`,
