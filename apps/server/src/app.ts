@@ -4,13 +4,21 @@ import { registerAdminWorkersRoutes } from './routes/adminWorkers.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerPublicRoutes } from './routes/models.js';
 import { registerModelsAdminRoutes } from './routes/modelsAdmin.js';
-import { registerPublicSiteRoutes } from './routes/publicSite.js';
+import {
+  registerPublicSiteRoutes,
+  type PublicSiteDeps,
+} from './routes/publicSite.js';
 import { registerWorkerRoutes } from './routes/worker.js';
 
 /** Global JSON body cap required by the API contract. */
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
-export function buildApp(): FastifyInstance {
+export interface BuildAppOptions {
+  /** Test seam for the public status route; production uses the real loader. */
+  publicSiteDeps?: PublicSiteDeps;
+}
+
+export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({
     logger: loggerOptions,
     bodyLimit: MAX_JSON_BODY_BYTES,
@@ -32,7 +40,7 @@ export function buildApp(): FastifyInstance {
     });
   });
 
-  registerPublicSiteRoutes(app);
+  registerPublicSiteRoutes(app, options.publicSiteDeps);
   registerWorkerRoutes(app);
   registerModelsAdminRoutes(app);
   registerAdminWorkersRoutes(app);

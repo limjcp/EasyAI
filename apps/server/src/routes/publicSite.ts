@@ -3,6 +3,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/client.js';
 import { waitlistEntries } from '../db/schema.js';
+import {
+  loadPublicStatus,
+  publicStatusUnavailable,
+  type PublicStatusResult,
+} from '../status/publicStatus.js';
 import { checkWaitlistRateLimit } from '../waitlist/rateLimit.js';
 
 /**
@@ -11,15 +16,36 @@ import { checkWaitlistRateLimit } from '../waitlist/rateLimit.js';
  * `POST /v1/waitlist` records an invite request only. It never creates a
  * user, API key, enrollment token, or invite, and it never stores a raw IP.
  *
- * `PublicSiteDeps` is reserved for Task 8's public status route. The waitlist
- * route does not read it; it is declared here so Task 8 can add the status
- * route without changing the registration signature.
+ * `GET /v1/public/status` exposes aggregate capacity only. `PublicSiteDeps`
+ * lets tests inject a deterministic status result without touching Postgres.
  */
 export interface PublicSiteDeps {
-  /** Reserved for Task 8's `loadPublicStatus` implementation. */
-  loadStatus?: () => Promise<unknown>;
-  /** Reserved clock injection for Task 8's status route. */
+  /** Task 8 status loader; production uses the module-scope 30 s cache. */
+  loadStatus?: typeof loadPublicStatus;
+  /** Reserved clock injection for deterministic status tests. */
   now?: () => Date;
+}
+
+/**
+ * Weak ETag derived only from public aggregate values. `generatedAt` changes
+ * with each cache fill, so a cached body keeps the same validator for its
+ * whole 30 s lifetime.
+ */
+function statusEtag(body: PublicStatusResult['body']): string {
+  return `W/"${body.generatedAt}-${body.workers.active}-${body.models.length}"`;
+}
+
+function ifNoneMatchMatches(
+  header: string | string[] | undefined,
+  etag: string,
+): boolean {
+  if (typeof header !== 'string') {
+    return false;
+  }
+  return header
+    .split(',')
+    .map((value) => value.trim())
+    .some((value) => value === etag || value === '*');
 }
 
 /**
@@ -71,8 +97,53 @@ function emailHash(email: string): string {
 
 export function registerPublicSiteRoutes(
   app: FastifyInstance,
-  _deps: PublicSiteDeps = {},
+  deps: PublicSiteDeps = {},
 ): void {
+  app.get(
+    '/v1/public/status',
+    {
+      // The default request log records the client IP; the public status route
+      // is deliberately aggregate-only, so keep only warnings/errors here.
+      logLevel: 'warn',
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const now = deps.now?.();
+      const loadStatus = deps.loadStatus ?? loadPublicStatus;
+
+      let result: PublicStatusResult;
+      try {
+        result = await loadStatus(now);
+      } catch {
+        // The loader owns the documented 503 body. Log no error details: a
+        // driver message can contain connection strings or other internals.
+        request.log.error(
+          { route: 'public-status', status: 503 },
+          'public status unavailable',
+        );
+        result = publicStatusUnavailable(now ?? new Date());
+      }
+
+      if (result.httpStatus === 503) {
+        return reply
+          .code(503)
+          .header('cache-control', 'no-store')
+          .send(result.body);
+      }
+
+      const etag = statusEtag(result.body);
+      reply.header(
+        'cache-control',
+        'public, max-age=30, stale-while-revalidate=30',
+      );
+      reply.header('etag', etag);
+
+      if (ifNoneMatchMatches(request.headers['if-none-match'], etag)) {
+        return reply.code(304).send();
+      }
+      return reply.code(200).send(result.body);
+    },
+  );
+
   app.post(
     '/v1/waitlist',
     async (request: FastifyRequest, reply: FastifyReply) => {

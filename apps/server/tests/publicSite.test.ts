@@ -71,3 +71,81 @@ describe('POST /v1/waitlist', () => {
     expect(limited.json().error.code).toBe('RATE_LIMITED');
   });
 });
+
+describe('GET /v1/public/status', () => {
+  it('returns aggregate status without PII', async () => {
+    const res = await app.inject({ method: 'GET', url: '/v1/public/status' });
+    expect([200, 503]).toContain(res.statusCode);
+    const body = res.json();
+    expect(body).toHaveProperty('status');
+    expect(body).toHaveProperty('generatedAt');
+    expect(JSON.stringify(body)).not.toMatch(/workerId|email|devicePublicKey/);
+  });
+
+  it('returns 503 unknown when status loading fails', async () => {
+    const failing = buildApp({ publicSiteDeps: { loadStatus: async () => ({
+      httpStatus: 503,
+      body: { status: 'unknown', generatedAt: new Date().toISOString(), staleAfterSeconds: 30,
+        workers: { active: 0, total: 0 }, models: [], jobs24h: 0, tokens24h: 0, p50TtftMs: null,
+        components: { gateway: 'operational', scheduler: 'unknown', workerNetwork: 'unknown' } }
+    }) } });
+    const res = await failing.inject({ method: 'GET', url: '/v1/public/status' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().status).toBe('unknown');
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers.etag).toBeUndefined();
+    await failing.close();
+  });
+
+  it('sets cache headers and honors If-None-Match with 304', async () => {
+    const generatedAt = '2026-11-09T12:00:00.000Z';
+    const expectedEtag = `W/"${generatedAt}-2-1"`;
+    const status = {
+      status: 'operational' as const,
+      generatedAt,
+      staleAfterSeconds: 30 as const,
+      workers: { active: 2, total: 5 },
+      models: [
+        {
+          key: 'lfm3',
+          revision: 'r1',
+          status: 'active' as const,
+          activeWorkers: 2,
+          p50TtftMs: 840,
+        },
+      ],
+      jobs24h: 7,
+      tokens24h: 1_234,
+      p50TtftMs: 840,
+      components: {
+        gateway: 'operational' as const,
+        scheduler: 'operational' as const,
+        workerNetwork: 'operational' as const,
+      },
+    };
+    const cached = buildApp({
+      publicSiteDeps: { loadStatus: async () => ({ httpStatus: 200, body: status }) },
+    });
+    try {
+      const first = await cached.inject({
+        method: 'GET',
+        url: '/v1/public/status',
+      });
+      expect(first.statusCode).toBe(200);
+      expect(first.headers.etag).toBe(expectedEtag);
+      expect(first.headers['cache-control']).toBe(
+        'public, max-age=30, stale-while-revalidate=30',
+      );
+
+      const second = await cached.inject({
+        method: 'GET',
+        url: '/v1/public/status',
+        headers: { 'if-none-match': expectedEtag },
+      });
+      expect(second.statusCode).toBe(304);
+      expect(second.body).toBe('');
+    } finally {
+      await cached.close();
+    }
+  });
+});

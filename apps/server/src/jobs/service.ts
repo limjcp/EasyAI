@@ -1059,6 +1059,18 @@ function durationMs(job: JobRow): number {
   return Math.max(0, Date.now() - job.createdAt.getTime());
 }
 
+/**
+ * Elapsed time from the job's execution base to the first emitted token.
+ * Negative values (clock adjustment or a resumed job) clamp to zero so the
+ * public p50 never reports nonsense.
+ */
+export function timeToFirstTokenMs(
+  startedAtMs: number,
+  firstTokenAtMs: number,
+): number {
+  return Math.max(0, firstTokenAtMs - startedAtMs);
+}
+
 async function finalizeFailure(
   jobId: string,
   failureCode: FailureCode,
@@ -1869,6 +1881,18 @@ export async function executeJob(
   }
 
   const tokens: TokenChunk[] = [];
+  const executionStartedAtMs = job.startedAt?.getTime() ?? Date.now();
+  // The TTFT metric is per job, not per stage: the first token emitted by any
+  // stage (only the pipeline front emits tokens) fixes the timestamp.
+  let firstTokenAtMs: number | null = null;
+  const captureFirstToken = async (chunk: TokenChunk): Promise<void> => {
+    if (firstTokenAtMs === null) {
+      firstTokenAtMs = Date.now();
+    }
+    if (deps.onToken) {
+      await deps.onToken(chunk);
+    }
+  };
   const stageMetrics: Array<{
     name: string;
     value: number;
@@ -1899,7 +1923,7 @@ export async function executeJob(
         // than the flat single-worker `stageTimeoutMs`.
         budgetMs: frontBudgetMs,
         cancellationRequested,
-        onToken: deps.onToken,
+        onToken: captureFirstToken,
         tokens,
       });
       await db
@@ -1942,7 +1966,7 @@ export async function executeJob(
           prompt: submitted.prompt,
           budgetMs: stageTimeoutMs,
           cancellationRequested,
-          onToken: deps.onToken,
+          onToken: captureFirstToken,
           tokens,
         });
 
@@ -1984,6 +2008,19 @@ export async function executeJob(
         unit: 'ms',
       },
       ...stageMetrics,
+      // Jobs that emitted no token have no TTFT sample to report.
+      ...(firstTokenAtMs === null
+        ? []
+        : [
+            {
+              name: 'time_to_first_token_ms',
+              value: timeToFirstTokenMs(
+                executionStartedAtMs,
+                firstTokenAtMs,
+              ),
+              unit: 'ms',
+            },
+          ]),
     ]);
     await clearLeases(submitted.jobId);
     await clearCancel(submitted.jobId);
