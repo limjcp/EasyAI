@@ -1,0 +1,124 @@
+---
+export interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+---
+
+<div class:list={['status-table', className]}>
+  <table>
+    <caption>
+      Model availability from the public status endpoint. Active means the model has at least one
+      worker with a heartbeat in the last 60 seconds.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Model</th>
+        <th scope="col">Status</th>
+        <th scope="col">Active workers</th>
+        <th scope="col">p50 TTFT</th>
+      </tr>
+    </thead>
+    <tbody data-status-models>
+      <tr>
+        <td class="status-table__empty" colspan="4">Status data has not loaded.</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .status-table {
+    overflow-x: auto;
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  :global(.status-table table) {
+    width: 100%;
+    min-width: 560px;
+    border-collapse: collapse;
+    text-align: left;
+  }
+
+  :global(.status-table caption) {
+    padding: var(--space-4) var(--space-5) 0;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    text-align: left;
+  }
+
+  :global(.status-table th),
+  :global(.status-table td) {
+    padding: var(--space-3) var(--space-5);
+    border-bottom: var(--border-width) solid var(--line);
+    vertical-align: top;
+  }
+
+  :global(.status-table thead th) {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  :global(.status-table tbody tr:last-child th),
+  :global(.status-table tbody tr:last-child td) {
+    border-bottom: 0;
+  }
+
+  :global(.status-table tbody th) {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    line-height: var(--leading-sm);
+    white-space: nowrap;
+  }
+
+  :global(.status-table tbody td) {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  :global(.status-table__state) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  :global(.status-table__dot) {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--faint);
+  }
+
+  :global(.status-table__state[data-state='live']) {
+    color: var(--accent);
+  }
+
+  :global(.status-table__state[data-state='live'] .status-table__dot) {
+    background: var(--accent);
+  }
+
+  :global(.status-table__empty) {
+    color: var(--muted) !important;
+    font-family: var(--font-body) !important;
+  }
+</style>

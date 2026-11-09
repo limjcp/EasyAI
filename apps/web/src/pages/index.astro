@@ -5,6 +5,7 @@ import ModelCard from '../components/ModelCard.astro';
 import NetworkPanel from '../components/NetworkPanel.astro';
 import SectionLabel from '../components/SectionLabel.astro';
 import StatStrip from '../components/StatStrip.astro';
+import WaitlistForm from '../components/WaitlistForm.astro';
 
 const statCells: Array<{
   label: string;
@@ -347,12 +348,7 @@ const plannedModels = [
         </p>
       </div>
 
-      <div class="access-band__panel" data-waitlist>
-        <p class="access-band__eyebrow">Waitlist</p>
-        <p class="access-band__placeholder">
-          The request form is being connected. No email is collected on this page yet.
-        </p>
-      </div>
+      <WaitlistForm idPrefix="home-waitlist" />
     </div>
   </section>
 
@@ -806,29 +802,6 @@ const plannedModels = [
     max-width: 46ch;
     margin-top: var(--space-4);
     color: var(--ink);
-  }
-
-  .access-band__panel {
-    max-width: 520px;
-    padding: var(--space-6);
-    border: var(--border-width) dashed var(--line-strong);
-    border-radius: var(--radius-card);
-    background: var(--surface);
-  }
-
-  .access-band__eyebrow {
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: var(--text-label);
-    font-weight: 500;
-    line-height: var(--leading-label);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
-  }
-
-  .access-band__placeholder {
-    margin-top: var(--space-3);
-    color: var(--muted);
   }
 
   @media (min-width: 900px) {

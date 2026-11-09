@@ -2,6 +2,7 @@ import {
   fetchPublicStatus,
   type PublicComponentStatus,
   type PublicStatus,
+  type PublicStatusLevel,
 } from '../lib/public-api';
 
 const POLL_INTERVAL_MS = 30_000;
@@ -54,7 +55,7 @@ function valueFor(status: PublicStatus, key: string): StatusValue {
       return { raw: status.tokens24h, format: 'compact' };
     case 'p50': {
       const model = status.models.find((entry) => entry.key === 'lfm3') ?? status.models[0];
-      return { raw: model?.p50TtftMs ?? null, format: 'duration' };
+      return { raw: status.p50TtftMs ?? model?.p50TtftMs ?? null, format: 'duration' };
     }
     default:
       return { raw: null, format: 'integer' };
@@ -322,6 +323,353 @@ export function startStatusPolling(root: HTMLElement): () => void {
       else renderFailure();
     },
     { onPause: stopTicker },
+  );
+
+  return () => {
+    disposed = true;
+    stopPolling();
+  };
+}
+
+const COMPONENT_CHIPS: Record<
+  PublicComponentStatus,
+  { status: 'live' | 'limited' | 'unknown'; label: string }
+> = {
+  operational: { status: 'live', label: 'Operational' },
+  degraded: { status: 'limited', label: 'Degraded' },
+  unknown: { status: 'unknown', label: 'Status unavailable' },
+};
+
+function formatUtc(iso: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return 'unknown time';
+  return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+function componentState(
+  status: PublicStatus | null,
+  name: string,
+): PublicComponentStatus {
+  if (!status) return 'unknown';
+  if (name === 'gateway') return status.components.gateway;
+  if (name === 'scheduler') return status.components.scheduler;
+  if (name === 'workerNetwork') return status.components.workerNetwork;
+  return 'unknown';
+}
+
+function setText(root: HTMLElement, selector: string, text: string): void {
+  const element = root.querySelector<HTMLElement>(selector);
+  if (element) element.textContent = text;
+}
+
+/**
+ * Render the full `/status` page from the public status endpoint.
+ *
+ * Uses the same visibility-aware 30 s poller as the home network panel. On a
+ * failed refresh the last successful values stay in place and the banner
+ * switches to "Data delayed"; no state is ever painted green without a fresh
+ * operational snapshot.
+ */
+export function startStatusPage(root: HTMLElement): () => void {
+  let disposed = false;
+  let lastKnown: PublicStatus | null = null;
+  let lastAnnouncement = '';
+
+  const announce = (message: string): void => {
+    if (disposed || message === lastAnnouncement) return;
+    lastAnnouncement = message;
+    setText(root, '[data-status-announcer]', message);
+  };
+
+  const setSurface = (level: PublicStatusLevel, stale: boolean): void => {
+    root.dataset.status = level;
+    if (stale) root.dataset.stale = 'true';
+    else delete root.dataset.stale;
+
+    const banner = root.querySelector<HTMLElement>('[data-status-banner]');
+    if (banner) {
+      banner.dataset.status = level;
+      if (stale) banner.dataset.stale = 'true';
+      else delete banner.dataset.stale;
+    }
+  };
+
+  const renderBanner = (
+    level: PublicStatusLevel,
+    stale: boolean,
+    label: string,
+    detail: string,
+    time: string,
+  ): void => {
+    setSurface(level, stale);
+    setText(root, '[data-status-banner-label]', label);
+    setText(root, '[data-status-banner-detail]', detail);
+    setText(root, '[data-status-banner-time]', time);
+  };
+
+  const clearValues = (): void => {
+    root.querySelectorAll<HTMLElement>('[data-status-value]').forEach((element) => {
+      element.textContent = DASH;
+    });
+  };
+
+  const renderValues = (status: PublicStatus): void => {
+    root.querySelectorAll<HTMLElement>('[data-status-value]').forEach((element) => {
+      const { raw, format } = valueFor(status, element.dataset.statusValue ?? '');
+      element.textContent = raw === null ? DASH : formatterFor(format)(raw);
+    });
+  };
+
+  const renderComponents = (status: PublicStatus | null): void => {
+    root.querySelectorAll<HTMLElement>('[data-status-component]').forEach((element) => {
+      const state = componentState(status, element.dataset.statusComponent ?? '');
+      element.dataset.state = state;
+
+      const chip = element.querySelector<HTMLElement>('[data-status-chip]');
+      const chipLabel = chip?.querySelector<HTMLElement>('.status-chip__label');
+      const mapped = COMPONENT_CHIPS[state];
+      if (chip) chip.dataset.status = mapped.status;
+      if (chipLabel) chipLabel.textContent = mapped.label;
+    });
+  };
+
+  /**
+   * A stale or failed snapshot must not leave green component or model chips
+   * on screen. Values stay; component and model states switch to unavailable,
+   * while the banner carries the single "Data delayed" label.
+   */
+  const markDelayed = (): void => {
+    root.querySelectorAll<HTMLElement>('[data-status-component]').forEach((element) => {
+      element.dataset.state = 'unknown';
+      const chip = element.querySelector<HTMLElement>('[data-status-chip]');
+      const chipLabel = chip?.querySelector<HTMLElement>('.status-chip__label');
+      if (chip) chip.dataset.status = 'unknown';
+      if (chipLabel) chipLabel.textContent = 'Status unavailable';
+    });
+
+    root.querySelectorAll<HTMLElement>('.status-table__state').forEach((element) => {
+      element.dataset.state = 'unknown';
+      const label = element.lastChild;
+      if (label) label.textContent = 'Unknown';
+    });
+  };
+
+  const emptyRow = (body: HTMLElement, message: string, columns: number): void => {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = columns;
+    cell.className = 'status-table__empty';
+    cell.textContent = message;
+    row.append(cell);
+    body.append(row);
+  };
+
+  const renderModels = (status: PublicStatus | null): void => {
+    const body = root.querySelector<HTMLElement>('[data-status-models]');
+    if (!body) return;
+
+    body.replaceChildren();
+
+    const models = status?.models ?? [];
+    if (models.length === 0) {
+      emptyRow(
+        body,
+        status
+          ? 'No model is reporting an active worker.'
+          : 'Model availability is unavailable.',
+        4,
+      );
+      return;
+    }
+
+    for (const model of models) {
+      const row = document.createElement('tr');
+
+      const modelCell = document.createElement('th');
+      modelCell.scope = 'row';
+      modelCell.textContent = `${model.key} · ${model.revision}`;
+
+      const stateCell = document.createElement('td');
+      const state = document.createElement('span');
+      state.className = 'status-table__state';
+      state.dataset.state = model.status === 'active' ? 'live' : 'unknown';
+      const dot = document.createElement('span');
+      dot.className = 'status-table__dot';
+      dot.setAttribute('aria-hidden', 'true');
+      state.append(dot, document.createTextNode(model.status === 'active' ? 'Active' : model.status));
+      stateCell.append(state);
+
+      const workersCell = document.createElement('td');
+      workersCell.className = 'tabular';
+      workersCell.textContent = formatInteger(model.activeWorkers);
+
+      const ttftCell = document.createElement('td');
+      ttftCell.className = 'tabular';
+      ttftCell.textContent =
+        typeof model.p50TtftMs === 'number' ? formatDuration(model.p50TtftMs) : DASH;
+
+      row.append(modelCell, stateCell, workersCell, ttftCell);
+      body.append(row);
+    }
+  };
+
+  const renderCapacity = (status: PublicStatus | null): void => {
+    const body = root.querySelector<HTMLElement>('[data-status-capacity]');
+    if (!body) return;
+
+    body.replaceChildren();
+
+    const models = [...(status?.models ?? [])].sort(
+      (a, b) => b.activeWorkers - a.activeWorkers,
+    );
+    const total = models.reduce((sum, model) => sum + model.activeWorkers, 0);
+
+    if (models.length === 0) {
+      emptyRow(body, status ? 'No active workers are reported.' : 'Capacity is unavailable.', 3);
+      return;
+    }
+
+    for (const model of models) {
+      const share = total > 0 ? (model.activeWorkers / total) * 100 : 0;
+      const row = document.createElement('tr');
+
+      const modelCell = document.createElement('th');
+      modelCell.scope = 'row';
+      modelCell.textContent = model.key;
+
+      const workersCell = document.createElement('td');
+      workersCell.className = 'tabular';
+      workersCell.textContent = formatInteger(model.activeWorkers);
+
+      const shareCell = document.createElement('td');
+      const meter = document.createElement('span');
+      meter.className = 'capacity__meter';
+      meter.setAttribute('aria-hidden', 'true');
+      const fill = document.createElement('span');
+      fill.className = 'capacity__fill';
+      fill.style.width = `${share.toFixed(1)}%`;
+      meter.append(fill);
+
+      const percent = document.createElement('span');
+      percent.className = 'capacity__percent tabular';
+      percent.textContent = `${Math.round(share)}%`;
+      shareCell.append(meter, percent);
+
+      row.append(modelCell, workersCell, shareCell);
+      body.append(row);
+    }
+  };
+
+  const renderStatus = (status: PublicStatus): void => {
+    lastKnown = status;
+    const updated = formatUtc(status.generatedAt);
+    const parsed = Date.parse(status.generatedAt);
+    const stale =
+      !Number.isFinite(parsed) ||
+      Date.now() - parsed > status.staleAfterSeconds * 1000;
+
+    // The server derives the top-level state, but never trust a green label
+    // from a payload that has no capacity or an unhealthy component.
+    const componentsHealthy =
+      status.components.gateway === 'operational' &&
+      status.components.scheduler === 'operational' &&
+      status.components.workerNetwork === 'operational';
+    const level: PublicStatusLevel =
+      status.status === 'operational' &&
+      status.workers.active > 0 &&
+      status.models.length > 0 &&
+      componentsHealthy
+        ? 'operational'
+        : status.status === 'unknown'
+          ? 'unknown'
+          : 'degraded';
+
+    renderValues(status);
+    renderComponents(status);
+    renderModels(status);
+    renderCapacity(status);
+
+    if (level === 'unknown') {
+      markDelayed();
+      renderBanner(
+        'unknown',
+        true,
+        'Status unavailable',
+        'The status endpoint returned an unknown state. No system is marked operational.',
+        `Updated ${updated} · every 30s while visible`,
+      );
+      announce('Network status is unavailable');
+      return;
+    }
+
+    if (stale) {
+      markDelayed();
+      renderBanner(
+        'unknown',
+        true,
+        'Data delayed',
+        'This snapshot is older than its freshness window. The page keeps the last values until a new check succeeds.',
+        `Last successful update ${updated} · retrying every 30s while visible`,
+      );
+      announce('Network data is delayed');
+      return;
+    }
+
+    if (level === 'operational') {
+      renderBanner(
+        'operational',
+        false,
+        'All systems operational',
+        'The API, scheduler, and worker network are reporting normally.',
+        `Updated ${updated} · every 30s while visible`,
+      );
+      announce('Network live');
+      return;
+    }
+
+    renderBanner(
+      'degraded',
+      false,
+      'Degraded',
+      'Some capacity is unavailable. The components below show what is reporting.',
+      `Updated ${updated} · every 30s while visible`,
+    );
+    announce('Network degraded');
+  };
+
+  const renderFailure = (): void => {
+    if (lastKnown) {
+      renderBanner(
+        'unknown',
+        true,
+        'Data delayed',
+        'The status endpoint did not respond. Showing the last successful values.',
+        `Last successful update ${formatUtc(lastKnown.generatedAt)} · retrying every 30s while visible`,
+      );
+    } else {
+      renderBanner(
+        'unknown',
+        true,
+        'Data delayed',
+        'The status endpoint did not respond. Values are unavailable; retrying while this tab is visible.',
+        'No successful update yet',
+      );
+      clearValues();
+      renderComponents(null);
+      renderModels(null);
+      renderCapacity(null);
+    }
+    markDelayed();
+    announce('Network data is delayed');
+  };
+
+  setSurface('unknown', true);
+
+  const stopPolling = startPublicStatusPolling(
+    (status) => {
+      if (status) renderStatus(status);
+      else renderFailure();
+    },
   );
 
   return () => {

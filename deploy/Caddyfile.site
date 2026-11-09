@@ -1,0 +1,56 @@
+# EasyAI public site — Caddy site snippet.
+#
+# Production roadmap Slice B owns DNS, TLS, provisioning, and the full Caddy
+# config. Include this block from that config; do not run it as a second Caddy
+# instance. Replace example.com with the approved hostname at deployment time.
+#
+# The API listens on loopback:3000. Keep that port firewalled so clients cannot
+# bypass Caddy and spoof X-Forwarded-For for the waitlist rate limit.
+
+example.com {
+	encode zstd gzip
+
+	# API paths must be matched before the static catch-all. Caddy `handle`
+	# blocks are mutually exclusive, so /health stays reachable even though the
+	# catch-all below exists.
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle /health {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	# Static Astro build. try_files resolves directory-style routes such as
+	# /docs/quickstart -> /docs/quickstart/index.html. There is no SPA fallback.
+	handle {
+		root * /srv/easyai/web
+		try_files {path} {path}.html {path}/index.html
+		file_server
+	}
+
+	# A missing file reaches file_server's 404 and is rendered as 404.html while
+	# preserving the 404 status. Other upstream errors keep their status.
+	handle_errors {
+		@notFound expression {http.error.status_code} == 404
+		handle @notFound {
+			root * /srv/easyai/web
+			rewrite * /404.html
+			file_server
+		}
+		respond "Service unavailable" {http.error.status_code}
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	@hashed path /_astro/*
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	@html path *.html /
+	header @html Cache-Control "no-cache"
+	@static path /fonts/* /images/* /favicon.svg /og-image.png
+	header @static Cache-Control "public, max-age=604800"
+}

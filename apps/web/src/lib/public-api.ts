@@ -21,6 +21,12 @@ export interface PublicStatus {
   models: PublicStatusModel[];
   jobs24h: number;
   tokens24h: number | null;
+  /**
+   * Median time to first token across all live models. Optional in the client
+   * type so older fixtures without the field still validate; the live server
+   * always sends it.
+   */
+  p50TtftMs?: number | null;
   components: {
     gateway: PublicComponentStatus;
     scheduler: PublicComponentStatus;
@@ -67,6 +73,9 @@ function isPublicStatus(value: unknown): value is PublicStatus {
     models.every(isModel) &&
     typeof value.jobs24h === 'number' &&
     (value.tokens24h === null || typeof value.tokens24h === 'number') &&
+    (value.p50TtftMs === undefined ||
+      value.p50TtftMs === null ||
+      typeof value.p50TtftMs === 'number') &&
     isRecord(components) &&
     isStatusLevel(components.gateway) &&
     isStatusLevel(components.scheduler) &&

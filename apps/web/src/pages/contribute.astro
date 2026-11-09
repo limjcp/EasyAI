@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import QualificationModule from '../components/QualificationModule.astro';
 import SectionLabel from '../components/SectionLabel.astro';
+import WaitlistForm from '../components/WaitlistForm.astro';
 
 const requirements = [
   { label: 'Operating system', value: 'Windows 10/11 64-bit' },
@@ -159,6 +160,10 @@ const faqs = [
         <p class="invite__panel-note">
           Do not forward the email or share the token. The operator sends both manually.
         </p>
+      </div>
+
+      <div class="invite__form">
+        <WaitlistForm idPrefix="contribute-waitlist" />
       </div>
     </div>
   </section>
@@ -485,6 +490,10 @@ const faqs = [
     line-height: var(--leading-sm);
   }
 
+  .invite__form {
+    width: 100%;
+  }
+
   /* Controls */
   .controls__grid {
     display: grid;
@@ -606,6 +615,10 @@ const faqs = [
     .invite__grid {
       grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
       gap: var(--space-10);
+    }
+
+    .invite__form {
+      grid-column: 1 / -1;
     }
 
     .faq__grid {

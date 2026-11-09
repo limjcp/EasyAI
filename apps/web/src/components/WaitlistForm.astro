@@ -1,0 +1,324 @@
+---
+export interface Props {
+  idPrefix?: string;
+  class?: string;
+}
+
+const { idPrefix = 'waitlist', class: className } = Astro.props;
+const emailId = `${idPrefix}-email`;
+const audienceId = `${idPrefix}-audience`;
+const noteId = `${idPrefix}-note`;
+const consentId = `${idPrefix}-consent`;
+const honeypotId = `${idPrefix}-website`;
+const emailErrorId = `${idPrefix}-email-error`;
+const audienceErrorId = `${idPrefix}-audience-error`;
+const consentErrorId = `${idPrefix}-consent-error`;
+---
+
+<section class:list={['waitlist', className]} data-waitlist>
+  <form
+    class="waitlist__form"
+    data-waitlist-form
+    novalidate
+    aria-labelledby={`${idPrefix}-title`}
+  >
+    <div class="waitlist__head">
+      <p class="waitlist__eyebrow">Waitlist</p>
+      <h3 class="waitlist__title" id={`${idPrefix}-title`}>Request an invite</h3>
+      <p class="waitlist__lede">
+        Tell us whether you want to call the API, contribute a PC, or both. We review requests
+        manually.
+      </p>
+    </div>
+
+    <p
+      class="waitlist__form-error"
+      data-waitlist-form-error
+      role="alert"
+      tabindex="-1"
+      hidden
+    ></p>
+
+    <div class="waitlist__field">
+      <label for={emailId}>Email</label>
+      <input
+        id={emailId}
+        name="email"
+        type="email"
+        autocomplete="email"
+        maxlength="254"
+        required
+        aria-describedby={emailErrorId}
+      />
+      <p class="waitlist__error" id={emailErrorId} data-error-for="email" hidden></p>
+    </div>
+
+    <div class="waitlist__field">
+      <label for={audienceId}>I want API access, contributing, or both</label>
+      <select
+        id={audienceId}
+        name="audience"
+        required
+        aria-describedby={audienceErrorId}
+      >
+        <option value="" selected disabled>Choose one</option>
+        <option value="api">API access</option>
+        <option value="contributor">Contributing a PC</option>
+        <option value="both">Both</option>
+      </select>
+      <p class="waitlist__error" id={audienceErrorId} data-error-for="audience" hidden></p>
+    </div>
+
+    <div class="waitlist__field">
+      <label for={noteId}>
+        Anything else we should know? <span class="waitlist__optional">(optional)</span>
+      </label>
+      <textarea id={noteId} name="note" rows="3" maxlength="500"></textarea>
+    </div>
+
+    <div class="waitlist__hp" aria-hidden="true">
+      <label for={honeypotId}>Website</label>
+      <input
+        id={honeypotId}
+        name="website"
+        type="text"
+        tabindex="-1"
+        autocomplete="off"
+      />
+    </div>
+
+    <div class="waitlist__consent">
+      <input
+        id={consentId}
+        name="consent"
+        type="checkbox"
+        aria-describedby={consentErrorId}
+      />
+      <label for={consentId}>Email me about EasyAI invites and launch updates.</label>
+      <p class="waitlist__error" id={consentErrorId} data-error-for="consent" hidden></p>
+    </div>
+
+    <p class="waitlist__privacy">
+      We use this address only to reply about access. Read the
+      <a href="/privacy">privacy notice</a>.
+    </p>
+
+    <button class="button button--primary waitlist__submit" type="submit" data-waitlist-submit>
+      Request an invite
+    </button>
+  </form>
+</section>
+
+<script>
+  import { initWaitlistForms } from '../scripts/waitlist';
+
+  initWaitlistForms();
+</script>
+
+<style>
+  .waitlist {
+    width: 100%;
+    max-width: 520px;
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+  }
+
+  .waitlist__form {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .waitlist__head {
+    padding-bottom: var(--space-3);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .waitlist__eyebrow {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .waitlist__title {
+    margin-top: var(--space-1);
+    font-size: var(--text-h4);
+    line-height: var(--leading-h4);
+    letter-spacing: -0.01em;
+  }
+
+  .waitlist__lede {
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .waitlist__field {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .waitlist__field label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .waitlist__field input,
+  .waitlist__field select,
+  .waitlist__field textarea {
+    width: 100%;
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-input);
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+  }
+
+  .waitlist__field textarea {
+    min-height: 88px;
+    resize: vertical;
+  }
+
+  .waitlist__field input:hover,
+  .waitlist__field select:hover,
+  .waitlist__field textarea:hover {
+    border-color: var(--muted);
+  }
+
+  .waitlist__field input:focus-visible,
+  .waitlist__field select:focus-visible,
+  .waitlist__field textarea:focus-visible {
+    border-color: var(--focus);
+  }
+
+  .waitlist__field [aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+
+  .waitlist__optional {
+    font-family: var(--font-body);
+    font-size: 11px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .waitlist__hp {
+    position: absolute;
+    left: -10000px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .waitlist__consent {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .waitlist__consent input {
+    width: 18px;
+    height: 18px;
+    margin-top: 2px;
+    accent-color: var(--accent);
+  }
+
+  .waitlist__consent label {
+    color: var(--ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .waitlist__consent .waitlist__error {
+    grid-column: 2;
+  }
+
+  .waitlist__privacy {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .waitlist__privacy a {
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .waitlist__privacy a:hover {
+    color: var(--ink);
+  }
+
+  .waitlist__error,
+  .waitlist__form-error {
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) solid var(--danger);
+    border-radius: var(--radius-input);
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .waitlist__submit {
+    justify-self: start;
+    min-width: 12rem;
+  }
+
+  .waitlist__submit:disabled {
+    cursor: progress;
+    opacity: 0.75;
+  }
+
+  .waitlist__success {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-5);
+    border-left: var(--rail-width) solid var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .waitlist__success:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 4px;
+  }
+
+  .waitlist__success-title {
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: var(--text-h4);
+    font-weight: 600;
+    line-height: var(--leading-h4);
+  }
+
+  .waitlist__success-detail {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (max-width: 479px) {
+    .waitlist {
+      padding: var(--space-5);
+    }
+
+    .waitlist__submit {
+      width: 100%;
+    }
+  }
+</style>
