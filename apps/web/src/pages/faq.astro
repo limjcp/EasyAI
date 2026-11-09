@@ -1,0 +1,522 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+import StatusChip from '../components/StatusChip.astro';
+
+interface FaqItem {
+  id: string;
+  question: string;
+  answer: string;
+  links?: Array<{ href: string; label: string }>;
+}
+
+interface FaqCategory {
+  id: string;
+  label: string;
+  intro: string;
+  items: FaqItem[];
+}
+
+const categories: FaqCategory[] = [
+  {
+    id: 'contributing',
+    label: 'Contributing',
+    intro: 'What contributing asks of your PC, and what stays under your control.',
+    items: [
+      {
+        id: 'do-i-need-a-gpu',
+        question: 'Do I need a GPU?',
+        answer:
+          'No. LFM3-1.7B can run on a CPU with 8 GB of RAM and 4 or more cores. A GPU with at least 4 GB of VRAM usually produces output sooner. The browser check estimates a tier; the Windows app measures the machine before it can accept jobs.',
+        links: [{ href: '/contribute#requirements', label: 'See the requirements' }],
+      },
+      {
+        id: 'can-i-contribute-from-a-laptop',
+        question: 'Can I contribute from a laptop?',
+        answer:
+          'A Windows laptop that meets the requirements can contribute. Heat, battery, and power limits matter, so use the app’s pause, idle-only, and active-hours controls. The browser estimate is rough; the app confirms the machine.',
+      },
+      {
+        id: 'what-happens-when-i-turn-off-my-pc',
+        question: 'What happens when I turn off my PC?',
+        answer:
+          'The worker stops sending heartbeats and receives no new jobs. A request already running may fail or be retried on another eligible worker, with at most two attempts. If no attempt succeeds, the request returns an error; a partial stream is never presented as complete.',
+      },
+      {
+        id: 'can-i-set-hours-and-limits',
+        question: 'Can I set hours and limits?',
+        answer:
+          'Yes. The app lets you enable or disable contribution, set idle-only minutes and active hours, declare a VRAM budget, and set a model-cache quota. The current desktop build enforces the enable switch, idle-only setting, and active hours locally. CPU, GPU, and bandwidth ceilings are in the design but are not exposed in this release.',
+        links: [{ href: '/docs/worker/limits', label: 'Read about worker limits' }],
+      },
+      {
+        id: 'can-i-use-multiple-pcs',
+        question: 'Can I use multiple PCs?',
+        answer:
+          'Each PC enrolls separately with its own invite and one-time enrollment token. Invites are reviewed manually, so request one for each machine you want to add.',
+      },
+      {
+        id: 'how-do-i-uninstall',
+        question: 'How do I uninstall?',
+        answer:
+          'Uninstall the app from Windows Settings → Apps. Uninstalling removes local data from that PC but does not remove the worker from the network. Choose Revoke in the app while it is running to remove the worker; if the app cannot reach the server, pause it and retry revoke later.',
+        links: [{ href: '/docs/worker/limits', label: 'Pause, resume, and revoke' }],
+      },
+    ],
+  },
+  {
+    id: 'hardware',
+    label: 'Hardware',
+    intro: 'Operating systems, memory, and graphics cards.',
+    items: [
+      {
+        id: 'which-windows-versions',
+        question: 'Which Windows versions?',
+        answer:
+          'Windows 10 or Windows 11, 64-bit. The current worker build does not support macOS, Linux, phones, or tablets.',
+      },
+      {
+        id: 'how-much-vram-does-each-model-need',
+        question: 'How much VRAM does each model need?',
+        answer:
+          'Only LFM3-1.7B is live in this release. The scheduler adds a 15% margin over the model plan’s VRAM requirement, so a stage that needs 9,500 MB requires at least 10,925 MB of declared or detected VRAM. The invite names the model and role before you install.',
+      },
+      {
+        id: 'will-it-use-my-whole-gpu',
+        question: 'Will it use my whole GPU?',
+        answer:
+          'The worker loads the model into the VRAM budget you declare and runs only the jobs it accepts. Games and other GPU work share the same card and may slow down while inference runs. Pause the worker when you need the machine.',
+      },
+      {
+        id: 'do-integrated-amd-or-intel-gpus-work',
+        question: 'Do integrated, AMD, or Intel GPUs work?',
+        answer:
+          'The current requirements are written as 4 GB of VRAM or a CPU path, without a vendor list. AMD, Intel, and integrated GPUs depend on the driver and the backend in use, so the app checks the actual machine after install rather than promising a model will load.',
+      },
+    ],
+  },
+  {
+    id: 'api-access',
+    label: 'API & access',
+    intro: 'Keys, compatibility, model keys, and what happens when work fails.',
+    items: [
+      {
+        id: 'is-there-a-no-cost-tier',
+        question: 'Is there a no-cost tier?',
+        answer:
+          'Access is invite-only in this release. There is no self-serve plan, no public signup, and no card form. Credits and pricing are not live. If an allocation is available for your invite, the operator will state it in the invite.',
+      },
+      {
+        id: 'how-do-i-get-a-key',
+        question: 'How do I get a key?',
+        answer:
+          'Request access from the contribute page. The operator reviews requests manually and emails a key when a slot opens. There is no public signup, login, or key-creation endpoint.',
+        links: [{ href: '/contribute#invite', label: 'Request access' }],
+      },
+      {
+        id: 'is-it-openai-compatible',
+        question: 'Is it OpenAI-compatible?',
+        answer:
+          'The chat endpoint accepts an OpenAI-style chat body at /v1/chat/completions, including messages, max_tokens, and stream. It returns a chat.completion object or server-sent chunks. Compatibility is limited to the documented endpoints and fields; this is not an OpenAI partnership.',
+        links: [{ href: '/docs/api/chat-completions', label: 'Chat completions reference' }],
+      },
+      {
+        id: 'what-models-and-limits',
+        question: 'What models and limits?',
+        answer:
+          'LFM3-1.7B is the only live model, with the model key lfm3. Qwen3 models are planned and cannot be called. The gateway limits a key to 60 requests per minute and rejects an estimated input above 2,048 tokens. Output is capped at 4,096 tokens per request; the default is 512.',
+        links: [{ href: '/models', label: 'See the models' }],
+      },
+      {
+        id: 'what-happens-if-a-worker-fails',
+        question: 'What happens if a worker fails?',
+        answer:
+          'The scheduler holds a short lease. If the worker drops, it retries on other eligible workers, with at most two attempts. If no attempt succeeds, the request fails with an error such as NO_CAPACITY or DEADLINE_EXCEEDED. A stream without the [DONE] sentinel is incomplete.',
+        links: [{ href: '/docs/api/errors', label: 'Read the error codes' }],
+      },
+    ],
+  },
+  {
+    id: 'credits-costs',
+    label: 'Credits & costs',
+    intro: 'What is live today, and what is still a plan.',
+    items: [
+      {
+        id: 'do-i-earn-credits',
+        question: 'Do I earn credits?',
+        answer:
+          'Credits are not live in this release. We won’t publish rates until they are.',
+      },
+      {
+        id: 'are-credits-live',
+        question: 'Are credits live?',
+        answer:
+          'No user-facing credit balance or payout is live in this release. The gateway still accounts for usage internally, but there are no published rates, no contributor payout balance, and no public balance page.',
+      },
+      {
+        id: 'how-much-does-electricity-cost',
+        question: 'How much does electricity cost?',
+        answer:
+          'We can’t give you a number. It depends on your hardware, the work your PC does, and your local electricity tariff. Inference draws more power than an idle PC, and you cover that cost. The app does not measure or bill electricity.',
+      },
+      {
+        id: 'will-i-be-paid',
+        question: 'Will I be paid?',
+        answer:
+          'There is no payout program in this release. No contributor is owed credits, revenue, or any other payment. If the operator introduces one, the terms will be published before anyone opts in.',
+      },
+    ],
+  },
+  {
+    id: 'privacy-security',
+    label: 'Privacy & security',
+    intro: 'What leaves your PC, what a worker can see, and how bad output is checked.',
+    items: [
+      {
+        id: 'are-prompts-stored',
+        question: 'Are prompts stored?',
+        answer:
+          'Prompt text is not written to Postgres or server logs by default. For a worker-executed job, the gateway holds the prompt briefly in Redis, encrypted at rest, and deletes the hold when the job settles. Completion text is streamed to the client and its per-job Redis stream is deleted when the job settles. Sampled verification copies are deleted when the verdict is recorded.',
+        links: [{ href: '/privacy', label: 'Privacy notice' }],
+      },
+      {
+        id: 'can-workers-see-my-data',
+        question: 'Can workers see my data?',
+        answer:
+          'The assigned worker sees the prompt and intermediate inference data. No prompt logging by default; the service is not end-to-end private. That worker runs the model on its own PC, so treat prompts as visible to the operator of that machine.',
+      },
+      {
+        id: 'is-inference-private',
+        question: 'Is inference private?',
+        answer:
+          'No. Inference is not end-to-end private. The worker that runs a request can inspect the prompt and the intermediate data it processes. Encryption in transit protects the connection, not the machine at the other end.',
+      },
+      {
+        id: 'how-are-workers-verified',
+        question: 'How are workers verified?',
+        answer:
+          'Workers enroll with a one-time token and use a short-lived session token on every control-plane call. The operator excludes the source worker when a completed job is sampled for re-execution on a second worker and compares the two outputs. Repeated mismatches quarantine the worker from new placements. Verification runs after delivery, so it catches some bad output rather than preventing every bad answer.',
+        links: [{ href: '/security', label: 'Security model' }],
+      },
+    ],
+  },
+  {
+    id: 'phones-devices',
+    label: 'Phones & other devices',
+    intro: 'Where the worker runs, and where it does not.',
+    items: [
+      {
+        id: 'can-i-contribute-from-my-phone',
+        question: 'Can I contribute from my phone?',
+        answer:
+          'No. Phones and tablets cannot run the worker or contribute capacity. The browser check explains this when it detects a mobile device.',
+      },
+      {
+        id: 'macos-or-linux',
+        question: 'macOS or Linux?',
+        answer:
+          'The worker app runs on Windows 10/11 64-bit only. macOS and Linux are not supported in this release.',
+      },
+      {
+        id: 'will-there-be-a-mobile-app',
+        question: 'Will there be a mobile app?',
+        answer:
+          'No mobile app is available. The qualification check runs in a browser, but capacity contribution requires a Windows PC.',
+      },
+    ],
+  },
+];
+
+const approvedAnswers = [
+  {
+    question: 'Do I earn credits?',
+    answer:
+      'Credits are not live in this release. We won’t publish rates until they are.',
+  },
+  {
+    question: 'Can workers see my data?',
+    answer:
+      'The assigned worker sees the prompt and intermediate inference data. No prompt logging by default; the service is not end-to-end private.',
+  },
+];
+
+const faqJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: approvedAnswers.map((entry) => ({
+    '@type': 'Question',
+    name: entry.question,
+    acceptedAnswer: {
+      '@type': 'Answer',
+      text: entry.answer,
+    },
+  })),
+};
+---
+
+<BaseLayout
+  title="FAQ"
+  description="Plain answers about contributing a PC, hardware, API access, credits, privacy, and supported devices."
+  canonicalPath="/faq"
+>
+  <section class="faq-hero" aria-labelledby="faq-title">
+    <div class="container">
+      <div class="faq-column">
+        <SectionLabel label="FAQ" />
+        <h1 id="faq-title">Questions, answered plainly</h1>
+        <p class="lede">
+          Short answers about the network, the hardware, and the limits of this release. If an
+          answer is not here, the docs go deeper.
+        </p>
+        <p class="faq-status">
+          <StatusChip status="planned" label="Credits not live" />
+          <span>Rates and payouts are not published in this release.</span>
+        </p>
+        <nav class="faq-jump" aria-label="FAQ categories">
+          <a href="#questions">All</a>
+          {
+            categories.map((category) => (
+              <a href={`#${category.id}`}>{category.label}</a>
+            ))
+          }
+        </nav>
+      </div>
+    </div>
+  </section>
+
+  <div class="container faq-body" id="questions">
+    <div class="faq-column">
+      {
+        categories.map((category) => (
+          <section class="faq-group" id={category.id} aria-labelledby={`${category.id}-title`}>
+            <h2 id={`${category.id}-title`}>{category.label}</h2>
+            <p class="faq-group__intro">{category.intro}</p>
+            {category.items.map((item) => (
+              <details class="faq-item" id={item.id}>
+                <summary>{item.question}</summary>
+                <div class="faq-answer">
+                  <p>{item.answer}</p>
+                  {item.links && (
+                    <p class="faq-answer__links">
+                      {item.links.map((link, index) => (
+                        <>
+                          {index > 0 && <span aria-hidden="true"> · </span>}
+                          <a href={link.href}>{link.label}</a>
+                        </>
+                      ))}
+                    </p>
+                  )}
+                </div>
+              </details>
+            ))}
+          </section>
+        ))
+      }
+
+      <aside class="faq-more" aria-labelledby="faq-more-title">
+        <h2 id="faq-more-title">Still have a question?</h2>
+        <p>
+          Read the docs for the API and worker details, or request access and ask the operator
+          directly.
+        </p>
+        <p class="faq-more__actions">
+          <a class="button button--secondary" href="/docs">Read the docs</a>
+          <a class="button button--primary" href="/contribute#invite">Request access</a>
+        </p>
+      </aside>
+    </div>
+  </div>
+
+  <script type="application/ld+json" set:html={JSON.stringify(faqJsonLd)} />
+
+  <script>
+    const openTarget = (): void => {
+      const id = decodeURIComponent(window.location.hash.slice(1));
+      if (!id) return;
+
+      const target = document.getElementById(id);
+      if (target instanceof HTMLDetailsElement && !target.open) {
+        target.open = true;
+        target.scrollIntoView({ block: 'start' });
+      }
+    };
+
+    openTarget();
+    window.addEventListener('hashchange', openTarget);
+  </script>
+</BaseLayout>
+
+<style>
+  .faq-column {
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  .faq-hero {
+    padding-block: var(--space-10) var(--space-8);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .faq-hero h1 {
+    max-width: 18ch;
+    margin-top: var(--space-4);
+  }
+
+  .faq-hero .lede {
+    margin-top: var(--space-4);
+  }
+
+  .faq-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    margin-top: var(--space-5);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .faq-jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-6);
+  }
+
+  .faq-jump a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 var(--space-4);
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+  }
+
+  .faq-jump a:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+
+  .faq-body {
+    padding-block: var(--space-9) var(--space-12);
+    scroll-margin-top: var(--scroll-padding);
+  }
+
+  .faq-group {
+    scroll-margin-top: var(--scroll-padding);
+  }
+
+  .faq-group + .faq-group {
+    margin-top: var(--space-10);
+  }
+
+  .faq-group h2 {
+    padding-bottom: var(--space-3);
+    border-bottom: var(--border-width) solid var(--line-strong);
+    font-size: var(--text-h3);
+  }
+
+  .faq-group__intro {
+    max-width: 60ch;
+    margin-top: var(--space-3);
+    margin-bottom: var(--space-4);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .faq-item {
+    border-bottom: var(--border-width) solid var(--line);
+    scroll-margin-top: var(--scroll-padding);
+  }
+
+  .faq-item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: 56px;
+    padding-block: var(--space-4);
+    cursor: pointer;
+    font-weight: 600;
+    line-height: 1.35;
+    list-style: none;
+  }
+
+  .faq-item summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .faq-item summary::after {
+    content: '+';
+    flex: none;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 1.25rem;
+    font-weight: 400;
+    line-height: 1;
+  }
+
+  .faq-item[open] summary::after {
+    content: '−';
+  }
+
+  .faq-item summary:hover {
+    color: var(--accent-hover);
+  }
+
+  .faq-answer {
+    max-width: 68ch;
+    padding-bottom: var(--space-5);
+    color: var(--muted);
+  }
+
+  .faq-answer__links {
+    margin-top: var(--space-3);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+
+  .faq-more {
+    margin-top: var(--space-10);
+    padding: var(--space-6);
+    border: var(--border-width) dashed var(--line-strong);
+    border-radius: var(--radius-panel);
+    background: var(--surface-sunken);
+  }
+
+  .faq-more h2 {
+    font-size: var(--text-h3);
+  }
+
+  .faq-more p {
+    max-width: 52ch;
+    margin-top: var(--space-3);
+    color: var(--muted);
+  }
+
+  .faq-more__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: var(--space-5);
+  }
+
+  @media (min-width: 768px) {
+    .faq-hero {
+      padding-block: var(--space-12) var(--space-9);
+    }
+  }
+
+  @media (max-width: 767px) {
+    .faq-more__actions .button {
+      width: 100%;
+    }
+  }
+</style>

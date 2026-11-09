@@ -1,0 +1,211 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+---
+
+<BaseLayout
+  title="Terms of use (draft)"
+  description="Draft terms for the EasyAI invite-only pilot: acceptable use, API limits, contributor rules, and termination."
+  canonicalPath="/terms"
+>
+  <section class="legal-hero" aria-labelledby="terms-title">
+    <div class="container">
+      <div class="legal-column">
+        <SectionLabel label="Legal" />
+        <h1 id="terms-title">Terms of use</h1>
+        <p class="lede">
+          The rules for using the website, the API, and the worker app during the invite-only
+          pilot.
+        </p>
+        <p class="legal-meta">
+          Operator: [LEGAL ENTITY NAME] · [POSTAL ADDRESS] · Effective date: [EFFECTIVE DATE]
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <div class="container legal-body">
+    <div class="legal-column">
+      <p class="draft-note" role="note">
+        <strong>Draft for review.</strong> This page is a plain-language draft for the operator’s
+        review. Placeholders in [brackets] must be replaced, and the text checked by legal counsel,
+        before launch.
+      </p>
+
+      <div class="prose">
+        <h2>These terms</h2>
+        <p>
+          By using this website, the API, or the worker app, you agree to these terms. If you do
+          not agree, do not use the service. The service is operated by [LEGAL ENTITY NAME].
+        </p>
+
+        <h2>The pilot</h2>
+        <p>
+          EasyAI is an invite-only pilot for contributed inference. Access is reviewed manually.
+          There is no public signup, login, API-key creation, or installer download. The operator
+          may accept or decline a request, limit capacity, or end the pilot.
+        </p>
+
+        <h2>Your access</h2>
+        <p>
+          Keep API keys and enrollment tokens to yourself. Do not share, sell, or transfer them.
+          One key is for one account, and each worker PC enrolls separately. Tell the operator if a
+          credential is exposed so it can be revoked.
+        </p>
+
+        <h2>Acceptable use</h2>
+        <ul>
+          <li>Do not break the law or infringe the rights of others.</li>
+          <li>Do not send content you do not have the rights to process.</li>
+          <li>
+            Do not use the service to harm people, distribute malware, or evade safety or security
+            controls.
+          </li>
+          <li>
+            Do not probe, scan, overload, or attempt to bypass authentication, rate limits, or
+            quotas.
+          </li>
+          <li>Do not resell capacity or present the API as your own service.</li>
+          <li>
+            Do not tamper with the worker, misreport hardware or output, or run work unrelated to
+            assigned inference.
+          </li>
+        </ul>
+
+        <h2>Contributor rules</h2>
+        <p>
+          You decide whether to contribute, and you can pause, revoke, or uninstall at any time.
+          The worker uses your hardware and electricity. Keep the app updated. Do not modify it to
+          misreport hardware, benchmarks, or outputs. The operator may revoke or quarantine a
+          worker that fails checks.
+        </p>
+
+        <h2>API limits and changes</h2>
+        <p>
+          The current documented limits are 60 requests per minute per key, an estimated input up
+          to 2,048 tokens, output up to 4,096 tokens per request, and the LFM3-1.7B model only. The
+          operator may change limits to protect the pilot. The docs describe the current values.
+        </p>
+
+        <h2>Credits and payment</h2>
+        <p>
+          Credits, rates, and payouts are not live as a contributor program in this release. No
+          contributor payout balance is created, no payment is owed, and no contributor is
+          promised revenue. The gateway accounts for usage internally. If a contributor credit or
+          payment program is introduced, separate terms will be published before anyone opts in.
+        </p>
+
+        <h2>Availability</h2>
+        <p>
+          The pilot has no service-level agreement. Capacity depends on volunteers, so requests may
+          fail with NO_CAPACITY. The operator may suspend the service for maintenance, abuse, or
+          safety. There is no guarantee of uptime, latency, or model availability.
+        </p>
+
+        <h2>Content</h2>
+        <p>
+          You keep ownership of prompts you submit. You grant the operator and the assigned worker
+          permission to process them to run your request and any sampled verification. You are
+          responsible for having the rights to the content and for how you use the output. The
+          site’s text, design, and code are owned by the operator or its licensors. Model weights
+          and software have their own licenses.
+        </p>
+
+        <h2>Disclaimers</h2>
+        <p>
+          Output can be wrong, incomplete, or biased. The service is provided as-is for a pilot. To
+          the extent permitted by the law of [JURISDICTION], the operator disclaims implied
+          warranties. [STATUTORY RIGHTS LANGUAGE TO BE COMPLETED BY THE OPERATOR.]
+        </p>
+
+        <h2>Limitation of liability</h2>
+        <p>
+          [LIABILITY TERMS TO BE COMPLETED BY THE OPERATOR FOR [JURISDICTION]. This draft does not
+          set a cap.]
+        </p>
+
+        <h2>Suspension and termination</h2>
+        <p>
+          The operator may suspend or revoke a key or worker, or remove access, for a breach, a
+          security risk, or to protect the pilot. You may stop using the service at any time and
+          revoke your worker. Sections that by their nature should survive termination will
+          survive.
+        </p>
+
+        <h2>Governing law</h2>
+        <p>
+          These terms are governed by the laws of [JURISDICTION]. Disputes will be handled in the
+          courts of [VENUE], unless local law gives you another forum. [OPERATOR TO CONFIRM.]
+        </p>
+
+        <h2>Changes and contact</h2>
+        <p>
+          The operator may update these terms during the pilot and will change the effective date
+          when it does. Questions about these terms:
+          <a href="mailto:[GENERAL CONTACT EMAIL]">[GENERAL CONTACT EMAIL]</a>.
+        </p>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .legal-column {
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  .legal-hero {
+    padding-block: var(--space-10) var(--space-8);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .legal-hero h1 {
+    max-width: 20ch;
+    margin-top: var(--space-4);
+  }
+
+  .legal-hero .lede {
+    margin-top: var(--space-4);
+  }
+
+  .legal-meta {
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .legal-body {
+    padding-block: var(--space-8) var(--space-12);
+  }
+
+  .draft-note {
+    margin-bottom: var(--space-8);
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--warn-line);
+    border-radius: var(--radius-card);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .legal-body .prose {
+    max-width: none;
+  }
+
+  .legal-body .prose h2 {
+    font-size: var(--text-h3);
+  }
+
+  @media (min-width: 768px) {
+    .legal-hero {
+      padding-block: var(--space-12) var(--space-9);
+    }
+  }
+</style>

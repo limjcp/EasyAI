@@ -1,0 +1,115 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+---
+
+<BaseLayout
+  title="Page not found"
+  description="That page isn’t here. Use the links to return home, read the docs, see the models, or check the network status."
+  noindex
+>
+  <section class="not-found" aria-labelledby="not-found-title">
+    <div class="container">
+      <div class="not-found__inner">
+        <SectionLabel label="404" />
+        <h1 id="not-found-title">That page isn’t here.</h1>
+        <p class="lede">
+          The address may be mistyped, or the page may have moved. These pages are the quickest
+          way back.
+        </p>
+
+        <ul class="not-found__links">
+          <li>
+            <a class="not-found__link" href="/">
+              <span class="not-found__link-title">Home</span>
+              <span class="not-found__link-detail">What the network is and where to start.</span>
+            </a>
+          </li>
+          <li>
+            <a class="not-found__link" href="/docs">
+              <span class="not-found__link-title">Docs</span>
+              <span class="not-found__link-detail">API and worker guides, with examples.</span>
+            </a>
+          </li>
+          <li>
+            <a class="not-found__link" href="/models">
+              <span class="not-found__link-title">Models</span>
+              <span class="not-found__link-detail">What is live and what is planned.</span>
+            </a>
+          </li>
+          <li>
+            <a class="not-found__link" href="/status">
+              <span class="not-found__link-title">Status</span>
+              <span class="not-found__link-detail">Current network and model availability.</span>
+            </a>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .not-found {
+    padding-block: var(--space-11) var(--space-14);
+  }
+
+  .not-found__inner {
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  .not-found h1 {
+    max-width: 18ch;
+    margin-top: var(--space-4);
+  }
+
+  .not-found .lede {
+    margin-top: var(--space-4);
+  }
+
+  .not-found__links {
+    display: grid;
+    gap: var(--space-3);
+    margin-top: var(--space-8);
+    padding: 0;
+    list-style: none;
+  }
+
+  .not-found__link {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-height: 44px;
+    padding: var(--space-4) var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    text-decoration: none;
+    transition:
+      border-color var(--motion-fast) var(--ease-standard),
+      background-color var(--motion-fast) var(--ease-standard);
+  }
+
+  .not-found__link:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-sunken);
+  }
+
+  .not-found__link-title {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .not-found__link-detail {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  @media (min-width: 640px) {
+    .not-found__links {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

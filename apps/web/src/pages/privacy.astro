@@ -1,0 +1,226 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+---
+
+<BaseLayout
+  title="Privacy notice (draft)"
+  description="Draft privacy notice for the EasyAI pilot: what the waitlist and API collect, how prompts are processed, and how to request deletion."
+  canonicalPath="/privacy"
+>
+  <section class="legal-hero" aria-labelledby="privacy-title">
+    <div class="container">
+      <div class="legal-column">
+        <SectionLabel label="Legal" />
+        <h1 id="privacy-title">Privacy notice</h1>
+        <p class="lede">
+          What this website and the hosted API collect, why, and how to ask for deletion.
+        </p>
+        <p class="legal-meta">
+          Operator: [LEGAL ENTITY NAME] · [POSTAL ADDRESS] · Effective date: [EFFECTIVE DATE]
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <div class="container legal-body">
+    <div class="legal-column">
+      <p class="draft-note" role="note">
+        <strong>Draft for review.</strong> This page is a plain-language draft for the operator’s
+        review. Placeholders in [brackets] must be replaced, and the text checked by legal counsel,
+        before launch.
+      </p>
+
+      <div class="prose">
+        <h2>Who is responsible</h2>
+        <p>
+          EasyAI is operated by [LEGAL ENTITY NAME], [POSTAL ADDRESS]. For privacy questions,
+          access requests, or deletion requests, email
+          <a href="mailto:[PRIVACY CONTACT EMAIL]">[PRIVACY CONTACT EMAIL]</a>.
+        </p>
+
+        <h2>What this notice covers</h2>
+        <p>
+          This notice covers this website, the invite waitlist, and the hosted API. It does not
+          cover local data held by the Windows worker app on a contributor’s PC, or third-party
+          sites that this site links to.
+        </p>
+
+        <h2>What we collect</h2>
+        <ul>
+          <li>
+            <strong>Waitlist and invites.</strong> Your email address is required. The form may
+            also ask for an audience, a hardware tier, your operating system, a GPU description,
+            and a short note. We record the page you submitted from and your consent. The browser
+            hardware check runs locally; nothing from that check is uploaded until you submit the
+            form.
+          </li>
+          <li>
+            <strong>API use.</strong> We store the account email, the API key prefix and a hash of
+            the key, and request metadata such as time, model key, status, token counts, latency,
+            job and assignment records, and error codes. Prompt and completion text are not
+            written to the application database by default.
+          </li>
+          <li>
+            <strong>Contributor workers.</strong> We store the account email, the device public
+            key, the hardware profile you report, heartbeat and capacity snapshots, job metrics,
+            and revocation events. The public status page shows aggregates only; it does not show
+            worker IDs, addresses, regions, prompts, or emails.
+          </li>
+          <li>
+            <strong>Server logs.</strong> Operational logs record the route, status, request ID,
+            and timing. Logs redact authorization headers, prompts, and message bodies. Waitlist
+            logs record a hashed email prefix, not the address itself.
+          </li>
+        </ul>
+
+        <h2>How we use it</h2>
+        <ul>
+          <li>Review waitlist requests and send invites and API keys manually.</li>
+          <li>Authenticate requests, place jobs, and account for usage.</li>
+          <li>Run sampled output verification and quarantine workers that fail checks.</li>
+          <li>Detect abuse, fraud, and attempts to bypass limits.</li>
+          <li>Debug failures and keep the service working.</li>
+          <li>Comply with applicable law and respond to lawful requests.</li>
+        </ul>
+        <p>We do not use waitlist data for advertising.</p>
+
+        <h2>Cookies and local storage</h2>
+        <p>
+          This site uses no analytics or tracking cookies. Your theme choice is stored in your
+          browser’s local storage under the key <code>easyai-theme</code>. It stays in your browser
+          and is not sent to the server.
+        </p>
+
+        <h2>Prompts and worker processing</h2>
+        <p>
+          Prompts sent through the API are processed by an independent worker PC. The assigned
+          worker sees the prompt and intermediate inference data. Prompt text is not written to
+          Postgres or server logs by default. For worker-executed jobs, the gateway holds the
+          prompt briefly in Redis, encrypted at rest, and deletes the hold when the job settles.
+          Completion text is streamed to the client and its per-job Redis stream is deleted when
+          the job settles.
+        </p>
+        <p>
+          A sampled completed job may be re-run on a second worker for verification. Those prompt
+          copies and token streams are deleted when the verdict is recorded, with a short expiry as
+          a backstop. This is not end-to-end confidential processing. Do not send secrets or
+          regulated data that you would not share with a third-party machine.
+        </p>
+
+        <h2>How long we keep it</h2>
+        <ul>
+          <li>
+            <strong>Waitlist entries:</strong> until the invite decision and for
+            [WAITLIST RETENTION PERIOD] afterward, unless you ask for deletion sooner.
+          </li>
+          <li>
+            <strong>API request metadata:</strong> [API METADATA RETENTION PERIOD].
+          </li>
+          <li><strong>Server logs:</strong> [LOG RETENTION PERIOD].</li>
+          <li>
+            <strong>Redis job data:</strong> deleted when the job settles. A prompt-hold expiry is
+            the backstop if the gateway stops mid-job.
+          </li>
+          <li>
+            <strong>Verification artifacts:</strong> deleted when the verdict is recorded; backup
+            prompt copies have a short expiry.
+          </li>
+        </ul>
+        <p>
+          We may keep records longer when the law requires it or when they are needed to resolve
+          abuse.
+        </p>
+
+        <h2>Processors and hosting</h2>
+        <p>
+          Microsoft Azure hosts the control plane and database. [OTHER PROCESSORS] may process data
+          on our instructions. We do not sell personal data. [DATA-PROCESSING AGREEMENT DETAILS TO
+          BE COMPLETED BEFORE LAUNCH.]
+        </p>
+
+        <h2>Your choices</h2>
+        <p>
+          Ask for access, correction, or deletion at
+          <a href="mailto:[PRIVACY CONTACT EMAIL]">[PRIVACY CONTACT EMAIL]</a>. You can withdraw
+          waitlist consent at any time; we will delete the entry unless we must keep it for a legal
+          reason. Deleting an account stops future API requests, though metadata may remain for the
+          periods above. You can revoke a worker in the app.
+        </p>
+
+        <h2>Changes</h2>
+        <p>
+          We will update the effective date when this notice changes.
+          [MATERIAL-CHANGE NOTICE PROCESS TO BE COMPLETED BY THE OPERATOR.]
+        </p>
+
+        <h2>Contact</h2>
+        <p>
+          Privacy questions and requests:
+          <a href="mailto:[PRIVACY CONTACT EMAIL]">[PRIVACY CONTACT EMAIL]</a>.
+        </p>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .legal-column {
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  .legal-hero {
+    padding-block: var(--space-10) var(--space-8);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .legal-hero h1 {
+    max-width: 20ch;
+    margin-top: var(--space-4);
+  }
+
+  .legal-hero .lede {
+    margin-top: var(--space-4);
+  }
+
+  .legal-meta {
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .legal-body {
+    padding-block: var(--space-8) var(--space-12);
+  }
+
+  .draft-note {
+    margin-bottom: var(--space-8);
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--warn-line);
+    border-radius: var(--radius-card);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .legal-body .prose {
+    max-width: none;
+  }
+
+  .legal-body .prose h2 {
+    font-size: var(--text-h3);
+  }
+
+  @media (min-width: 768px) {
+    .legal-hero {
+      padding-block: var(--space-12) var(--space-9);
+    }
+  }
+</style>

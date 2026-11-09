@@ -1,0 +1,226 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+---
+
+<BaseLayout
+  title="Security model (draft)"
+  description="Draft summary of the EasyAI trust model, access controls, prompt exposure, worker verification, and how to report a vulnerability."
+  canonicalPath="/security"
+>
+  <section class="legal-hero" aria-labelledby="security-title">
+    <div class="container">
+      <div class="legal-column">
+        <SectionLabel label="Legal" />
+        <h1 id="security-title">Security model</h1>
+        <p class="lede">
+          The controls that exist in this release, the risks that remain, and how to report a
+          problem.
+        </p>
+        <p class="legal-meta">
+          Operator: [LEGAL ENTITY NAME] · Effective date: [EFFECTIVE DATE]
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <div class="container legal-body">
+    <div class="legal-column">
+      <p class="draft-note" role="note">
+        <strong>Draft for review.</strong> This page is a plain-language draft for the operator’s
+        review. Placeholders in [brackets] must be replaced, and the text checked by legal and
+        security reviewers, before launch.
+      </p>
+
+      <div class="prose">
+        <h2>What this page covers</h2>
+        <p>
+          This is a summary of the controls in the current release, written for users and
+          contributors. It is not a certification, an audit report, or a guarantee. Every service
+          carries some risk, and this page does not claim that a request cannot fail or be exposed.
+        </p>
+
+        <h2>Trust model</h2>
+        <p>
+          The control plane is operated by [LEGAL ENTITY NAME]. Workers are independent PCs run by
+          contributors. Users and workers do not trust each other. A worker receives prompt text
+          and intermediate inference data, so it can read what it processes. Transport encryption
+          protects data in transit; it does not hide data from the machine at the other end.
+        </p>
+
+        <h2>Access control</h2>
+        <ul>
+          <li>
+            <strong>User API keys.</strong> One key per account. The full secret is shown once; the
+            control plane stores a peppered hash and a short display prefix. Revoked, expired, or
+            inactive-user keys return 401.
+          </li>
+          <li>
+            <strong>Worker credentials.</strong> A one-time enrollment token is exchanged for a
+            short-lived session JWT plus a rotating refresh token. Worker routes require the
+            session token and reject user API keys.
+          </li>
+          <li>
+            <strong>Invites.</strong> Access is reviewed manually. There is no public signup,
+            login, key-creation, or installer download.
+          </li>
+          <li>
+            <strong>Operator access.</strong> Administrative worker endpoints require a separate
+            admin token, configured on the server and not issued through the public site.
+          </li>
+        </ul>
+
+        <h2>Worker identity and signatures</h2>
+        <p>
+          Each install generates an Ed25519 device keypair and registers the public key during
+          enrollment. Only the public key leaves the contributor’s PC. Signing worker challenges
+          with the device key is planned; it is not a live control in this release. Current worker
+          authentication is the session JWT issued after enrollment, and revocation takes effect on
+          the next authenticated call.
+        </p>
+        <p>
+          Model manifests are signed and verified, and model artifacts are checked against their
+          SHA-256 digests before the worker loads them. Installer and update code-signing are
+          planned, not live. The current installer is not code-signed, so verify that the file came
+          from the operator before running it.
+        </p>
+
+        <h2>Prompts and completion data</h2>
+        <p>
+          Prompt text is not written to Postgres or application logs by default. For a
+          worker-executed job, the gateway holds the prompt briefly in Redis, encrypted at rest,
+          and deletes the hold when the job settles. Completion chunks travel through a per-job
+          Redis stream, and the stream is deleted when the job settles. Logs redact authorization
+          headers, prompts, and message bodies; route errors log job IDs and error codes, not prompt
+          text.
+        </p>
+        <p>
+          A worker must receive the prompt to run it, so the assigned worker can inspect prompt and
+          intermediate inference data. This is not end-to-end confidential inference. Treat prompts
+          as visible to the machine that processes them.
+        </p>
+
+        <h2>Checks on worker output</h2>
+        <p>
+          After a completed job, the gateway samples a share of single-stage jobs for re-execution
+          on a second worker. The source worker is excluded from that shadow job. Outputs are
+          compared by word agreement after whitespace normalization; a token-count ratio below 0.90
+          or word agreement below 0.95 records a mismatch. A worker with at least three mismatches
+          and at least half of its verdicts mismatched is quarantined from new placements, pending
+          operator review.
+        </p>
+        <p>
+          Verification runs after delivery, so the user’s answer is not held for it. It catches
+          some bad output; it does not prevent every bad answer, and it is weaker against colluding
+          workers. Non-deterministic backends are recorded as inconclusive and do not penalize the
+          worker. An operator can release a quarantine after review.
+        </p>
+
+        <h2>Public status and data minimisation</h2>
+        <p>
+          The public status endpoint exposes aggregate counts and timing only: active and total
+          workers, models, jobs, tokens, components, and per-model latency. It does not expose
+          worker IDs, IP addresses, regions, prompts, emails, or user IDs. Quarantined workers are
+          excluded from public capacity. A reachable service with zero active workers is reported
+          as degraded, never operational.
+        </p>
+        <p>
+          This site uses no analytics or tracking cookies. Waitlist data is limited to the fields
+          described in the <a href="/privacy">privacy notice</a>.
+        </p>
+
+        <h2>Planned, not live</h2>
+        <ul>
+          <li>Signed Windows installer and signed application updates.</li>
+          <li>Challenge signing with each worker’s registered device key.</li>
+          <li>Redundant execution and trusted-only execution modes.</li>
+          <li>Broader sandbox and platform security review.</li>
+          <li>A published incident-response and notification procedure.</li>
+        </ul>
+        <p>
+          These controls are in the design or on the roadmap. Do not assume they protect a request
+          today.
+        </p>
+
+        <h2>Reporting a vulnerability</h2>
+        <p>
+          Email <a href="mailto:[SECURITY CONTACT EMAIL]">[SECURITY CONTACT EMAIL]</a> with the
+          affected endpoint or component, the steps to reproduce, and the impact. Do not include
+          real prompts, API keys, or personal data. Do not test against other people’s accounts or
+          workers.
+        </p>
+        <p>
+          The operator will triage reports during [SUPPORT WINDOW]. This draft does not promise a
+          response time or a reward.
+        </p>
+
+        <h2>Changes</h2>
+        <p>
+          This page will change as controls are added. The effective date is
+          [EFFECTIVE DATE]. [MATERIAL-CHANGE NOTICE PROCESS TO BE COMPLETED BY THE OPERATOR.]
+        </p>
+      </div>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .legal-column {
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  .legal-hero {
+    padding-block: var(--space-10) var(--space-8);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .legal-hero h1 {
+    max-width: 20ch;
+    margin-top: var(--space-4);
+  }
+
+  .legal-hero .lede {
+    margin-top: var(--space-4);
+  }
+
+  .legal-meta {
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .legal-body {
+    padding-block: var(--space-8) var(--space-12);
+  }
+
+  .draft-note {
+    margin-bottom: var(--space-8);
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--warn-line);
+    border-radius: var(--radius-card);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .legal-body .prose {
+    max-width: none;
+  }
+
+  .legal-body .prose h2 {
+    font-size: var(--text-h3);
+  }
+
+  @media (min-width: 768px) {
+    .legal-hero {
+      padding-block: var(--space-12) var(--space-9);
+    }
+  }
+</style>
