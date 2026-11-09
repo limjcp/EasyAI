@@ -73,8 +73,11 @@ workers running `ggml-rpc-server`.
   private key, and PEM material. Raw sidecar logs are under
   `%APPDATA%\EasyAI\logs`.
 
-## When to stop
+## Pause and revoke
 
-Pause or revoke the worker if its temperature, memory pressure, or local
-responsiveness is unacceptable. Local pause and revoke controls do not depend
-on the server. See [Worker limits](/docs/worker/limits).
+Pause works locally and does not need the control plane. Revoke requires the control plane: the
+app asks the server to remove the worker before it deletes local device credentials, and it fails
+closed if that call cannot complete.
+
+If the control plane is unreachable, pause the worker now and retry revoke when
+it is reachable. See [Worker limits](/docs/worker/limits).

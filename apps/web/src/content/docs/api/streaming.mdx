@@ -5,14 +5,9 @@ order: 3
 group: API
 ---
 
-Set `"stream": true` on `POST /v1/chat/completions` to receive
-`text/event-stream` instead of one JSON body. The response uses server-sent
-events with one `data:` line per event and a blank line between events.
+import CodeBlock from '../../../components/CodeBlock.astro';
 
-## Request
-
-```bash
-curl -N https://<your-domain>/v1/chat/completions \
+export const streamCurl = String.raw`curl -N https://<your-domain>/v1/chat/completions \
   -H "Authorization: Bearer $EASYAI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -21,11 +16,9 @@ curl -N https://<your-domain>/v1/chat/completions \
       { "role": "user", "content": "Count from one to five." }
     ],
     "stream": true
-  }'
-```
+  }'`;
 
-```python
-import os
+export const streamPython = `import os
 from openai import OpenAI
 
 client = OpenAI(
@@ -40,8 +33,47 @@ stream = client.chat.completions.create(
 )
 
 for chunk in stream:
-    print(chunk.choices[0].delta.content or "", end="")
-```
+    print(chunk.choices[0].delta.content or "", end="")`;
+
+export const streamJavaScript = `const response = await fetch("https://<your-domain>/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    Authorization: \`Bearer \${process.env.EASYAI_API_KEY}\`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    model: "lfm3",
+    messages: [{ role: "user", content: "Count from one to five." }],
+    stream: true,
+  }),
+});
+
+const reader = response.body.getReader();
+const decoder = new TextDecoder();
+while (true) {
+  const { done, value } = await reader.read();
+  if (done) break;
+  process.stdout.write(decoder.decode(value, { stream: true }));
+}`;
+
+export const streamTabs = [
+  { id: 'curl', label: 'cURL', language: 'bash', code: streamCurl },
+  { id: 'python', label: 'Python', language: 'python', code: streamPython },
+  {
+    id: 'javascript',
+    label: 'JavaScript',
+    language: 'javascript',
+    code: streamJavaScript,
+  },
+];
+
+Set `"stream": true` on `POST /v1/chat/completions` to receive
+`text/event-stream` instead of one JSON body. The response uses server-sent
+events with one `data:` line per event and a blank line between events.
+
+## Request
+
+<CodeBlock tabs={streamTabs} title="Streaming examples" id="streaming-request" />
 
 ## Event format
 
