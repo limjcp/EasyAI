@@ -53,7 +53,7 @@ describe('publicStatusUnavailable', () => {
         workers: { active: 0, total: 0 },
         models: [],
         jobs24h: 0,
-        tokens24h: null,
+        tokens24h: 0,
         p50TtftMs: null,
         components: {
           gateway: 'operational',

@@ -70,7 +70,11 @@ export function deriveOverallStatus(
   return 'operational';
 }
 
-/** The 503 body contract used when Postgres or the computation fails. */
+/**
+ * The 503 body contract used when Postgres or the computation fails. All
+ * counts are zeroed: the brief's failure contract uses zeroes rather than
+ * nulls, and the route must return this exact body for loader failures.
+ */
 export function publicStatusUnavailable(now: Date = new Date()): PublicStatusResult {
   return {
     httpStatus: 503,
@@ -81,7 +85,7 @@ export function publicStatusUnavailable(now: Date = new Date()): PublicStatusRes
       workers: { active: 0, total: 0 },
       models: [],
       jobs24h: 0,
-      tokens24h: null,
+      tokens24h: 0,
       p50TtftMs: null,
       components: {
         gateway: 'operational',
