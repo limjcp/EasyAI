@@ -124,8 +124,10 @@ const panelId = (tab: CodeTab): string => `${blockId}-panel-${tab.id}`;
 
       if (resetTimer !== undefined) window.clearTimeout(resetTimer);
       copyButton.textContent = message;
+      copyButton.setAttribute('aria-label', `${message} code example`);
       resetTimer = window.setTimeout(() => {
         copyButton.textContent = 'Copy';
+        copyButton.setAttribute('aria-label', 'Copy code example');
         if (liveRegion) liveRegion.textContent = '';
       }, RESET_MS);
     };
@@ -188,7 +190,7 @@ const panelId = (tab: CodeTab): string => `${blockId}-panel-${tab.id}`;
 
   .code-block__tab {
     flex: none;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 var(--space-4);
     border-right: var(--border-width) solid var(--code-line);
     color: var(--code-muted);
@@ -212,7 +214,7 @@ const panelId = (tab: CodeTab): string => `${blockId}-panel-${tab.id}`;
 
   .code-block__copy {
     flex: none;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 var(--space-4);
     border-left: var(--border-width) solid var(--code-line);
     color: var(--code-muted);
@@ -232,7 +234,9 @@ const panelId = (tab: CodeTab): string => `${blockId}-panel-${tab.id}`;
     min-height: 260px;
   }
 
-  .code-block__panel:focus-visible {
+  .code-block__tab:focus-visible,
+  .code-block__copy:focus-visible,
+  .code-block pre:focus-visible {
     outline-offset: -2px;
   }
 

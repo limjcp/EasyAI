@@ -56,12 +56,18 @@ const items = headings.filter(
   }
 
   .on-this-page__item a {
-    display: block;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
     padding-block: 2px;
     color: var(--muted);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
     text-decoration: none;
+  }
+
+  .on-this-page__item a:focus-visible {
+    outline-offset: -2px;
   }
 
   .on-this-page__item a:hover {

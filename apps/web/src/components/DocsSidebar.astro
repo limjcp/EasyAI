@@ -75,13 +75,19 @@ const isCurrent = (id: string): boolean => currentPath === `/docs/${id}`;
   }
 
   .docs-sidebar__link {
-    display: block;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
     padding: var(--space-2) var(--space-3);
     border-left: 2px solid transparent;
     color: var(--muted);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
     text-decoration: none;
+  }
+
+  .docs-sidebar__link:focus-visible {
+    outline-offset: -2px;
   }
 
   .docs-sidebar__link:hover {

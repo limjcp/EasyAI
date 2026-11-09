@@ -42,7 +42,9 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
         aria-current={isActive('/status') ? 'page' : undefined}
       >
         Status
-        <StatusChip status="unknown" label="Status unavailable" showLabel={false} />
+        <span aria-hidden="true">
+          <StatusChip status="unknown" label="Status unavailable" showLabel={false} />
+        </span>
       </a>
     </nav>
 
@@ -85,7 +87,9 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
     position: relative;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
+    min-width: 44px;
     color: var(--muted);
     font-size: var(--text-sm);
     font-weight: 500;
@@ -144,6 +148,8 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
 
     .site-header__request {
       display: inline-flex;
+      align-items: center;
+      min-height: 44px;
       padding: var(--space-2);
       color: var(--muted);
       font-size: var(--text-sm);
