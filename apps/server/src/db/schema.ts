@@ -138,6 +138,30 @@ export const workerSessions = pgTable('worker_sessions', {
   clientIpPrefix: inet('client_ip_prefix'),
 });
 
+/**
+ * Single-use public enrollment tokens. Only the peppered SHA-256 hash is
+ * stored; the raw `enr_` token is returned once and never persisted. A token
+ * is redeemable while `consumed_at` is null and `expires_at` is in the future.
+ */
+export const workerEnrollTokens = pgTable(
+  'worker_enroll_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tokenHash: text('token_hash').notNull(),
+    tokenPrefix: text('token_prefix').notNull(),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    expiresAt: tz('expires_at').notNull(),
+    consumedAt: tz('consumed_at'),
+    consumedWorkerId: uuid('consumed_worker_id').references(() => workers.id),
+  },
+  (table) => ({
+    tokenHashUnique: uniqueIndex(
+      'worker_enroll_tokens_token_hash_unique',
+    ).on(table.tokenHash),
+    expiryIdx: index('worker_enroll_tokens_expiry_idx').on(table.expiresAt),
+  }),
+);
+
 export const models = pgTable(
   'models',
   {

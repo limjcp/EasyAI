@@ -13,6 +13,12 @@ import {
 } from '../db/schema.js';
 import { mintRefreshToken, mintSessionToken, verifyRefreshToken } from '../auth/workerAuth.js';
 import { isPipelinePlan } from '../jobs/service.js';
+import {
+  consumeWorkerEnrollToken,
+  isPublicEnrollToken,
+  lockWorkerEnrollToken,
+  type WorkerEnrollTransaction,
+} from './enrollTokens.js';
 import { getRedis } from '../redis/client.js';
 import {
   CAPACITY_TTL_SECONDS,
@@ -77,10 +83,11 @@ export class WorkerRegistryError extends Error {
 }
 
 /**
- * Tokens actually consumed during this process lifetime. The dev-only seed
- * token namespace has no database table (no new tables allowed in this slice),
- * so single-use enforcement is process-local and deliberately fails closed
- * after a restart: a client must request a new token, never replay an old one.
+ * Seed tokens actually consumed during this process lifetime. The dev-only
+ * `seed-enroll-*` namespace has no database table, so single-use enforcement
+ * is process-local and deliberately fails closed after a restart: a client
+ * must request a new token, never replay an old one. Public `enr_` tokens are
+ * single-use in `worker_enroll_tokens` instead.
  */
 const consumedEnrollTokens = new Set<string>();
 
@@ -166,9 +173,103 @@ async function resolveSeedOwnerId(): Promise<string> {
 }
 
 /**
+ * Creates the worker row and its opening session inside the caller's
+ * transaction. Shared by seed-token and public-token enrollment so both paths
+ * persist exactly the same shape. The device public key is stored verbatim;
+ * no private key ever reaches the control plane.
+ */
+async function insertWorkerAndSession(
+  tx: WorkerEnrollTransaction,
+  input: {
+    ownerUserId: string;
+    devicePublicKey: string;
+    protocolVersion: string;
+  },
+): Promise<{ workerId: string; sessionId: string }> {
+  const [worker] = await tx
+    .insert(workers)
+    .values({
+      ownerUserId: input.ownerUserId,
+      devicePublicKey: Buffer.from(input.devicePublicKey, 'utf8'),
+      status: 'active',
+      protocolVersion: input.protocolVersion,
+      lastSeenAt: null,
+      revokedAt: null,
+    })
+    .returning({ id: workers.id });
+  if (!worker) {
+    throw new WorkerRegistryError(500, 'INTERNAL', 'worker insert failed');
+  }
+
+  const [session] = await tx
+    .insert(workerSessions)
+    .values({
+      workerId: worker.id,
+      // client_ip_prefix stays null until a privacy policy justifies it.
+      clientIpPrefix: null,
+    })
+    .returning({ id: workerSessions.id });
+  if (!session) {
+    throw new WorkerRegistryError(500, 'INTERNAL', 'session insert failed');
+  }
+
+  return { workerId: worker.id, sessionId: session.id };
+}
+
+/**
+ * Redeems a public `enr_` token. The token row is locked before the worker and
+ * session inserts, then marked consumed in the same transaction. Concurrent
+ * redemptions serialize on that lock, so exactly one succeeds; the losers see
+ * the committed `consumed_at` and receive 403 `ENROLL_TOKEN_USED`.
+ */
+async function registerPublicWorker(
+  token: string,
+  protocolVersion: string,
+  devicePublicKey: string,
+): Promise<RegisteredWorker> {
+  const ownerUserId = await resolveSeedOwnerId();
+
+  const { workerId, sessionId } = await db.transaction(async (tx) => {
+    const locked = await lockWorkerEnrollToken(tx, token);
+    if (locked.status === 'used') {
+      throw new WorkerRegistryError(
+        403,
+        'ENROLL_TOKEN_USED',
+        'enroll token has already been consumed',
+      );
+    }
+    if (locked.status !== 'active') {
+      throw new WorkerRegistryError(
+        401,
+        'INVALID_ENROLL_TOKEN',
+        'enroll token is missing, invalid, or expired',
+      );
+    }
+
+    const created = await insertWorkerAndSession(tx, {
+      ownerUserId,
+      devicePublicKey,
+      protocolVersion,
+    });
+    await consumeWorkerEnrollToken(tx, locked.tokenHash, created.workerId);
+    return created;
+  });
+
+  return {
+    workerId,
+    sessionToken: await mintSessionToken(workerId, sessionId),
+    refreshToken: await mintRefreshToken(workerId, sessionId),
+  };
+}
+
+/**
  * Registers a device: consumes the single-use enroll token, stores the device
  * public key (never a private key), opens a `worker_sessions` row, and mints a
  * short-lived session JWT plus a rotating refresh token.
+ *
+ * Two token families are accepted:
+ * - `seed-enroll-*`: the dev namespace, consumed in-process (unchanged);
+ * - `enr_*`: public beta tokens, hashed in `worker_enroll_tokens`.
  *
  * Protocol compatibility is checked before the enroll token so an incompatible
  * client gets the contract's 410 even if its token was already consumed.
@@ -186,11 +287,19 @@ export async function registerWorker(
   const protocolVersion = input.protocolVersion;
 
   const token = input.enrollToken?.trim();
-  if (
-    !token ||
-    !isSeedEnrollToken(token) ||
-    !seedEnrollTokensEnabled()
-  ) {
+  if (!token) {
+    throw new WorkerRegistryError(
+      401,
+      'INVALID_ENROLL_TOKEN',
+      'enroll token is missing or invalid',
+    );
+  }
+
+  if (isPublicEnrollToken(token)) {
+    return registerPublicWorker(token, protocolVersion, input.devicePublicKey);
+  }
+
+  if (!isSeedEnrollToken(token) || !seedEnrollTokensEnabled()) {
     throw new WorkerRegistryError(
       401,
       'INVALID_ENROLL_TOKEN',
@@ -210,34 +319,11 @@ export async function registerWorker(
   const ownerUserId = await resolveSeedOwnerId();
 
   const { workerId, sessionId } = await db.transaction(async (tx) => {
-    const [worker] = await tx
-      .insert(workers)
-      .values({
-        ownerUserId,
-        devicePublicKey: Buffer.from(input.devicePublicKey, 'utf8'),
-        status: 'active',
-        protocolVersion,
-        lastSeenAt: null,
-        revokedAt: null,
-      })
-      .returning({ id: workers.id });
-    if (!worker) {
-      throw new WorkerRegistryError(500, 'INTERNAL', 'worker insert failed');
-    }
-
-    const [session] = await tx
-      .insert(workerSessions)
-      .values({
-        workerId: worker.id,
-        // client_ip_prefix stays null until a privacy policy justifies it.
-        clientIpPrefix: null,
-      })
-      .returning({ id: workerSessions.id });
-    if (!session) {
-      throw new WorkerRegistryError(500, 'INTERNAL', 'session insert failed');
-    }
-
-    return { workerId: worker.id, sessionId: session.id };
+    return insertWorkerAndSession(tx, {
+      ownerUserId,
+      devicePublicKey: input.devicePublicKey,
+      protocolVersion,
+    });
   });
 
   return {

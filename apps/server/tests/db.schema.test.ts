@@ -11,6 +11,7 @@ import {
   users,
   verificationJobs,
   waitlistEntries,
+  workerEnrollTokens,
   workerReputation,
   workers,
 } from '../src/db/schema.js';
@@ -163,6 +164,38 @@ describe('schema', () => {
       await db
         .delete(waitlistEntries)
         .where(eq(waitlistEntries.email, waitlistEmail));
+    }
+  });
+
+  it('worker_enroll_tokens stores hashed tokens and rejects duplicate hashes', async () => {
+    const tokenHash = `schema-enroll-token-${runId}`;
+    const row = {
+      tokenHash,
+      tokenPrefix: 'enr_schema12',
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+
+    try {
+      const [stored] = await db
+        .insert(workerEnrollTokens)
+        .values(row)
+        .returning({
+          createdAt: workerEnrollTokens.createdAt,
+          consumedAt: workerEnrollTokens.consumedAt,
+          consumedWorkerId: workerEnrollTokens.consumedWorkerId,
+        });
+      expect(stored?.createdAt).toBeInstanceOf(Date);
+      expect(stored?.consumedAt).toBeNull();
+      expect(stored?.consumedWorkerId).toBeNull();
+
+      await expectDatabaseError(
+        () => db.insert(workerEnrollTokens).values(row),
+        /duplicate key value|unique constraint/i,
+      );
+    } finally {
+      await db
+        .delete(workerEnrollTokens)
+        .where(eq(workerEnrollTokens.tokenHash, tokenHash));
     }
   });
 
