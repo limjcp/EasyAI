@@ -11,7 +11,8 @@
 
 use easyai_worker_core::{
     data_dir, ensure_layout, read_log_tail, read_policy, write_policy, ControlStatus, Policy,
-    PolicyError, RevokeError, SpawnError, StatusView, Supervisor, SupervisorOptions,
+    PolicyError, RevokeError, SetupManager, SetupStatus, SpawnError, StatusView, Supervisor,
+    SupervisorOptions,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -28,6 +29,7 @@ const DEFAULT_GRACE_MS: u64 = 5_000;
 struct AppState {
     supervisors: Mutex<HashMap<String, Arc<Supervisor>>>,
     last_handle: Mutex<Option<String>>,
+    setup: SetupManager,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -222,6 +224,35 @@ fn savePolicy(policy: Policy) -> Result<String, CoreError> {
     Ok(path.display().to_string())
 }
 
+/// One-click setup: detect Ollama, the local server, and the LFM3 model.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn checkWorkerSetup(state: State<'_, AppState>) -> SetupStatus {
+    state.setup.check()
+}
+
+/// Starts the Ollama/model bootstrap on a background thread.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn startWorkerSetup(state: State<'_, AppState>) -> Result<(), CoreError> {
+    state
+        .setup
+        .start()
+        .map_err(|message| CoreError::new("SETUP_START", message))
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn workerSetupStatus(state: State<'_, AppState>) -> SetupStatus {
+    state.setup.status()
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn cancelWorkerSetup(state: State<'_, AppState>) {
+    state.setup.cancel();
+}
+
 /// Diagnostics export support: the tail of the sidecar log. The core guards
 /// the path (must be inside `<data dir>/logs`) and caps the size, because this
 /// is callable from the webview.
@@ -388,6 +419,10 @@ pub fn run() {
             dataDir,
             loadPolicy,
             savePolicy,
+            checkWorkerSetup,
+            startWorkerSetup,
+            workerSetupStatus,
+            cancelWorkerSetup,
             readLogTail
         ])
         .setup(|app| {
@@ -411,6 +446,7 @@ pub fn run() {
             for supervisor in supervisors {
                 supervisor.kill(DEFAULT_GRACE_MS);
             }
+            state.setup.shutdown();
         }
     });
 }

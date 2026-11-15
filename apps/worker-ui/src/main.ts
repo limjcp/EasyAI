@@ -15,6 +15,7 @@ import {
 import { mountDiagnostics } from './screens/diagnostics';
 import { mountEnroll } from './screens/enroll';
 import { mountLimits } from './screens/limits';
+import { mountSetup } from './screens/setup';
 import { mountStatus } from './screens/status';
 import { stateLabel } from './statusText';
 
@@ -121,6 +122,7 @@ async function start(): Promise<void> {
       notify,
     });
 
+    mountSetup(controller);
     mountEnroll(controller);
     mountLimits(controller);
     mountStatus(controller);
@@ -134,7 +136,7 @@ async function start(): Promise<void> {
       chip.hidden = false;
     });
 
-    setupTabs(savedPolicy === null ? 'enroll' : 'status');
+    setupTabs(savedPolicy === null ? 'setup' : 'status');
 
     await controller.refreshStatus();
     window.setInterval(() => {

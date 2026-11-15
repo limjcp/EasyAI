@@ -40,10 +40,16 @@ export interface Policy {
   autostart: boolean;
 }
 
-/** Mirrors `Policy::default()` in the Rust core (missing keys default off). */
+/**
+ * Mirrors `Policy::default()` in the Rust core (missing keys default off).
+ * The in-app setup installs Ollama and LFM3, so that is the default runner for
+ * a fresh install; contribution still starts disabled until the user enrolls.
+ */
 export const DEFAULT_POLICY: Policy = {
   enabled: false,
-  backend: 'canned',
+  backend: 'ollama',
+  ollamaModel: 'lfm3',
+  ollamaHost: 'http://127.0.0.1:11434',
   vramBudgetMiB: 0,
   modelStorageQuotaBytes: 0,
   idleOnlyMinutes: 0,

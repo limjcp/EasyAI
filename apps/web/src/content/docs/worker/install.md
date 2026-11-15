@@ -18,7 +18,7 @@ date, workers stop connecting and the download page can no longer issue enrollme
 - Windows 10 or 11, 64-bit.
 - 8 GB RAM.
 - A 4 GB GPU or a CPU that can run LFM3-1.7B.
-- About 5 GB of free disk for the app and model.
+- About 8 GB of free disk for the app, Ollama, and the LFM3 model.
 - Broadband; unmetered preferred.
 - Enough free VRAM for the model. The scheduler adds a 15% safety margin over the plan's
   requirement, so a 9,500 MB stage needs at least 10,925 MB of declared or detected VRAM.
@@ -53,6 +53,24 @@ will link to one when a signed and notarized release is published.
 3. The current installer does not register the app at Windows sign-in. Autostart is stored as
    a preference for the signed installer that is planned.
 
+## Set up Ollama and LFM3
+
+The app installs the engine and model for you:
+
+1. Open the **Setup** tab.
+2. Choose **Set up automatically**.
+3. Keep the app open while it downloads about 3 GB. It downloads the pinned Ollama installer,
+   verifies its SHA-256 before running it, starts the local Ollama server, and pulls
+   `lfm3:latest`.
+4. Wait for **Ready for work**, then choose **Continue to enrollment**.
+
+You do not need to install Ollama separately or run `ollama pull`. The app only starts an Ollama
+server it launched itself and stops that server when the app exits. If setup fails, use **Check
+again** and read the error shown in the app.
+
+The automatic installer is Windows-only in this release. On macOS, install Ollama yourself, pull
+LFM3, then choose **Check again**.
+
 ## Enroll
 
 1. Open the app.
@@ -68,14 +86,8 @@ device session instead, so later starts do not need the enrollment token.
 
 ## Run real inference
 
-For real model output, install [Ollama](https://ollama.com), pull the model, and select the
-Ollama runner in the app:
-
-```bash
-ollama pull lfm3
-```
-
-The Canned runner needs neither Ollama nor a model, but its output is a fixture. Use it only
+The Setup tab leaves the app on the Ollama runner with the `lfm3` model. That is the real inference
+path. The Canned runner needs neither Ollama nor a model, but its output is a fixture. Use it only
 for self-tests.
 
 ## Where data lives

@@ -8,7 +8,7 @@ const requirements = [
   { label: 'Operating system', value: 'Windows 10/11 64-bit' },
   { label: 'System RAM', value: '8 GB minimum' },
   { label: 'Graphics', value: '4 GB VRAM or CPU' },
-  { label: 'Disk space', value: '~5 GB available (LFM3 + app)' },
+  { label: 'Disk space', value: '~8 GB available (app, Ollama, and LFM3)' },
   { label: 'Network', value: 'Broadband; unmetered preferred' },
 ];
 
@@ -167,7 +167,10 @@ const faqs = [
         <ul>
           <li>The Windows installer and its SHA-256 checksum.</li>
           <li>A one-time enrollment token, shown once and valid for 30 minutes.</li>
-          <li>Ollama and LFM3, or the canned runner for a self-test.</li>
+          <li>
+            Ollama and LFM3. The app downloads both automatically (about 3 GB); the canned runner is
+            available for a self-test.
+          </li>
           <li>The limits the worker must respect on the machine.</li>
         </ul>
         <p class="invite__panel-note">

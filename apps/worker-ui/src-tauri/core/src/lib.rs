@@ -14,6 +14,7 @@
 //!   `ERROR`, or the Task 3 sidecar state).
 
 pub mod backoff;
+pub mod bootstrap;
 pub mod http;
 pub mod paths;
 pub mod platform;
@@ -27,6 +28,7 @@ pub use paths::{
     policy_path, read_log_tail, read_policy, refresh_token_path, wipe_credentials, write_policy,
     DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
 };
+pub use bootstrap::{SetupManager, SetupStatus};
 pub use policy::{
     gate, ActiveHours, ActiveHoursWindow, GateDecision, LocalMoment, Policy, PolicyError,
 };

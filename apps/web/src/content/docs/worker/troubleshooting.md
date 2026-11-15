@@ -63,8 +63,9 @@ workers running `ggml-rpc-server`.
 
 - **SmartScreen on install:** the current installer is not code-signed. Verify the SHA-256 from
   the [download page](/download), then choose **More info → Run anyway**.
-- **Canned output only:** the Canned runner is a fixture. Install Ollama, run
-  `ollama pull lfm3`, and select the Ollama runner for real inference.
+- **Canned output only:** the Canned runner is a fixture. Open the Setup tab and choose
+  **Set up automatically**; the app installs Ollama and pulls LFM3, then selects the Ollama runner
+  for real inference.
 - **Worker idle with no jobs:** a fresh network with no requests is expected.
   A single worker can serve a single-stage request; a missing model, stale
   heartbeat, or exhausted VRAM budget keeps it ineligible.

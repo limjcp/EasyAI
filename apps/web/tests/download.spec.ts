@@ -55,6 +55,12 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   await expect(mac).toContainText(/signed and notarized when the Apple signing secrets/i);
 
   await expect(page.locator('a[href*=".dmg"]')).toHaveCount(0);
+
+  const setup = page.getByRole('heading', { name: 'Set up Ollama and LFM3' });
+  await expect(setup).toBeVisible();
+  await expect(
+    page.getByText(/You do not need to install Ollama yourself/i),
+  ).toBeVisible();
 });
 
 test('a token request shows the token, expiry, and announces copied', async ({

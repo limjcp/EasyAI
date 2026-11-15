@@ -143,7 +143,8 @@ describe('normalizePolicy', () => {
     expect(normalizePolicy(null)).toEqual(DEFAULT_POLICY);
     expect(normalizePolicy(undefined)).toEqual(DEFAULT_POLICY);
     expect(DEFAULT_POLICY.enabled).toBe(false);
-    expect(DEFAULT_POLICY.backend).toBe('canned');
+    expect(DEFAULT_POLICY.backend).toBe('ollama');
+    expect(DEFAULT_POLICY.ollamaModel).toBe('lfm3');
   });
 
   it('keeps a complete core payload as-is', () => {

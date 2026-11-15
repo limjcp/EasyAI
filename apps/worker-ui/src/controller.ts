@@ -76,6 +76,8 @@ export interface Controller {
   subscribe(listener: StatusListener): () => void;
   refreshStatus(): Promise<void>;
   reloadPolicy(): Promise<Policy | null>;
+  /** Saves `policy.json` without stopping or starting the worker. */
+  savePolicy(policy: Policy): Promise<void>;
   /** Saves `policy.json`, then stops or restarts the worker to match. */
   applyPolicy(policy: Policy): Promise<ApplyResult>;
   startWithEnv(extraEnv?: NodeJS.ProcessEnv): Promise<boolean>;
@@ -178,10 +180,14 @@ export class WorkerController implements Controller {
     return this.savedPolicy;
   }
 
-  async applyPolicy(policy: Policy): Promise<ApplyResult> {
+  async savePolicy(policy: Policy): Promise<void> {
     await api.savePolicy(policy);
     this.savedPolicy = policy;
     this.publish();
+  }
+
+  async applyPolicy(policy: Policy): Promise<ApplyResult> {
+    await this.savePolicy(policy);
 
     if (!policy.enabled) {
       await this.stopWorker();

@@ -16,8 +16,10 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Default backend used when `policy.json` does not say otherwise.
-pub const DEFAULT_BACKEND: &str = "canned";
+/// Default backend used when `policy.json` does not say otherwise. The
+/// installer sets up Ollama and LFM3, so a fresh worker can contribute without
+/// hand-editing configuration.
+pub const DEFAULT_BACKEND: &str = "ollama";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -50,8 +52,8 @@ impl Default for Policy {
         Self {
             enabled: false,
             backend: DEFAULT_BACKEND.to_string(),
-            ollama_model: None,
-            ollama_host: None,
+            ollama_model: Some("lfm3".to_string()),
+            ollama_host: Some("http://127.0.0.1:11434".to_string()),
             vram_budget_mib: 0,
             model_storage_quota_bytes: 0,
             idle_only_minutes: 0,

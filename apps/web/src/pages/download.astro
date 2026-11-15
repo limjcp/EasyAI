@@ -7,7 +7,7 @@ const requirements = [
   { label: 'Operating system', value: 'Windows 10/11, 64-bit' },
   { label: 'System RAM', value: '8 GB minimum' },
   { label: 'Graphics', value: '4 GB VRAM or CPU' },
-  { label: 'Disk space', value: '~5 GB available (LFM3 + app)' },
+  { label: 'Disk space', value: '~8 GB available (app, Ollama, and LFM3)' },
   { label: 'Network', value: 'Broadband; unmetered preferred' },
 ];
 
@@ -39,6 +39,11 @@ const faqs = [
     question: 'Which model will my PC run?',
     answer:
       'LFM3-1.7B is the only live model. Qwen3 models are planned and cannot be called. The app also has a canned runner for self-tests; that output is a fixture, not inference.',
+  },
+  {
+    question: 'Do I need to install Ollama?',
+    answer:
+      'No, not on Windows. Open the app’s Setup tab and choose Set up automatically. The app downloads a pinned Ollama installer, verifies its SHA-256, installs it, starts the local server, and pulls LFM3. The download is about 3 GB. On macOS, install Ollama manually and then choose Check again.',
   },
   {
     question: 'Do I need an account?',
@@ -219,6 +224,17 @@ const faqs = [
           <li class="join__step">
             <span class="join__number" aria-hidden="true">03</span>
             <div>
+              <h3>Set up Ollama and LFM3</h3>
+              <p>
+                Open the app’s Setup tab and choose <strong>Set up automatically</strong>. The app
+                downloads the pinned Ollama installer, verifies its checksum, installs it, and pulls
+                LFM3. You do not need to install Ollama yourself.
+              </p>
+            </div>
+          </li>
+          <li class="join__step">
+            <span class="join__number" aria-hidden="true">04</span>
+            <div>
               <h3>Get an enrollment token</h3>
               <p>
                 Use the enrollment panel on this page. The token is shown once and expires 30
@@ -227,22 +243,12 @@ const faqs = [
             </div>
           </li>
           <li class="join__step">
-            <span class="join__number" aria-hidden="true">04</span>
+            <span class="join__number" aria-hidden="true">05</span>
             <div>
               <h3>Paste it into the app</h3>
               <p>
                 Enter the token on the app’s enroll screen and confirm the server address the app
                 shows. Do not share the token.
-              </p>
-            </div>
-          </li>
-          <li class="join__step">
-            <span class="join__number" aria-hidden="true">05</span>
-            <div>
-              <h3>Install Ollama and LFM3</h3>
-              <p>
-                Install <a href="https://ollama.com">Ollama</a>, run <code>ollama pull lfm3</code>,
-                and select the Ollama runner in the app.
               </p>
             </div>
           </li>

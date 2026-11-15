@@ -187,9 +187,11 @@ is per-user (`currentUser`, no administrator/UAC prompt), installs under
 `%LOCALAPPDATA%\EasyAI Worker`, and does **not** register a login autostart.
 The installer is not code-signed: Windows SmartScreen may warn ("Windows
 protected your PC"); choose **More info → Run anyway** after verifying the file
-came from the project. Real inference needs [Ollama](https://ollama.com) plus a
-model (`ollama pull lfm3`); the built-in **Canned** runner needs neither and is
-for self-tests only.
+came from the project. On first run, open the **Setup** tab and choose
+**Set up automatically**. The app downloads the pinned [Ollama](https://ollama.com)
+installer, verifies its SHA-256, installs it silently, starts the local server,
+and pulls the LFM3 model (about 3 GB total). No manual `ollama pull` is needed.
+The built-in **Canned** runner needs neither and is for self-tests only.
 
 **Enroll.** Open the app, paste a one-time enrollment token from the EasyAI
 server (development: any unused `seed-enroll-*` token), keep or edit the server

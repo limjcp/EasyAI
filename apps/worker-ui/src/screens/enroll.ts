@@ -1,7 +1,7 @@
-import { errorMessage } from '../api';
+import { api, errorMessage } from '../api';
 import type { Controller } from '../controller';
 import { element } from '../dom';
-import { isValidControlPlaneUrl } from '../policy';
+import { DEFAULT_POLICY, isValidControlPlaneUrl } from '../policy';
 
 /**
  * Enrollment: paste a one-time operator token, spawn the worker with
@@ -51,6 +51,22 @@ export function mountEnroll(controller: Controller): void {
 
     void (async () => {
       try {
+        const setup = await api.checkWorkerSetup();
+        if (!setup.ready) {
+          result.textContent =
+            'Finish the Setup tab first so Ollama and the LFM3 model are ready, then use a fresh token.';
+          element<HTMLButtonElement>(document, '#tab-setup').click();
+          return;
+        }
+        if (controller.policy === null) {
+          // First enrollment: save the one-click setup defaults so the sidecar
+          // advertises the Ollama model and contribution is enabled.
+          await controller.savePolicy({ ...DEFAULT_POLICY, enabled: true });
+        } else if (!controller.policy.enabled) {
+          result.textContent =
+            'Contribution is turned off in Limits. Turn it on there, then enroll with a fresh token.';
+          return;
+        }
         const started = await controller.startWithEnv({ ENROLL_TOKEN: token });
         if (started) {
           result.textContent =

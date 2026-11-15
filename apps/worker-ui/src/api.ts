@@ -19,6 +19,30 @@ export interface StatusView {
   lastError?: string;
 }
 
+/** Progress from the one-click Ollama + LFM3 setup. */
+export interface SetupStatus {
+  running: boolean;
+  phase:
+    | 'checking'
+    | 'required'
+    | 'downloading'
+    | 'verifying'
+    | 'installing'
+    | 'starting'
+    | 'pulling'
+    | 'ready'
+    | 'error';
+  message: string;
+  downloadedBytes: number | null;
+  totalBytes: number | null;
+  error: string | null;
+  ollamaInstalled: boolean;
+  ollamaRunning: boolean;
+  modelInstalled: boolean;
+  ready: boolean;
+  ollamaPath: string | null;
+}
+
 export interface ControlStatus {
   id: string;
   state: string;
@@ -114,6 +138,18 @@ export const api = {
   },
   coreStatus(handle?: string): Promise<ControlStatus | null> {
     return invoke<ControlStatus | null>('coreStatus', { handle });
+  },
+  checkWorkerSetup(): Promise<SetupStatus> {
+    return invoke<SetupStatus>('checkWorkerSetup');
+  },
+  startWorkerSetup(): Promise<void> {
+    return invoke<void>('startWorkerSetup');
+  },
+  workerSetupStatus(): Promise<SetupStatus> {
+    return invoke<SetupStatus>('workerSetupStatus');
+  },
+  cancelWorkerSetup(): Promise<void> {
+    return invoke<void>('cancelWorkerSetup');
   },
   /** Reads a tail of a log file inside `<data dir>/logs` (Rust-path guarded). */
   readLogTail(path: string, maxBytes?: number): Promise<string> {
