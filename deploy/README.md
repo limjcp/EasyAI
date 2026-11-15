@@ -95,9 +95,10 @@ The installer check requires a 200 with a non-empty body and accepts the common
 binary content types: `application/octet-stream`,
 `application/x-msdownload`, `application/x-msdos-program`, and
 `application/vnd.microsoft.portable-executable`. An empty or missing
-`Content-Type` still fails. `Caddyfile.site` pins `/downloads/*` to
-`application/octet-stream` so the hosted file does not depend on the host's
-MIME database.
+`Content-Type` still fails. `Caddyfile.site` pins `/downloads/*.exe` to
+`application/octet-stream` and `/downloads/*.sha256` to `text/plain` so neither
+file depends on the host's MIME database and the checksum displays instead of
+downloading.
 
 For local Caddy, keep using `SITE_BASE_URL=http://localhost:8080` without
 `--require-remote`. Production acceptance still belongs to Slice B.
