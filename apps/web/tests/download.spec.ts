@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-const TOKEN = 'enr_publicbetatesttoken0000000000000000';
+const TOKEN = 'enr_Ab3dE5gH7jK9mN1pQ3sT5vW7xY9zA1bC';
 const EXPIRES_AT = '2026-11-15T14:32:00.000Z';
 
 async function mockEnrollment(
@@ -36,6 +36,8 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
 
   const windows = page.locator('#windows');
   await expect(windows.getByRole('heading', { name: 'Windows 10/11 x64' })).toBeVisible();
+  await expect(windows).toContainText('Public beta');
+  await expect(windows.getByText('Available')).toHaveCount(0);
   await expect(windows.getByRole('link', { name: 'Download installer' })).toHaveAttribute(
     'href',
     '/downloads/EasyAI-Worker-Setup.exe',
@@ -60,6 +62,9 @@ test('a token request shows the token, expiry, and announces copied', async ({
   context,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const consoleMessages: string[] = [];
+  page.on('console', (message) => consoleMessages.push(message.text()));
+
   await mockEnrollment(page, 201, { token: TOKEN, expiresAt: EXPIRES_AT });
 
   await page.goto('/download#token');
@@ -67,6 +72,7 @@ test('a token request shows the token, expiry, and announces copied', async ({
 
   const tokenField = page.getByLabel('Enrollment token', { exact: true });
   await expect(tokenField).toHaveValue(TOKEN);
+  await expect(tokenField).toHaveAttribute('readonly', '');
   await expect(tokenField).toBeFocused();
   await expect(page.locator('time[data-enroll-expiry]')).toHaveAttribute(
     'datetime',
@@ -74,30 +80,36 @@ test('a token request shows the token, expiry, and announces copied', async ({
   );
   await expect(page.locator('#enroll-expiry')).toContainText(/expires/i);
   await expect(page.locator('[data-enroll-status]')).toContainText(/shown once/i);
+  await expect(page.locator('[data-enroll-request]')).toBeHidden();
 
-  const copy = page.getByRole('button', { name: 'Copy enrollment token' });
+  const copy = page.locator('[data-enroll-copy]');
   await copy.click();
 
+  // The reset is 2s; assert the copied state while it is still visible.
+  await expect(copy).toHaveText('Copied', { timeout: 1500 });
   await expect(page.getByRole('button', { name: 'Copied enrollment token' })).toBeVisible();
   await expect(page.locator('[data-enroll-status]')).toHaveText('Copied');
   await expect(page.locator('#enroll-privacy')).toContainText('Shown once. Do not share it.');
 
-  const storedKeys = await page.evaluate(() =>
-    Object.keys(localStorage).filter((key) =>
-      (localStorage.getItem(key) ?? '').includes('enr_'),
-    ),
+  const storage = await page.evaluate(() =>
+    JSON.stringify({
+      local: Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)]),
+      session: Object.keys(sessionStorage).map((key) => [key, sessionStorage.getItem(key)]),
+    }),
   );
   const clipboard = await page.evaluate(() => navigator.clipboard.readText());
 
   expect(clipboard).toBe(TOKEN);
-  expect(storedKeys).toEqual([]);
+  expect(storage).not.toContain(TOKEN);
+  expect(page.url()).not.toContain(TOKEN);
+  expect(consoleMessages.join('\n')).not.toContain(TOKEN);
 });
 
 for (const scenario of [
   {
     status: 429,
     code: 'RATE_LIMITED',
-    message: /too many tokens requested from this network/i,
+    message: /too many tokens requested from this ip address/i,
   },
   {
     status: 503,
@@ -117,6 +129,18 @@ for (const scenario of [
     await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 }
+
+test('a network failure keeps the panel usable and offers a retry', async ({ page }) => {
+  await page.route('**/v1/worker/enroll-token', (route) => route.abort('failed'));
+
+  await page.goto('/download#token');
+  await page.getByRole('button', { name: 'Get enrollment token' }).click();
+
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText(/could not reach the server/i);
+  await expect(alert).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+});
 
 test('a failed token request keeps the panel usable and retries', async ({ page }) => {
   await page.route('**/v1/worker/enroll-token', (route) =>

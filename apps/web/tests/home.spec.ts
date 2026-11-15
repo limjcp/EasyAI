@@ -13,7 +13,9 @@ test('home shows both audience paths and no fake live numbers', async ({ page })
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /one api/i })).toBeVisible();
   await expect(page.getByText('Check your PC').first()).toBeVisible();
-  await expect(page.getByText('Request API access').first()).toBeVisible();
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Request API access' }).first(),
+  ).toBeVisible();
   await expect(page.getByText('LIVE · updated')).toBeVisible();
   await expect(page.getByText('0', { exact: true }).first()).toBeVisible();
 });

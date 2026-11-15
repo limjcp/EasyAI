@@ -19,6 +19,7 @@ const requiredFiles = [
   'how-it-works/index.html',
   'models/index.html',
   'contribute/index.html',
+  'download/index.html',
   'faq/index.html',
   'status/index.html',
   'docs/quickstart/index.html',
@@ -134,12 +135,75 @@ async function checkSecurityHeaders(base) {
   }
 }
 
+async function bodyHasBytes(response) {
+  const contentLength = response.headers.get('content-length');
+  if (contentLength !== null) {
+    const length = Number(contentLength);
+    if (Number.isFinite(length)) return length > 0;
+  }
+
+  if (!response.body) return false;
+
+  const reader = response.body.getReader();
+  try {
+    const { value, done } = await reader.read();
+    return !done && (value?.byteLength ?? 0) > 0;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function checkDownloadArtifacts(base) {
+  console.log('\nDownload artifacts:');
+
+  const installerPath = '/downloads/EasyAI-Worker-Setup.exe';
+  try {
+    const response = await remoteRequest(base, installerPath);
+    const contentType = (response.headers.get('content-type') ?? '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+
+    if (response.status !== 200) {
+      fail(`${installerPath}: expected 200, got ${response.status}`);
+    } else if (contentType !== 'application/octet-stream') {
+      fail(
+        `${installerPath}: expected application/octet-stream, got ${contentType || 'empty'}`,
+      );
+    } else if (!(await bodyHasBytes(response))) {
+      fail(`${installerPath}: installer body is empty`);
+    } else {
+      pass(`${installerPath}: 200, non-empty application/octet-stream`);
+    }
+  } catch (error) {
+    fail(`${installerPath}: request failed (${error.message})`);
+  }
+
+  const checksumPath = '/downloads/EasyAI-Worker-Setup.exe.sha256';
+  try {
+    const response = await remoteRequest(base, checksumPath);
+    if (response.status !== 200) {
+      fail(`${checksumPath}: expected 200, got ${response.status}`);
+    } else {
+      const body = await response.text();
+      if (!/[a-f0-9]{64}/i.test(body)) {
+        fail(`${checksumPath}: body does not contain a 64-hex SHA-256 digest`);
+      } else {
+        pass(`${checksumPath}: 200 with a 64-hex SHA-256 digest`);
+      }
+    }
+  } catch (error) {
+    fail(`${checksumPath}: request failed (${error.message})`);
+  }
+}
+
 async function checkRemote(baseUrl) {
   const base = new URL(baseUrl);
   console.log(`\nRemote check: ${base.href}`);
 
   const routes = [
     { path: '/', expected: 200 },
+    { path: '/download', expected: 200 },
     { path: '/status', expected: 200 },
     { path: '/docs/quickstart', expected: 200 },
     { path: '/v1/public/status', expected: [200, 503] },
@@ -156,6 +220,7 @@ async function checkRemote(baseUrl) {
     }
   }
 
+  await checkDownloadArtifacts(base);
   await checkSecurityHeaders(base);
 
   for (const pathname of ['/', '/status', '/docs/quickstart']) {

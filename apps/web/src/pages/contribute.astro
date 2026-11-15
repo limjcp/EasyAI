@@ -32,7 +32,7 @@ const controls = [
   },
   {
     title: 'Uninstall and clear',
-    detail: 'Remove the app and its local data. The invite and enrollment token are not reused.',
+    detail: 'Remove the app and its local data. The enrollment token is not reused.',
   },
   {
     title: 'Electricity stays yours',
@@ -56,12 +56,17 @@ const faqs = [
     answer:
       'No. It estimates a tier from browser signals. Exact VRAM and model load are checked by the Windows app after install, and that check can revise the tier.',
   },
+  {
+    question: 'Do I need an invite to contribute?',
+    answer:
+      'No. Worker contribution is open during the public beta. Download the Windows app and get a one-time enrollment token on the download page. The token is single-use and expires in 30 minutes. API access is separate and invite-only.',
+  },
 ];
 ---
 
 <BaseLayout
   title="Contribute a PC"
-  description="Run a local check to estimate whether your PC can host an EasyAI worker. The check runs in your browser; nothing is uploaded until you ask for an invite."
+  description="Run a local check to estimate whether your PC can host an EasyAI worker. The check runs in your browser; nothing is uploaded unless you submit the API request form."
   canonicalPath="/contribute"
 >
   <section class="hero" aria-labelledby="contribute-title">
@@ -85,7 +90,7 @@ const faqs = [
         </ul>
 
         <p class="hero__privacy">
-          The check runs locally. Nothing is uploaded unless you submit the request form.
+          The check runs locally. Nothing is uploaded unless you submit the API request form.
         </p>
         <p class="hero__note">
           Worker contribution is open for the public beta. API access stays invite-only.
@@ -140,7 +145,7 @@ const faqs = [
   <section class="section invite" id="invite" aria-labelledby="invite-title">
     <div class="container invite__grid">
       <div class="invite__copy">
-        <SectionLabel label="Install" />
+        <SectionLabel label="Download" />
         <h2 id="invite-title">Download, then enroll.</h2>
         <p class="lede">
           The Windows worker and a one-time enrollment token are available on the download page.
@@ -152,7 +157,8 @@ const faqs = [
           <a class="button button--secondary" href="/download#token">Get an enrollment token</a>
         </p>
         <p class="invite__note">
-          No account is needed to contribute. Contributing a PC does not create an API key.
+          No invite or account is needed to contribute. Contributing a PC does not create an API
+          key.
         </p>
       </div>
 
@@ -170,7 +176,7 @@ const faqs = [
       </div>
 
       <div class="invite__form">
-        <WaitlistForm idPrefix="contribute-waitlist" />
+        <WaitlistForm idPrefix="contribute-waitlist" mode="api" />
       </div>
     </div>
   </section>

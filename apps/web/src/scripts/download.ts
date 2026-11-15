@@ -17,7 +17,7 @@ export const ENROLL_TOKEN_PATH = '/v1/worker/enroll-token';
 const GENERIC_ERROR = 'Something went wrong. Try again.';
 
 const ERROR_MESSAGES: Record<string, string> = {
-  RATE_LIMITED: 'Too many tokens requested from this network. Try again in about an hour.',
+  RATE_LIMITED: 'Too many tokens requested from this IP address. Try again in about an hour.',
   ENROLL_UNAVAILABLE: 'Enrollment is temporarily unavailable. Try again in a minute.',
   NETWORK: 'Could not reach the server. Check your connection and try again.',
   BAD_RESPONSE: 'The server sent an unexpected response. Try again.',
@@ -196,9 +196,9 @@ export function initEnrollPanel(root: ParentNode = document): void {
     request.hidden = false;
     request.textContent = requestLabel;
 
+    announce('');
     error.textContent = response.message;
     error.hidden = false;
-    announce(response.message);
     error.focus();
   });
 

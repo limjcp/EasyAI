@@ -253,7 +253,7 @@ function tierView(
     note,
     fine,
     actions: [
-      { label: 'Request an invite', href: '#invite', primary: true },
+      { label: 'Download the worker', href: '/download', primary: true },
       { label: 'Run it again', action: 'rerun' },
     ],
   };
@@ -278,11 +278,11 @@ function belowFloorView(hardware: HardwareEstimate, entered = false): ResultView
     meter: null,
     meterLabel: '',
     specs: detectedSpecs(hardware, null, entered),
-    note: `${reason} Join the waitlist and we'll email you when a smaller fit opens.`,
+    note: `${reason} This machine is below the worker floor. API access is separate; request it if you want to call the models.`,
     fine: 'Nothing was uploaded. The native worker app is authoritative.',
     actions: [
-      { label: 'Notify me', href: '#invite', primary: true },
-      { label: 'Request API access', href: '#invite' },
+      { label: 'Request API access', href: '#invite', primary: true },
+      { label: 'See requirements', href: '/contribute#requirements' },
     ],
   };
 }
@@ -298,10 +298,10 @@ function phoneView(hardware: HardwareEstimate): ResultView {
     meter: null,
     meterLabel: '',
     specs: detectedSpecs(hardware, null, false),
-    note: 'There is no mobile app and no phone contribution path today. You can still ask for API access.',
+    note: 'There is no mobile app and no phone contribution path today. You can still request API access.',
     fine: 'Nothing was uploaded. The native worker app is authoritative.',
     actions: [
-      { label: 'Notify me', href: '#invite', primary: true },
+      { label: 'Request API access', href: '#invite', primary: true },
       { label: 'How it works', href: '/how-it-works' },
     ],
   };
@@ -318,10 +318,10 @@ function otherOsView(hardware: HardwareEstimate): ResultView {
     meter: null,
     meterLabel: '',
     specs: detectedSpecs(hardware, null, false),
-    note: 'The worker app runs on Windows 10/11 64-bit. macOS, Linux, and other systems cannot contribute today.',
+    note: 'The worker app runs on Windows 10/11 64-bit. A macOS build is in progress; Linux and other systems cannot contribute today.',
     fine: 'Nothing was uploaded. The native worker app is authoritative.',
     actions: [
-      { label: 'Notify me', href: '#invite', primary: true },
+      { label: 'Request API access', href: '#invite', primary: true },
       { label: 'How it works', href: '/how-it-works' },
     ],
   };

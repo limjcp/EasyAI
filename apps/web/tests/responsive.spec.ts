@@ -16,7 +16,7 @@ test('mobile menu traps focus and restores it with Escape', async ({ page }) => 
   const trigger = page.getByRole('button', { name: 'Open menu', exact: true });
   const dialog = page.getByRole('dialog');
   const close = dialog.getByRole('button', { name: 'Close menu', exact: true });
-  const lastLink = dialog.getByRole('link', { name: /check your pc/i });
+  const lastLink = dialog.getByRole('link', { name: /download the worker/i });
 
   await trigger.click();
   await expect(dialog).toBeVisible();

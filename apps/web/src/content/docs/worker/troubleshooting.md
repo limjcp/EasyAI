@@ -14,8 +14,8 @@ screen, then check the error code below.
 | Symptom | Check |
 | --- | --- |
 | `401 UNAUTHORIZED` | The session is expired or the worker was revoked. Enroll again with a fresh one-time token. User API keys do not authenticate worker routes. |
-| `410 PROTOCOL_INCOMPATIBLE` | The worker build is older than the control plane accepts. Update to a build from your invite. |
-| Enrollment token rejected | The token is single-use and may already have been consumed. Request a replacement through the invite channel. |
+| `410 PROTOCOL_INCOMPATIBLE` | The worker build is older than the control plane accepts. Update to the current build from the [download page](/download). |
+| Enrollment token rejected | The token is single-use and may already have been consumed. Request a new token on the [download page](/download#token). |
 
 ## Heartbeat and capacity
 
@@ -61,8 +61,8 @@ workers running `ggml-rpc-server`.
 
 ## Desktop app issues
 
-- **SmartScreen on install:** the current installer is not code-signed. Verify
-  the file came from the project, then choose **More info → Run anyway**.
+- **SmartScreen on install:** the current installer is not code-signed. Verify the SHA-256 from
+  the [download page](/download), then choose **More info → Run anyway**.
 - **Canned output only:** the Canned runner is a fixture. Install Ollama, run
   `ollama pull lfm3`, and select the Ollama runner for real inference.
 - **Worker idle with no jobs:** a fresh network with no requests is expected.

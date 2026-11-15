@@ -171,7 +171,7 @@ test('home surfaces stay degraded with zero workers', async ({ page }) => {
   await expect(page.getByText(/all systems operational/i)).toHaveCount(0);
 });
 
-test('status shows a quiet request access link and the p50 population', async ({
+test('status shows a quiet API access link and the p50 population', async ({
   page,
 }) => {
   await mockStatus(page, statusPayload());
@@ -179,7 +179,7 @@ test('status shows a quiet request access link and the p50 population', async ({
 
   const introLink = page
     .locator('.status-intro')
-    .getByRole('link', { name: 'Request access' });
+    .getByRole('link', { name: /request API access/i });
   await expect(introLink).toHaveAttribute('href', '/contribute#invite');
 
   const p50Stat = page

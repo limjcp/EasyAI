@@ -5,7 +5,7 @@ import SectionLabel from '../components/SectionLabel.astro';
 
 <BaseLayout
   title="Terms of use (draft)"
-  description="Draft terms for the EasyAI invite-only pilot: acceptable use, API limits, contributor rules, and termination."
+  description="Draft terms for the EasyAI public worker beta and invite-only API: acceptable use, API limits, contributor rules, and termination."
   canonicalPath="/terms"
   noindex
 >
@@ -15,8 +15,8 @@ import SectionLabel from '../components/SectionLabel.astro';
         <SectionLabel label="Legal" />
         <h1 id="terms-title">Terms of use</h1>
         <p class="lede">
-          The rules for using the website, the API, and the worker app during the invite-only
-          pilot.
+          The rules for using the website, the API, and the worker app during the public worker
+          beta and the invite-only API.
         </p>
         <p class="legal-meta">
           Operator: [LEGAL ENTITY NAME] · [POSTAL ADDRESS] · Effective date: [EFFECTIVE DATE]
@@ -30,7 +30,7 @@ import SectionLabel from '../components/SectionLabel.astro';
       <p class="draft-note" role="note">
         <strong>Draft for review.</strong> This page is a plain-language draft for the operator’s
         review. Placeholders in [brackets] must be replaced, and the text checked by legal counsel,
-        before launch.
+        before these terms are treated as final.
       </p>
 
       <div class="prose">
@@ -40,18 +40,21 @@ import SectionLabel from '../components/SectionLabel.astro';
           not agree, do not use the service. The service is operated by [LEGAL ENTITY NAME].
         </p>
 
-        <h2>The pilot</h2>
+        <h2>The beta</h2>
         <p>
-          EasyAI is an invite-only pilot for contributed inference. Access is reviewed manually.
-          There is no public signup, login, API-key creation, or installer download. The operator
-          may accept or decline a request, limit capacity, or end the pilot.
+          EasyAI is a public worker beta with an invite-only API. Worker contribution is open: the
+          Windows installer is publicly downloadable and unsigned, and each PC enrolls with its own
+          one-time token from the <a href="/download">download page</a>. API access is reviewed
+          manually; there is no public signup, login, or API-key creation. The operator may limit
+          capacity or end the beta. The beta control plane is deleted on 22 November 2026.
         </p>
 
         <h2>Your access</h2>
         <p>
           Keep API keys and enrollment tokens to yourself. Do not share, sell, or transfer them.
-          One key is for one account, and each worker PC enrolls separately. Tell the operator if a
-          credential is exposed so it can be revoked.
+          One key is for one account, and each worker PC enrolls separately with its own single-use
+          token that expires 30 minutes after it is issued. Tell the operator if a credential is
+          exposed so it can be revoked.
         </p>
 
         <h2>Acceptable use</h2>
@@ -85,7 +88,7 @@ import SectionLabel from '../components/SectionLabel.astro';
         <p>
           The current documented limits are 60 requests per minute per key, an estimated input up
           to 2,048 tokens, output up to 4,096 tokens per request, and the LFM3-1.7B model only. The
-          operator may change limits to protect the pilot. The docs describe the current values.
+          operator may change limits to protect the beta. The docs describe the current values.
         </p>
 
         <h2>Credits and payment</h2>
@@ -98,7 +101,7 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Availability</h2>
         <p>
-          The pilot has no service-level agreement. Capacity depends on volunteers, so requests may
+          The beta has no service-level agreement. Capacity depends on volunteers, so requests may
           fail with NO_CAPACITY. The operator may suspend the service for maintenance, abuse, or
           safety. There is no guarantee of uptime, latency, or model availability.
         </p>
@@ -114,7 +117,7 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Disclaimers</h2>
         <p>
-          Output can be wrong, incomplete, or biased. The service is provided as-is for a pilot. To
+          Output can be wrong, incomplete, or biased. The service is provided as-is for a beta. To
           the extent permitted by the law of [JURISDICTION], the operator disclaims implied
           warranties. [STATUTORY RIGHTS LANGUAGE TO BE COMPLETED BY THE OPERATOR.]
         </p>
@@ -128,7 +131,7 @@ import SectionLabel from '../components/SectionLabel.astro';
         <h2>Suspension and termination</h2>
         <p>
           The operator may suspend or revoke a key or worker, or remove access, for a breach, a
-          security risk, or to protect the pilot. You may stop using the service at any time and
+          security risk, or to protect the beta. You may stop using the service at any time and
           revoke your worker. Sections that by their nature should survive termination will
           survive.
         </p>
@@ -141,7 +144,7 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Changes and contact</h2>
         <p>
-          The operator may update these terms during the pilot and will change the effective date
+          The operator may update these terms during the beta and will change the effective date
           when it does. Questions about these terms: [GENERAL CONTACT EMAIL].
         </p>
       </div>

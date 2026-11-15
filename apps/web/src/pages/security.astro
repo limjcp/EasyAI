@@ -5,7 +5,7 @@ import SectionLabel from '../components/SectionLabel.astro';
 
 <BaseLayout
   title="Security model (draft)"
-  description="Draft summary of the EasyAI trust model, access controls, prompt exposure, worker verification, and how to report a vulnerability."
+  description="Draft summary of the EasyAI trust model for the public worker beta and invite-only API: access controls, prompt exposure, worker verification, and how to report a vulnerability."
   canonicalPath="/security"
   noindex
 >
@@ -30,13 +30,7 @@ import SectionLabel from '../components/SectionLabel.astro';
       <p class="draft-note" role="note">
         <strong>Draft for review.</strong> This page is a plain-language draft for the operator’s
         review. Placeholders in [brackets] must be replaced, and the text checked by legal and
-        security reviewers, before launch.
-      </p>
-
-      <p class="prelaunch-note">
-        <strong>Pre-launch status.</strong> The invite waitlist and public status page are not live
-        in this build. The statements below describe the invite-only launch and do not claim that
-        the site is collecting waitlist data today.
+        security reviewers, before this page is treated as final.
       </p>
 
       <div class="prose">
@@ -45,6 +39,11 @@ import SectionLabel from '../components/SectionLabel.astro';
           This is a summary of the controls in the current release, written for users and
           contributors. It is not a certification, an audit report, or a guarantee. Every service
           carries some risk, and this page does not claim that a request cannot fail or be exposed.
+        </p>
+        <p>
+          This is a public worker beta with an invite-only API. The Windows installer is publicly
+          downloadable and unsigned; API access is invite-only. The beta control plane is deleted
+          on 22 November 2026.
         </p>
 
         <h2>Trust model</h2>
@@ -68,8 +67,10 @@ import SectionLabel from '../components/SectionLabel.astro';
             session token and reject user API keys.
           </li>
           <li>
-            <strong>Invites.</strong> Access is reviewed manually. There is no public signup,
-            login, key-creation, or installer download.
+            <strong>Access.</strong> API access is reviewed manually and stays invite-only. There
+            is no public signup or API-key creation. The Windows worker installer is publicly
+            downloadable during the beta; enrollment uses a one-time token from the download page,
+            with no account or invite needed.
           </li>
           <li>
             <strong>Operator access.</strong> Administrative worker endpoints require a separate
@@ -88,8 +89,8 @@ import SectionLabel from '../components/SectionLabel.astro';
         <p>
           Model manifests are signed and verified, and model artifacts are checked against their
           SHA-256 digests before the worker loads them. Installer and update code-signing are
-          planned, not live. The current installer is not code-signed, so verify that the file came
-          from the operator before running it.
+          planned, not live. The current installer is public but not code-signed; verify the
+          SHA-256 on the <a href="/download">download page</a> before running it.
         </p>
 
         <h2>Prompts and completion data</h2>
@@ -125,15 +126,15 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Public status and data minimisation</h2>
         <p>
-          When the public status page launches, it will expose aggregate counts and timing only:
-          active and total workers, models, jobs, tokens, components, and per-model latency. It will
-          not expose worker IDs, IP addresses, regions, prompts, emails, or user IDs. Quarantined
-          workers will be excluded from public capacity. A reachable service with zero active
-          workers will be reported as degraded, never operational.
+          The public status page exposes aggregate counts and timing only: active and total
+          workers, models, jobs, tokens, components, and per-model latency. It does not expose
+          worker IDs, IP addresses, regions, prompts, emails, or user IDs. Quarantined workers are
+          excluded from public capacity. A reachable service with zero active workers is reported
+          as degraded, never operational.
         </p>
         <p>
-          This site uses no analytics or tracking cookies. When the waitlist opens, its data will
-          be limited to the fields described in the <a href="/privacy">privacy notice</a>.
+          This site uses no analytics or tracking cookies. The API request form collects only the
+          fields described in the <a href="/privacy">privacy notice</a>.
         </p>
 
         <h2>Planned, not live</h2>
@@ -162,8 +163,8 @@ import SectionLabel from '../components/SectionLabel.astro';
 
         <h2>Changes</h2>
         <p>
-          This page will change as controls are added. The effective date is
-          [EFFECTIVE DATE]. [MATERIAL-CHANGE NOTICE PROCESS TO BE COMPLETED BY THE OPERATOR.]
+          This page changes as controls are added. The effective date is [EFFECTIVE DATE].
+          [MATERIAL-CHANGE NOTICE PROCESS TO BE COMPLETED BY THE OPERATOR.]
         </p>
       </div>
     </div>
@@ -212,16 +213,6 @@ import SectionLabel from '../components/SectionLabel.astro';
     border-radius: var(--radius-card);
     background: var(--warn-bg);
     color: var(--warn-ink);
-    font-size: var(--text-sm);
-    line-height: var(--leading-sm);
-  }
-
-  .prelaunch-note {
-    margin-bottom: var(--space-8);
-    padding: var(--space-4) var(--space-5);
-    border-left: var(--rail-width) solid var(--accent);
-    background: var(--accent-soft);
-    color: var(--ink);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
   }

@@ -25,11 +25,6 @@ date, workers stop connecting and the download page can no longer issue enrollme
 
 The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not callable.
 
-macOS 11 Big Sur+ is the target for the Mac build. Apple Silicon and Intel DMGs are produced by
-GitHub Actions; they are signed and notarized when the Apple signing secrets are configured.
-The release link appears on the [download page](/download) when a build is published. There is
-no DMG to install yet.
-
 ## Download
 
 1. Open the [download page](/download).
@@ -43,6 +38,12 @@ no DMG to install yet.
 The installer is not code-signed. Windows SmartScreen may show "Windows protected your PC".
 After verifying the file came from the project and the checksum matches, choose
 **More info → Run anyway**. A signed build is planned, not available.
+
+## macOS
+
+macOS 11 Big Sur+ is the target. Apple Silicon and Intel DMGs are built by GitHub Actions on
+macOS runners. The DMG is not published yet; the [download page](/download) will link to it when
+the build is signed and notarized. No DMG is available to install today.
 
 ## Install
 

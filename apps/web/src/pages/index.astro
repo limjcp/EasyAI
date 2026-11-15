@@ -143,10 +143,10 @@ const structuredDataJson = JSON.stringify({
             Contributors set the limits; the scheduler does the rest.
           </p>
           <div class="hero__actions">
-            <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
-            <a class="button button--secondary" href="/docs">Read the API docs</a>
+            <a class="button button--primary" href="/download">Download the worker</a>
+            <a class="button button--secondary" href="/contribute#qualify">Check your PC</a>
           </div>
-          <p class="hero__note">Windows 10/11 · invite-only · LFM3 live now.</p>
+          <p class="hero__note">Windows 10/11 · worker beta open · API invite-only</p>
         </div>
 
         <div class="hero__panel">
@@ -179,11 +179,15 @@ const structuredDataJson = JSON.stringify({
           </p>
           <ul class="path-card__list">
             <li>Share GPU time when the machine is idle.</li>
-            <li>Set a VRAM budget, model-cache quota, idle-only wait, and active hours; CPU, power, thermal, and network ceilings are planned.</li>
+            <li>
+              Set a VRAM budget, model-cache quota, idle-only wait, and active hours. The app
+              enforces the enable switch, idle wait, and active hours; VRAM guides eligibility, and
+              model-cache eviction is not implemented yet.
+            </li>
             <li>Pause, stop, or uninstall at any time.</li>
           </ul>
-          <a class="button button--primary path-card__action" href="/contribute#qualify">
-            Check your PC
+          <a class="button button--primary path-card__action" href="/download">
+            Download the worker
           </a>
         </article>
 
@@ -196,7 +200,7 @@ const structuredDataJson = JSON.stringify({
           <ul class="path-card__list">
             <li>Chat completions with streaming responses.</li>
             <li>LFM3-1.7B is live; Qwen3 models are planned.</li>
-            <li>Access is invite-only while the network grows.</li>
+            <li>API access is invite-only while the network grows.</li>
           </ul>
           <a class="button button--secondary path-card__action" href="#access">
             Request API access
@@ -214,35 +218,35 @@ const structuredDataJson = JSON.stringify({
           <h2 id="how-title">Three steps to contribute.</h2>
         </div>
         <p class="lede">
-          The worker app is a Windows service with a tray UI. You keep control of the limits;
-          the scheduler handles placement.
+          The worker app runs on Windows with a tray UI. You keep control of the limits; the
+          scheduler handles placement.
         </p>
       </div>
 
       <ol class="how__grid">
         <li class="step">
           <span class="step__number">01</span>
-          <h3>Check</h3>
+          <h3>Download</h3>
           <p>
-            Run the local check. It measures your hardware and estimates a tier. Nothing is
-            uploaded until you request an invite.
+            Get the Windows app and a one-time enrollment token on the download page. The
+            installer is unsigned; verify the SHA-256 before running it.
           </p>
         </li>
         <li class="step">
           <span class="step__number">02</span>
           <h3>Install</h3>
           <p>
-            After an invite, install the worker app and confirm the model and backend it
-            should serve.
+            Install the worker app, paste the token, and confirm the model and backend it should
+            serve.
           </p>
         </li>
         <li class="step">
           <span class="step__number">03</span>
           <h3>Set limits</h3>
           <p>
-            Choose a VRAM budget, model-cache quota, idle-only wait, and active hours. Jobs
-            outside them are refused on your machine; CPU, power, thermal, and network ceilings
-            are planned.
+            The app enforces the enable switch, idle-only wait, and active hours. VRAM guides
+            eligibility; model-cache eviction and CPU, power, thermal, and network caps are not
+            implemented.
           </p>
         </li>
       </ol>
@@ -317,9 +321,9 @@ const structuredDataJson = JSON.stringify({
         <article class="trust__item">
           <h3>Limits are enforced locally.</h3>
           <p>
-            The enable switch, VRAM budget, model-cache quota, idle-only wait, and active hours
-            are checked on the worker machine. A job outside those limits is refused; CPU,
-            power, thermal, and network ceilings are planned.
+            The enable switch, idle-only wait, and active hours are checked on the worker machine.
+            VRAM guides eligibility; the model-cache quota is stored but eviction is not
+            implemented. CPU, power, thermal, and network ceilings are planned.
           </p>
         </article>
         <article class="trust__item">
@@ -352,7 +356,7 @@ const structuredDataJson = JSON.stringify({
           Send messages to a live model and stream the response. The request shape matches
           the OpenAI chat completions API; the model key is <code>lfm3</code>.
         </p>
-        <a class="button button--primary" href="#access">Request access</a>
+        <a class="button button--primary" href="#access">Request API access</a>
       </div>
 
       <div class="api-band__code">
@@ -365,14 +369,14 @@ const structuredDataJson = JSON.stringify({
     <div class="container access-band__grid">
       <div>
         <SectionLabel label="Access" />
-        <h2 id="access-title">Access is invite-only.</h2>
+        <h2 id="access-title">API access is invite-only.</h2>
         <p class="lede">
-          Tell us whether you want to call the API, contribute a PC, or both. We review
-          requests manually and email invites when capacity opens.
+          Worker contribution is open: download the Windows app and get a one-time token on the
+          download page. API access is reviewed separately and remains invite-only.
         </p>
       </div>
 
-      <WaitlistForm idPrefix="home-waitlist" />
+      <WaitlistForm idPrefix="home-waitlist" mode="api" />
     </div>
   </section>
 
