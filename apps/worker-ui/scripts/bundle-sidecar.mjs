@@ -14,16 +14,18 @@
  *
  * Pipeline: esbuild bundles `apps/worker/src/sidecar.ts` to CommonJS, then the
  * bundle becomes a SEA blob injected into a copy of `process.execPath` with
- * `postject`. One artifact is written per Tauri target-triple name (Tauri's
- * `externalBin` resolves `<name>-<target triple>.exe`); both names are the
- * same bytes so a GNU-host build (this machine) and a future MSVC build use
- * one deterministic script.
+ * `postject`. Output names match Tauri's `externalBin` target-triple lookup:
+ * Windows writes the GNU/MSVC x64 pair (same bytes); macOS writes the single
+ * triple matching the build host's arch (`aarch64-apple-darwin` or
+ * `x86_64-apple-darwin`) with no extension. macOS needs the Node signature
+ * stripped before injection, a `NODE_SEA` Mach-O segment, no code cache, and
+ * an ad-hoc signature afterwards; Tauri re-signs the bundled copy.
  *
  * Output (gitignored): apps/worker-ui/src-tauri/binaries/
  */
 
 import { execFileSync } from 'node:child_process';
-import { copyFile, link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,11 +43,53 @@ const SEA_CONFIG = path.join(BUILD_DIR, 'sea-config.json');
 const SEA_BLOB = path.join(BUILD_DIR, 'easyai-worker.blob');
 const SEA_FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 /** Tauri resolves `externalBin: ["binaries/easyai-worker"]` with this suffix. */
-const TRIPLES = ['x86_64-pc-windows-gnu', 'x86_64-pc-windows-msvc'];
+const WINDOWS_TRIPLES = ['x86_64-pc-windows-gnu', 'x86_64-pc-windows-msvc'];
+/** Tauri strips the triple when bundling: `Contents/MacOS/easyai-worker`. */
+const MACOS_TRIPLES = {
+  arm64: 'aarch64-apple-darwin',
+  x64: 'x86_64-apple-darwin',
+};
 
 function fail(message) {
   console.error(`[bundle-sidecar] ${message}`);
   process.exit(1);
+}
+
+/**
+ * A SEA executable embeds the host `node` binary, so the sidecar can only be
+ * built for the machine it runs on. Tauri's per-arch macOS builds therefore
+ * each run this script on their own runner (no universal sidecar in this
+ * slice).
+ */
+function packagingPlan() {
+  if (process.platform === 'win32') {
+    if (process.arch !== 'x64') {
+      fail(`Windows packaging supports x64 only; host is ${process.platform}/${process.arch}`);
+    }
+    return {
+      triples: WINDOWS_TRIPLES,
+      extension: '.exe',
+      macho: false,
+      useCodeCache: true,
+    };
+  }
+  if (process.platform === 'darwin') {
+    const triple = MACOS_TRIPLES[process.arch];
+    if (!triple) {
+      fail(
+        `macOS packaging supports arm64 and x64 only; host is ${process.platform}/${process.arch}`,
+      );
+    }
+    return {
+      triples: [triple],
+      extension: '',
+      macho: true,
+      useCodeCache: false,
+    };
+  }
+  fail(
+    `this script packages Windows x64 and macOS arm64/x64 only; host is ${process.platform}/${process.arch}`,
+  );
 }
 
 async function linkOrCopy(source, destination) {
@@ -88,11 +132,7 @@ function smokeTest(executable) {
 }
 
 async function main() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') {
-    fail(
-      `this slice packages Windows x64 only; host is ${process.platform}/${process.arch}`,
-    );
-  }
+  const plan = packagingPlan();
   if (!existsSync(WORKER_ENTRY)) {
     fail(`worker entry not found: ${WORKER_ENTRY}`);
   }
@@ -127,7 +167,9 @@ async function main() {
         main: BUNDLE,
         output: SEA_BLOB,
         disableExperimentalSEAWarning: true,
-        useCodeCache: true,
+        // Node's SEA code cache is not supported for Mach-O binaries in this
+        // pipeline; Windows keeps the cache for a smaller startup cost.
+        useCodeCache: plan.useCodeCache,
         useSnapshot: false,
       },
       null,
@@ -139,22 +181,41 @@ async function main() {
     cwd: BUILD_DIR,
   });
 
-  const injected = path.join(BUILD_DIR, 'easyai-worker-base.exe');
+  const injected = path.join(BUILD_DIR, `easyai-worker-base${plan.extension}`);
   await copyFile(process.execPath, injected);
-  console.log('[bundle-sidecar] injecting the blob into a node.exe copy...');
+  if (plan.macho) {
+    console.log('[bundle-sidecar] removing the copied Node signature before injection...');
+    // Official macOS Node binaries are signed; postject cannot add a segment to
+    // a signed Mach-O. Tauri re-signs the bundled sidecar with the app.
+    execFileSync('codesign', ['--remove-signature', injected], { stdio: 'inherit' });
+  }
+  console.log('[bundle-sidecar] injecting the blob into a node copy...');
   // `postject` prints "The signature seems corrupted!" on stderr: copying and
   // modifying node.exe invalidates Node's Authenticode signature. That is
   // expected for an unsigned, locally built sidecar (the installer is also
   // unsigned; Windows SmartScreen is documented in the README).
   await inject(injected, 'NODE_SEA_BLOB', await readFile(SEA_BLOB), {
     sentinelFuse: SEA_FUSE,
+    ...(plan.macho ? { machoSegmentName: 'NODE_SEA' } : {}),
   });
+  if (plan.macho) {
+    console.log('[bundle-sidecar] ad-hoc signing the injected sidecar...');
+    // Tauri replaces this ad-hoc signature when it signs the .app with the
+    // Developer ID certificate; a local `tauri build` also needs a valid
+    // signature for the smoke test to run the binary.
+    execFileSync('codesign', ['--sign', '-', '--force', injected], { stdio: 'inherit' });
+  }
 
   const outputs = [];
-  for (const triple of TRIPLES) {
-    const destination = path.join(OUT_DIR, `easyai-worker-${triple}.exe`);
+  for (const triple of plan.triples) {
+    const destination = path.join(OUT_DIR, `easyai-worker-${triple}${plan.extension}`);
     await linkOrCopy(injected, destination);
     outputs.push(destination);
+  }
+  if (plan.macho) {
+    for (const output of outputs) {
+      await chmod(output, 0o755);
+    }
   }
 
   const size = (await readFile(injected)).length;

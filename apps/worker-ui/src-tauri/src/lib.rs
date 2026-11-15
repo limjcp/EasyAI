@@ -269,7 +269,11 @@ fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError
         .parent()
         .ok_or_else(|| CoreError::new("SIDECAR_NOT_FOUND", "app exe has no directory"))?
         .to_path_buf();
+    // Tauri strips the target triple when bundling `externalBin`. macOS gets
+    // `Contents/MacOS/easyai-worker` (no extension); Windows gets
+    // `easyai-worker.exe`. Older/Windows triple-named copies remain fallbacks.
     for name in [
+        "easyai-worker",
         "easyai-worker-x86_64-pc-windows-msvc.exe",
         "easyai-worker.exe",
     ] {
