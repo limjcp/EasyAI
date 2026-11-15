@@ -54,7 +54,9 @@ export const BACKENDS: readonly BackendKind[] = [
   'subprocess',
 ];
 
-export const CONTROL_PLANE_DEFAULT = 'http://localhost:3000';
+export const CONTROL_PLANE_DEFAULT = import.meta.env.DEV
+  ? 'http://localhost:3000'
+  : 'https://easyai.easyportal.live';
 
 const BYTES_PER_GIB = 1024 ** 3;
 

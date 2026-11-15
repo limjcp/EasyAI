@@ -72,9 +72,9 @@
       >
         <h2>Enroll this computer</h2>
         <p class="hint">
-          Enrollment links this computer to your EasyAI account. Paste the
-          one-time token from the EasyAI website. The token is used once, then
-          discarded — it is never saved to disk.
+          Enrollment links this computer to the EasyAI worker network. Get a
+          one-time token from the EasyAI download page. The token is used once,
+          then discarded — it is never saved to disk.
         </p>
         <p id="enroll-existing" class="hint" hidden></p>
 
@@ -86,7 +86,7 @@
             type="password"
             autocomplete="off"
             spellcheck="false"
-            placeholder="seed-enroll-…"
+            placeholder="enr_…"
           />
 
           <label for="control-plane-url">EasyAI server address</label>
@@ -95,11 +95,11 @@
             name="control-plane-url"
             type="url"
             spellcheck="false"
-            value="http://localhost:3000"
+            value="https://easyai.easyportal.live"
           />
           <p class="hint">
-            Where your EasyAI server runs. Keep the default for a local
-            development server.
+            The public EasyAI control plane. Change this only if you run your
+            own server.
           </p>
 
           <button id="enroll-submit" type="submit" class="primary">

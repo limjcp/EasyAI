@@ -34,13 +34,13 @@ export function mountEnroll(controller: Controller): void {
     event.preventDefault();
     const token = tokenInput.value.trim();
     if (token.length === 0) {
-      result.textContent = 'Paste the enrollment token from your EasyAI account first.';
+      result.textContent = 'Paste the enrollment token from the EasyAI download page first.';
       tokenInput.focus();
       return;
     }
     if (!isValidControlPlaneUrl(urlInput.value)) {
       result.textContent =
-        'Enter the full address of your EasyAI server, for example http://localhost:3000.';
+        'Enter the full address of your EasyAI server, for example https://easyai.easyportal.live.';
       urlInput.focus();
       return;
     }
