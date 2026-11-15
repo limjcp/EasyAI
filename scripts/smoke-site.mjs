@@ -4,14 +4,16 @@
  *
  * Always checks that every required static route exists in `apps/web/dist`.
  * When `SITE_BASE_URL` is set, also checks the routes through a running
- * server (Caddy or an equivalent local static server) and verifies the
- * unauthenticated API and cache behavior.
+ * server (Caddy or an equivalent local static server), verifies the
+ * unauthenticated API and cache behavior, and proves the served installer
+ * matches its published SHA-256.
  *
  * Pass `--require-remote` to turn a missing `SITE_BASE_URL` into a failure.
  * Use that form as the post-deploy gate so the hosted installer, checksum,
  * and route checks cannot be skipped silently.
  */
 import { access, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -157,25 +159,31 @@ async function checkSecurityHeaders(base) {
   }
 }
 
-async function bodyHasBytes(response) {
-  if (!response.body) return false;
+async function hashResponseBody(response) {
+  const hash = createHash('sha256');
+  let bytes = 0;
 
-  // Content-Length is advisory (and absent on chunked responses), so read from
-  // the stream to prove the body is actually non-empty. Stop after the first
-  // chunk so the installer is not downloaded in full.
-  const reader = response.body.getReader();
-  try {
-    const { value, done } = await reader.read();
-    return !done && (value?.byteLength ?? 0) > 0;
-  } finally {
-    await reader.cancel().catch(() => {});
+  // Stream the body so a ~30 MB installer is never buffered whole.
+  if (response.body) {
+    for await (const chunk of response.body) {
+      hash.update(chunk);
+      bytes += chunk.byteLength;
+    }
   }
+
+  return { digest: hash.digest('hex'), bytes };
+}
+
+function firstSha256(body) {
+  const match = body.match(/[a-f0-9]{64}/i);
+  return match ? match[0].toLowerCase() : null;
 }
 
 async function checkDownloadArtifacts(base) {
   console.log('\nDownload artifacts:');
 
   const installerPath = '/downloads/EasyAI-Worker-Setup.exe';
+  let installerDigest = null;
   try {
     const response = await remoteRequest(base, installerPath);
     const contentType = (response.headers.get('content-type') ?? '')
@@ -185,14 +193,21 @@ async function checkDownloadArtifacts(base) {
 
     if (response.status !== 200) {
       fail(`${installerPath}: expected 200, got ${response.status}`);
-    } else if (!installerContentTypes.has(contentType)) {
-      fail(
-        `${installerPath}: expected a binary installer content type (${[...installerContentTypes].join(', ')}), got ${contentType || 'empty'}`,
-      );
-    } else if (!(await bodyHasBytes(response))) {
-      fail(`${installerPath}: installer body is empty or unreadable`);
     } else {
-      pass(`${installerPath}: 200, non-empty ${contentType}`);
+      const { digest, bytes } = await hashResponseBody(response);
+      installerDigest = digest;
+
+      if (!installerContentTypes.has(contentType)) {
+        fail(
+          `${installerPath}: expected a binary installer content type (${[...installerContentTypes].join(', ')}), got ${contentType || 'empty'}`,
+        );
+      } else if (bytes === 0) {
+        fail(`${installerPath}: installer body is empty or unreadable`);
+      } else {
+        pass(
+          `${installerPath}: 200, non-empty ${contentType}, sha256 ${digest}`,
+        );
+      }
     }
   } catch (error) {
     fail(`${installerPath}: request failed (${error.message})`);
@@ -204,11 +219,19 @@ async function checkDownloadArtifacts(base) {
     if (response.status !== 200) {
       fail(`${checksumPath}: expected 200, got ${response.status}`);
     } else {
-      const body = await response.text();
-      if (!/[a-f0-9]{64}/i.test(body)) {
+      const publishedDigest = firstSha256(await response.text());
+      if (!publishedDigest) {
         fail(`${checksumPath}: body does not contain a 64-hex SHA-256 digest`);
+      } else if (installerDigest === null) {
+        fail(
+          `${checksumPath}: cannot compare the published checksum because the installer check failed`,
+        );
+      } else if (installerDigest !== publishedDigest) {
+        fail(
+          `${checksumPath}: served installer SHA-256 ${installerDigest} does not match the published ${publishedDigest}`,
+        );
       } else {
-        pass(`${checksumPath}: 200 with a 64-hex SHA-256 digest`);
+        pass(`${checksumPath}: 200, checksum matches the served installer`);
       }
     }
   } catch (error) {

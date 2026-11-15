@@ -54,10 +54,13 @@ afterAll(async () => {
   }
 });
 
-async function issueToken() {
+async function issueToken(headers: Record<string, string> = {}) {
   const res = await app.inject({
     method: 'POST',
     url: '/v1/worker/enroll-token',
+    // Issuance requires a JSON request; the empty object is intentional.
+    headers: { 'content-type': 'application/json', ...headers },
+    payload: '{}',
   });
   if (res.statusCode === 201) {
     createdTokenHashes.add(hashWorkerEnrollToken(res.json().token));
@@ -127,6 +130,69 @@ describe('POST /v1/worker/enroll-token', () => {
     const limited = await issueToken();
     expect(limited.statusCode).toBe(429);
     expect(limited.json()).toEqual({ error: { code: 'RATE_LIMITED' } });
+  });
+
+  it('rejects non-JSON requests with 415 without spending quota', async () => {
+    const headers = { 'x-forwarded-for': '198.51.100.12' };
+
+    // Alternate missing and non-JSON content types. None may mint a token,
+    // and none may charge the victim IP's budget.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const res =
+        attempt % 2 === 0
+          ? await app.inject({
+              method: 'POST',
+              url: '/v1/worker/enroll-token',
+              headers,
+            })
+          : await app.inject({
+              method: 'POST',
+              url: '/v1/worker/enroll-token',
+              headers: { 'content-type': 'text/plain', ...headers },
+              payload: 'please issue a token',
+            });
+      expect(res.statusCode).toBe(415);
+      expect(res.json()).toEqual({
+        error: { code: 'UNSUPPORTED_MEDIA_TYPE' },
+      });
+    }
+
+    // Five rejected non-JSON attempts did not consume the three-per-hour
+    // budget: a valid JSON request from the same address still succeeds.
+    const valid = await issueToken(headers);
+    expect(valid.statusCode).toBe(201);
+  });
+
+  it('counts malformed JSON requests and 429s before issuance', async () => {
+    const headers = { 'x-forwarded-for': '198.51.100.13' };
+
+    // Malformed JSON reaches the parser only after the limiter hook spends an
+    // attempt. Three parser failures exhaust the same budget as valid calls.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/enroll-token',
+        headers: { 'content-type': 'application/json', ...headers },
+        payload: '{"token":',
+      });
+      expect(res.statusCode).toBe(400);
+    }
+
+    // The fourth JSON request is denied by the hook before body parsing.
+    const overLimit = await app.inject({
+      method: 'POST',
+      url: '/v1/worker/enroll-token',
+      headers: { 'content-type': 'application/json', ...headers },
+      payload: '{}',
+    });
+    expect(overLimit.statusCode).toBe(429);
+    expect(overLimit.json()).toEqual({ error: { code: 'RATE_LIMITED' } });
+
+    // A well-formed request from the same address is still limited: the
+    // malformed JSON attempts consumed the shared per-IP budget.
+    const stillLimited = await issueToken(headers);
+    expect(stillLimited.statusCode).toBe(429);
+    expect(stillLimited.json()).toEqual({ error: { code: 'RATE_LIMITED' } });
   });
 });
 

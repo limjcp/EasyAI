@@ -113,8 +113,8 @@ const faqs = [
           <h2 id="platforms-title">Pick your platform.</h2>
         </div>
         <p class="lede">
-          Download the Windows installer below. The macOS build is produced by CI and appears here
-          when a release is published.
+          Download the Windows installer below. CI will produce macOS DMGs; a signed link will be
+          added here when a release is published.
         </p>
       </div>
 
@@ -164,21 +164,21 @@ const faqs = [
         <article class="platform platform--mac" id="macos" aria-labelledby="mac-title">
           <div class="platform__head">
             <p class="platform__eyebrow">macOS</p>
-            <span class="platform__tag">Build in progress</span>
+            <span class="platform__tag">Not yet published</span>
           </div>
           <h3 id="mac-title">macOS 11 Big Sur+</h3>
           <p class="platform__detail">
-            Apple Silicon and Intel. The DMG is built by GitHub Actions on macOS runners.
+            Apple Silicon and Intel. The DMGs will be built by GitHub Actions on macOS runners.
           </p>
 
           <div class="platform__pending">
             <span class="platform__pending-label">Release link</span>
-            <span class="platform__pending-value">Will appear here when the build is published.</span>
+            <span class="platform__pending-value">A signed DMG link will be added when a release is published.</span>
           </div>
 
           <p class="platform__note">
-            The macOS build is signed and notarized when the Apple signing secrets are configured.
-            Until then, no DMG is published.
+            The macOS builds will be signed and notarized when the Apple signing secrets are
+            configured. Until then, no DMG is published.
           </p>
         </article>
       </div>

@@ -1,22 +1,27 @@
 # EasyAI public site deployment
 
 This directory contains the Caddy snippet and artifact-copy notes for the
-public website. It is **not** a full production deployment.
+public website. The site and API are live for the one-week public worker beta
+at `https://easyai.easyportal.live`; the control plane is deleted on
+22 November 2026. Treat this deployment as temporary and do not present it as
+long-lived support.
 
 ## Scope
 
 - The website slice owns the Astro build, the Caddy site snippet, the artifact
-  copy, and a local Caddy/static smoke test.
-- Production roadmap Slice B owns provisioning, DNS, TLS, the full Caddy
-  config, and firewall changes. If Slice B is not approved, the website stops
-  at "build + local smoke test" and production acceptance stays blocked.
-- `apps/server` is unchanged by this task. The API already exposes
-  `GET /v1/public/status`, `POST /v1/waitlist`, and `GET /health`.
+  copy, the hosted Windows installer under `/downloads`, and a local
+  Caddy/static smoke test.
+- The current deployment serves the public site, proxies `/v1` and `/health` to
+  the live API, publishes `EasyAI-Worker-Setup.exe` with its SHA-256, and
+  exposes `POST /v1/worker/enroll-token` for the `/download` page. Worker
+  contribution is public during the beta; the inference API is invite-only.
+- `/srv/easyai/web/downloads/` is server state, not build output. Exclude it
+  from every `rsync --delete` and never commit the installer binary.
 
 ## Build
 
-Build on the PC or in CI, not on the B1ms VM. The VM only serves static files
-and runs the API; it does not need Node for the site.
+Build on the PC or in CI, not on the control-plane VM. The VM only serves static
+files and runs the API; it does not need Node for the site.
 
 ```bash
 SITE_URL=https://<domain> pnpm --filter @easyai/web build
@@ -32,17 +37,44 @@ assets under `_astro/`.
 
 ```bash
 sudo mkdir -p /srv/easyai/web
-sudo rsync -a --delete apps/web/dist/ /srv/easyai/web/
+sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
 ```
 
 The trailing slash matters: `dist/` contents are copied into
-`/srv/easyai/web/`, not into a nested `dist` directory. `--delete` is safe only
-because the target directory is dedicated to the site.
+`/srv/easyai/web/`, not into a nested `dist` directory. `--exclude=/downloads`
+is required because `/srv/easyai/web/downloads` holds the hosted
+`EasyAI-Worker-Setup.exe` and its `.sha256`, which are not in `apps/web/dist/`.
+Without the exclusion, `--delete` removes the live installer and checksum.
+
+## Publish or restore the installer
+
+After a deploy or rollback, confirm `/srv/easyai/web/downloads/` still contains
+the installer and checksum. If it is empty, restore the files from the previous
+artifact or publish a fresh build:
+
+```bash
+sudo mkdir -p /srv/easyai/web/downloads
+sudo install -m 0644 EasyAI-Worker-Setup.exe \
+  /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
+sha256sum /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe \
+  | awk '{ print $1 }' \
+  | sudo tee /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe.sha256 >/dev/null
+```
+
+Build the unsigned installer as described in
+[`docs/runbooks/worker-release.md`](../docs/runbooks/worker-release.md), then
+run the post-deploy gate from the repository root:
+
+```bash
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
+
+The gate hashes the served installer bytes and fails on a checksum mismatch.
 
 ## Include the Caddy snippet
 
-`Caddyfile.site` is a standalone site block. Slice B includes it from the
-production Caddyfile and replaces `example.com` with the approved hostname:
+`Caddyfile.site` is a standalone site block. The production Caddyfile includes
+it and replaces `example.com` with the approved hostname:
 
 ```caddy
 import /etc/caddy/sites/easyai.caddy
@@ -95,10 +127,13 @@ The installer check requires a 200 with a non-empty body and accepts the common
 binary content types: `application/octet-stream`,
 `application/x-msdownload`, `application/x-msdos-program`, and
 `application/vnd.microsoft.portable-executable`. An empty or missing
-`Content-Type` still fails. `Caddyfile.site` pins `/downloads/*.exe` to
+`Content-Type` still fails. The gate also hashes the served installer bytes and
+compares the digest with the first 64-hex value in the served `.sha256`, so a
+stale checksum fails. `Caddyfile.site` pins `/downloads/*.exe` to
 `application/octet-stream` and `/downloads/*.sha256` to `text/plain` so neither
 file depends on the host's MIME database and the checksum displays instead of
 downloading.
 
 For local Caddy, keep using `SITE_BASE_URL=http://localhost:8080` without
-`--require-remote`. Production acceptance still belongs to Slice B.
+`--require-remote`. After any deploy, rollback, or installer publish, run the
+remote gate above.

@@ -51,7 +51,7 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   const mac = page.locator('#macos');
   await expect(mac.getByRole('heading', { name: 'macOS 11 Big Sur+' })).toBeVisible();
   await expect(mac).toContainText(/Apple Silicon and Intel/i);
-  await expect(mac).toContainText(/release link will appear here/i);
+  await expect(mac).toContainText(/signed DMG link will be added/i);
   await expect(mac).toContainText(/signed and notarized when the Apple signing secrets/i);
 
   await expect(page.locator('a[href*=".dmg"]')).toHaveCount(0);
@@ -129,6 +129,30 @@ for (const scenario of [
     await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 }
+
+test('token requests are JSON to keep issuance non-simple cross-site', async ({
+  page,
+}) => {
+  const captured: { contentType?: string; body?: string | null } = {};
+
+  await page.route('**/v1/worker/enroll-token', async (route) => {
+    const request = route.request();
+    captured.contentType = request.headers()['content-type'] ?? '';
+    captured.body = request.postData();
+    await route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      body: JSON.stringify({ token: TOKEN, expiresAt: EXPIRES_AT }),
+    });
+  });
+
+  await page.goto('/download#token');
+  await page.getByRole('button', { name: 'Get enrollment token' }).click();
+  await expect(page.getByLabel('Enrollment token', { exact: true })).toHaveValue(TOKEN);
+
+  expect(captured.contentType).toContain('application/json');
+  expect(captured.body).toBe('{}');
+});
 
 test('a network failure keeps the panel usable and offers a retry', async ({ page }) => {
   await page.route('**/v1/worker/enroll-token', (route) => route.abort('failed'));

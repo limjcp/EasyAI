@@ -63,9 +63,15 @@ export async function requestEnrollmentToken(
 ): Promise<EnrollTokenResult> {
   let response: Response;
   try {
+    // The endpoint requires a JSON request: the empty object is intentional
+    // and keeps the call non-simple for cross-site requests.
     response = await fetchImpl(ENROLL_TOKEN_PATH, {
       method: 'POST',
-      headers: { accept: 'application/json' },
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+      },
+      body: '{}',
     });
   } catch {
     return failure('NETWORK');

@@ -2,10 +2,13 @@
 
 Operational notes for the static EasyAI public site in `apps/web`. The site is
 built with Astro, served by Caddy from `/srv/easyai/web`, and calls the Fastify
-API on the same origin.
+API on the same origin. It is live for the one-week public worker beta at
+`https://easyai.easyportal.live`; the control plane is deleted on 22 November
+2026. The public flow is `/download`: the page links the hosted Windows
+installer, publishes its SHA-256, and issues one-time worker enrollment tokens.
+The inference API remains invite-only.
 
 Prerequisites: Node.js 22 or newer, pnpm 10.34.9, and access to the deploy host.
-The API is not deployed by this runbook; see the production roadmap for Slice B.
 
 ## Local development
 
@@ -41,12 +44,40 @@ Copy the built artifact; the trailing slash matters:
 
 ```bash
 sudo mkdir -p /srv/easyai/web
-sudo rsync -a --delete apps/web/dist/ /srv/easyai/web/
+sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
 ```
 
-`--delete` is safe only because `/srv/easyai/web` is dedicated to this site.
-Keep the previous artifact before the copy if you want a fast rollback (see
-below).
+`--exclude=/downloads` is required. `/srv/easyai/web/downloads` holds the
+hosted `EasyAI-Worker-Setup.exe` and its `.sha256`; neither is part of
+`apps/web/dist/`, so `--delete` without the exclusion removes the live
+installer and checksum. Keep the previous artifact before the copy if you want
+a fast rollback (see below).
+
+### Restore or publish the installer
+
+After a deploy or rollback, confirm `/srv/easyai/web/downloads/` still contains
+the installer and checksum. If it is empty, restore the files from the previous
+artifact or publish a fresh build:
+
+```bash
+sudo mkdir -p /srv/easyai/web/downloads
+sudo install -m 0644 EasyAI-Worker-Setup.exe \
+  /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
+sha256sum /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe \
+  | awk '{ print $1 }' \
+  | sudo tee /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe.sha256 >/dev/null
+```
+
+Build the installer as described in
+[`worker-release.md`](worker-release.md); do not commit the binary. Then run
+the remote deploy gate from the repository root:
+
+```bash
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
+
+The gate hashes the served installer bytes and fails on a checksum mismatch.
+The installer is unsigned; do not describe it as signed.
 
 ## Caddy snippet and cache headers
 
@@ -156,7 +187,7 @@ Expected statuses:
 | `GET /not-a-page` | 404 with `404.html` |
 | `POST /v1/chat/completions` without a key | 401 |
 | `GET /downloads/EasyAI-Worker-Setup.exe` | 200, non-empty body, binary content type |
-| `GET /downloads/EasyAI-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest, `text/plain` |
+| `GET /downloads/EasyAI-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest that matches the served installer, `text/plain` |
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
 
 The installer MIME check accepts `application/octet-stream`,
@@ -165,8 +196,10 @@ The installer MIME check accepts `application/octet-stream`,
 `Content-Type` fails. `deploy/Caddyfile.site` pins `/downloads/*.exe` to
 `application/octet-stream` and `/downloads/*.sha256` to `text/plain` rather
 than relying on the host MIME table, so the checksum displays in the browser
-instead of downloading. The non-empty check reads a byte from the response
-stream instead of trusting `Content-Length`, so a 200 with no body fails.
+instead of downloading. The installer check streams the response body and
+fails when it is empty; it also hashes the served bytes and compares the
+digest with the first 64-hex value in the served `.sha256`, so a stale
+checksum fails the gate.
 
 The smoke script also checks `Cache-Control: no-cache` on `/`, `/status`, and
 `/docs/quickstart`. It checks `X-Content-Type-Options`, `Referrer-Policy`, and
@@ -257,7 +290,10 @@ Keep the previous artifact before publishing:
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 sudo mv /srv/easyai/web /srv/easyai/web.$STAMP
 sudo mkdir -p /srv/easyai/web
-sudo rsync -a --delete apps/web/dist/ /srv/easyai/web/
+sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
+# The previous artifact kept /downloads; restore it into the recreated tree.
+sudo mkdir -p /srv/easyai/web/downloads
+sudo cp -a /srv/easyai/web.$STAMP/downloads/. /srv/easyai/web/downloads/
 ```
 
 To roll back, restore the previous directory:
@@ -275,7 +311,11 @@ change per build. Re-run the deploy gate after either direction:
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-## C1-first launch gate
+## C1-first launch gate (pre-launch record)
+
+These were the pre-launch conditions for the beta; they remain the acceptance
+record. The site is now live for the one-week beta, so ongoing changes use the
+deploy and rollback gate above.
 
 Publish only after all of these are true:
 
@@ -340,8 +380,10 @@ Measured on 2026-11-09 with Lighthouse 12.8.2, mobile form factor, simulated
 throttling, and Playwright's bundled Chromium. The built `dist` was served by a
 local static server that reproduces the Caddy routing and gzip compression.
 `GET /v1/public/status` was mocked with a valid 200 snapshot because the
-production API is not deployed in this environment; the mock is a measurement
-harness, not site data.
+production API was not yet deployed in that measurement environment; the mock
+was a measurement harness, not site data. The API is now live for the one-week
+public beta, so a re-run would read the real status endpoint (and can legitimately
+return `503` when the network is unavailable).
 
 ```bash
 CHROME_PATH=<chromium> npx --yes lighthouse@12 <url> \

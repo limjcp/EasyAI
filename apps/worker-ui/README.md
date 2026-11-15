@@ -49,7 +49,7 @@ bearer credentials, and private keys never reach the exported bundle).
 pnpm --filter @easyai/worker-ui bundle:sidecar
 
 # 2. Release app + per-user NSIS installer. Produces
-#    src-tauri/target/release/bundle/nsis/EasyAI-Setup.exe.
+#    src-tauri/target/release/bundle/nsis/EasyAI-Worker-Setup.exe.
 pnpm --filter @easyai/worker-ui package:app
 ```
 
@@ -60,8 +60,8 @@ exercise. `tauri.conf.json` wires it as `externalBin` and keeps the NSIS
 `currentUser` install mode (no admin). Autostart is stored as a preference now
 and is honoured by the OS-level autostart registration coming with the signed
 installer (Slice E). The build script smoke-runs the packaged executable
-(first-run credential error) and the installer is renamed to `EasyAI-Setup.exe`
-by `scripts/name-installer.mjs`.
+(first-run credential error) and the installer is renamed to
+`EasyAI-Worker-Setup.exe` by `scripts/name-installer.mjs`.
 
 Uninstall removes `%APPDATA%\EasyAI\device-key.json`, `refresh-token`, and
 `policy.json`; `src-tauri/windows/hooks.nsh` asks before deleting the model
@@ -121,7 +121,7 @@ apps/worker-ui/
     support/                       harness JSON client + process helpers
   scripts/
     bundle-sidecar.mjs             esbuild + Node SEA sidecar builder
-    name-installer.mjs             copies the NSIS artifact to EasyAI-Setup.exe
+    name-installer.mjs             copies the NSIS artifact to EasyAI-Worker-Setup.exe
   src-tauri/
     src/lib.rs                     Tauri commands + tray
     tauri.conf.json                externalBin + per-user NSIS + uninstall hook

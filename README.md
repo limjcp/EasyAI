@@ -182,8 +182,8 @@ Windows app so a volunteer can install, enroll, set limits, contribute, pause,
 and uninstall without a terminal. The Tauri shell supervises one sidecar and
 runs in the system tray.
 
-**Install.** Run `EasyAI-Setup.exe` and follow the wizard. The installer is
-per-user (`currentUser`, no administrator/UAC prompt), installs under
+**Install.** Run `EasyAI-Worker-Setup.exe` and follow the wizard. The installer
+is per-user (`currentUser`, no administrator/UAC prompt), installs under
 `%LOCALAPPDATA%\EasyAI Worker`, and does **not** register a login autostart.
 The installer is not code-signed: Windows SmartScreen may warn ("Windows
 protected your PC"); choose **More info → Run anyway** after verifying the file
@@ -258,7 +258,7 @@ dialable RPC address or a llama.cpp build pin. The UI offers the honest
 
 ```powershell
 pnpm --filter @easyai/worker-ui bundle:sidecar     # esbuild + Node SEA sidecar
-pnpm --filter @easyai/worker-ui package:app        # NSIS installer + EasyAI-Setup.exe
+pnpm --filter @easyai/worker-ui package:app        # NSIS installer + EasyAI-Worker-Setup.exe
 pnpm --filter @easyai/worker-ui test               # UI unit tests + Rust core suite
 pnpm --filter @easyai/worker-ui test:e2e:full      # sidecar bundle + packaged e2e (DB/Redis)
 ```

@@ -152,9 +152,13 @@ exported without the private key.
   copied Node signature, injects the SEA blob with a `NODE_SEA` Mach-O segment,
   disables the SEA code cache, ad-hoc signs the result, and `chmod 755`s it.
 - **Rust tests:** each macOS runner runs
-  `cargo test --workspace --manifest-path apps/worker-ui/src-tauri/Cargo.toml`
-  before the bundle build, so the macOS `HOME` data-dir path and local
-  time/idle implementations execute instead of only compiling.
+  `cargo test -p easyai-worker-core --manifest-path apps/worker-ui/src-tauri/Cargo.toml`
+  before the bundle build (the same crate as
+  `pnpm --filter @easyai/worker-ui test:core`), so the macOS `HOME` data-dir
+  path and local time/idle implementations execute instead of only compiling.
+  The workspace-wide command is not usable on a clean runner: the Tauri UI
+  crate embeds `tauri::generate_context!()` against `frontendDist: "../dist"`,
+  which is gitignored and is not built until `tauri build`.
 - **Hardened-runtime entitlements:** Tauri re-signs the `externalBin` with
   `--options runtime`. Node/V8 needs JIT, so
   `apps/worker-ui/src-tauri/entitlements.macos.plist` grants
@@ -164,9 +168,10 @@ exported without the private key.
   by `bundle.macOS.entitlements` in `tauri.macos.conf.json`. Without these the
   signed sidecar aborts at startup.
 - **Signing:** the workflow imports the Developer ID certificate into
-  `$RUNNER_TEMP/build.keychain`, makes it the default keychain, and appends it
-  to the existing user keychain search list (the list is not replaced). It
-  never touches the System keychain. It then fails unless
+  `$RUNNER_TEMP/build.keychain` as a PKCS#12 aggregate
+  (`security import ... -f pkcs12 -t agg`), makes it the default keychain, and
+  appends it to the existing user keychain search list (the list is not
+  replaced). It never touches the System keychain. It then fails unless
   `security find-identity -v -p codesigning` lists a `Developer ID Application`
   identity matching `APPLE_SIGNING_IDENTITY`. Tauri signs the `.app` with
   `APPLE_SIGNING_IDENTITY` and notarizes/staples the app when `APPLE_ID`,
@@ -207,11 +212,43 @@ exported without the private key.
 - **Command:** `pnpm --filter @easyai/worker-ui package:app` (sidecar, Tauri
   NSIS build, then `scripts/name-installer.mjs`).
 - **Output:** `apps/worker-ui/src-tauri/target/release/bundle/nsis/*.exe`,
-  including the documented `EasyAI-Setup.exe` copy.
+  including the documented `EasyAI-Worker-Setup.exe` copy.
 - **The Windows installer is unsigned.** It is not code-signed and will trigger
   Windows SmartScreen ("Unknown publisher"). Do not describe it as signed. The
   download page must keep the SmartScreen warning.
 - The Windows job has no Apple secrets and does not need a macOS runner.
+
+### Publish the Windows installer
+
+Build the installer on Windows with
+`pnpm --filter @easyai/worker-ui package:app`, then copy the produced
+`apps/worker-ui/src-tauri/target/release/bundle/nsis/EasyAI-Worker-Setup.exe`
+to the deploy host. Do **not** commit the installer binary; the hosted files
+are server state.
+
+```bash
+# Run on the deploy host. Copy the built installer there first.
+sudo mkdir -p /srv/easyai/web/downloads
+sudo install -m 0644 EasyAI-Worker-Setup.exe \
+  /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
+sha256sum /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe \
+  | awk '{ print $1 }' \
+  | sudo tee /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe.sha256 >/dev/null
+```
+
+`/srv/easyai/web/downloads/` is not part of `apps/web/dist/`, so every site
+deploy must exclude it from `rsync` (`--exclude=/downloads`; see
+[`docs/runbooks/public-site.md`](public-site.md)). After copying the installer,
+run the remote deploy gate from the repository root:
+
+```bash
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
+
+The gate streams the served installer, hashes the served bytes, and fails
+unless the digest matches the checksum in the served `.sha256`. Publish the
+installer and its checksum together and re-run the gate after every
+replacement.
 
 ## Troubleshooting
 
@@ -219,7 +256,11 @@ exported without the private key.
   repositories and pull requests do not receive repository secrets.
 - **`security import` fails** — the base64 value is usually wrapped or includes
   a trailing newline that broke the single line, or the `.p12` password is
-  wrong. Re-export and re-encode with `openssl base64 -A`.
+  wrong. Re-export and re-encode with `openssl base64 -A`. The workflow imports
+  with `-f pkcs12 -t agg`; if the error mentions an unsupported PKCS#12
+  algorithm or MAC (common with OpenSSL 3/PBES2-encrypted exports), re-export
+  the certificate with a compatible `.p12` (for example `openssl pkcs12
+  -export -legacy`) and upload that value.
 - **`no identity found` / identity check fails** — the `.p12` was exported
   without its private key, or `APPLE_SIGNING_IDENTITY` does not exactly match
   the certificate name and team ID printed by `security find-identity`. In

@@ -41,9 +41,9 @@ After verifying the file came from the project and the checksum matches, choose
 
 ## macOS
 
-macOS 11 Big Sur+ is the target. Apple Silicon and Intel DMGs are built by GitHub Actions on
-macOS runners. The DMG is not published yet; the [download page](/download) will link to it when
-the build is signed and notarized. No DMG is available to install today.
+macOS 11 Big Sur+ is the target. Apple Silicon and Intel DMGs will be built by GitHub Actions on
+macOS runners. No DMG is published or available to install today; the [download page](/download)
+will link to one when a signed and notarized release is published.
 
 ## Install
 

@@ -4,7 +4,7 @@ name: Worker Release
 #
 # macOS artifacts require a GitHub remote, an Apple Developer ID certificate,
 # and the repository secrets documented in docs/runbooks/worker-release.md.
-# Without those secrets the macOS job fails before building, by design.
+# Without those secrets the macOS job fails before tests and building, by design.
 on:
   workflow_dispatch:
   push:
@@ -96,9 +96,6 @@ jobs:
             *) echo "::error::unsupported matrix target"; exit 1 ;;
           esac
 
-      - name: Run Rust tests (macOS code paths)
-        run: cargo test --workspace --manifest-path apps/worker-ui/src-tauri/Cargo.toml
-
       - name: Check Apple signing and notarization secrets
         shell: bash
         env:
@@ -130,6 +127,14 @@ jobs:
             exit 1
           fi
 
+      - name: Run core Rust tests (macOS code paths)
+        # Only the Tauri-free core crate. The UI crate embeds
+        # `tauri::generate_context!()` with `frontendDist: "../dist"`, which is
+        # gitignored and not built until `tauri build`, so a clean runner
+        # cannot compile it here. Mirrors `pnpm --filter @easyai/worker-ui
+        # test:core`.
+        run: cargo test -p easyai-worker-core --manifest-path apps/worker-ui/src-tauri/Cargo.toml
+
       - name: Import the Developer ID certificate into a temporary keychain
         shell: bash
         env:
@@ -148,8 +153,11 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security default-keychain -s "$KEYCHAIN_PATH"
+          # Import explicitly as a PKCS#12 aggregate: modern OpenSSL 3/PBES2
+          # exports otherwise fail before signing.
           security import "$CERT_PATH" -k "$KEYCHAIN_PATH" \
-            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            -P "$APPLE_CERTIFICATE_PASSWORD" -f pkcs12 -t agg \
+            -T /usr/bin/codesign
           security set-key-partition-list \
             -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
