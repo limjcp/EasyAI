@@ -82,7 +82,10 @@ export function createIpRateLimiter({
     const bucket = buckets.get(ip);
     if (bucket === undefined) {
       // Fail closed when the map is full: refusing a new address is bounded
-      // memory cost, admitting it is unbounded under IPv6 rotation.
+      // memory cost, admitting it is unbounded under IPv6 rotation. A full map
+      // therefore denies unseen IPs until buckets expire, which converts
+      // unbounded memory into a bounded, global 429. Accepted for the
+      // single-instance beta; revisit if this limiter fronts a shared proxy.
       if (buckets.size >= maxEntries) {
         return false;
       }

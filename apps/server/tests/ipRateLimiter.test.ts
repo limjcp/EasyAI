@@ -13,7 +13,8 @@ describe('createIpRateLimiter', () => {
     expect(limiter.check('203.0.113.1', 0)).toBe(true);
     expect(limiter.check('203.0.113.1', 0)).toBe(true);
     expect(limiter.check('203.0.113.1', 0)).toBe(false);
-    // Denied attempts are request-counted only; another address is separate.
+    // Denied attempts do not consume further budget; another address is
+    // tracked separately.
     expect(limiter.check('203.0.113.2', 0)).toBe(true);
   });
 

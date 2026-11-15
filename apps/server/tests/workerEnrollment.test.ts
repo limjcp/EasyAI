@@ -226,8 +226,9 @@ describe('POST /v1/worker/register rate limit', () => {
   it('returns 429 on the 31st registration per IP within an hour', async () => {
     const headers = { 'x-forwarded-for': '198.51.100.9' };
 
-    // Invalid tokens still count: the limiter runs before body parsing and
-    // before any database work, so an attacker gains nothing by failing auth.
+    // Invalid tokens still count: the route-level `onRequest` limiter runs
+    // before body parsing and before any database work, so an attacker gains
+    // nothing by failing auth.
     for (let attempt = 0; attempt < 30; attempt += 1) {
       const res = await register(randomToken(), '1.0', headers);
       expect(res.statusCode).toBe(401);
@@ -243,6 +244,44 @@ describe('POST /v1/worker/register rate limit', () => {
       'x-forwarded-for': '198.51.100.10',
     });
     expect(other.statusCode).toBe(401);
+  });
+
+  it('counts malformed JSON bodies and 429s before the parser on the 31st', async () => {
+    const headers = {
+      'content-type': 'application/json',
+      'x-forwarded-for': '198.51.100.11',
+    };
+    const malformed = '{"devicePublicKey":';
+
+    // The JSON parser rejects each body with 400, but the limiter hook has
+    // already spent one attempt, so a malformed body cannot reset the budget.
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/worker/register',
+        headers,
+        payload: malformed,
+      });
+      expect(res.statusCode).toBe(400);
+    }
+
+    // The 31st request is denied by the hook before the body is parsed.
+    const overLimit = await app.inject({
+      method: 'POST',
+      url: '/v1/worker/register',
+      headers,
+      payload: malformed,
+    });
+    expect(overLimit.statusCode).toBe(429);
+    expect(overLimit.json()).toEqual({ error: { code: 'RATE_LIMITED' } });
+
+    // A well-formed registration from the same address is still rate limited:
+    // malformed bodies consumed the shared per-IP budget.
+    const valid = await register(randomToken(), '1.0', {
+      'x-forwarded-for': '198.51.100.11',
+    });
+    expect(valid.statusCode).toBe(429);
+    expect(valid.json()).toEqual({ error: { code: 'RATE_LIMITED' } });
   });
 });
 

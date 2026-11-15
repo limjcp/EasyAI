@@ -90,15 +90,19 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
           // The default request log records the client IP. Registration is
           // public and unauthenticated, so keep only warnings/errors here.
           logLevel: 'warn',
-        },
-        async (request, reply) => {
-          try {
-            // Coarse per-IP brake before the body is parsed: rejected requests
-            // must not consume a pool connection.
+          // `onRequest` runs before content-type negotiation and body parsing,
+          // so malformed JSON, oversized bodies, and unsupported content types
+          // still spend one attempt from the same per-IP budget. Denying here
+          // short-circuits the lifecycle (no parser, no handler, no Postgres).
+          // `request.ip` honors the app-level `trustProxy: true` setting.
+          onRequest: async (request, reply) => {
             if (!checkWorkerRegisterRateLimit(request.ip)) {
               return reply.code(429).send({ error: { code: 'RATE_LIMITED' } });
             }
-
+          },
+        },
+        async (request, reply) => {
+          try {
             const body = parse(registerSchema, request.body, reply);
             if (!body) {
               return reply;
