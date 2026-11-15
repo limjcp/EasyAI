@@ -34,6 +34,9 @@ describe('policyToEnv', () => {
     expect(env.BACKEND).toBe('ollama');
     expect(env.OLLAMA_MODEL).toBe('lfm3');
     expect(env.OLLAMA_HOST).toBe('http://127.0.0.1:11434');
+    // The policy shape has no inventory field; the configured Ollama tag is
+    // what the worker advertises, or it is never scheduled.
+    expect(env.WORKER_MODELS).toBe('lfm3');
     expect(env.WORKER_VRAM_MB).toBe('12000');
     expect(env.MODEL_CACHE_QUOTA_BYTES).toBe('42949672960');
     expect(env.CONTROL_PLANE_URL).toBe('http://localhost:3000');
@@ -83,6 +86,19 @@ describe('policyToEnv', () => {
     expect(env.BACKEND).toBe('canned');
     expect(env.OLLAMA_MODEL).toBeUndefined();
     expect(env.OLLAMA_HOST).toBeUndefined();
+    // Only the Ollama backend advertises the configured tag.
+    expect(env.WORKER_MODELS).toBeUndefined();
+  });
+
+  it('does not advertise an empty Ollama model tag', () => {
+    const env = policyToEnv(
+      { ...basePolicy, ollamaModel: '   ' },
+      'C:/data',
+      'http://localhost:3000',
+    );
+
+    expect(env.OLLAMA_MODEL).toBeUndefined();
+    expect(env.WORKER_MODELS).toBeUndefined();
   });
 
   it('points the llama.cpp backend at the app model cache', () => {
