@@ -137,7 +137,26 @@ test('an operational lfm3 worker enables chat and renders streamed chunks', asyn
   expect(bodies[0].messages).toEqual([{ role: 'user', content: 'Hello there' }]);
 });
 
-test('503 NO_CAPACITY shows the inline capacity message and no reply', async ({
+test('New chat restores the empty state and clears the transcript', async ({ page }) => {
+  await mockStatus(page, operationalStatus());
+  await mockChat(page, {
+    body: sse([chunk('Hello'), chunk(' from LFM3.'), '[DONE]']),
+  });
+
+  await startChat(page);
+  await messageBox(page).fill('Hello there');
+  await sendButton(page).click();
+  await expect(assistantMessages(page)).toContainText('Hello from LFM3.');
+
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+
+  await expect(page.getByText('No messages yet')).toBeVisible();
+  await expect(page.locator('[data-chat-message]')).toHaveCount(0);
+  await expect(messageBox(page)).toHaveValue('');
+  await expect(messageBox(page)).toBeEnabled();
+});
+
+test('503 NO_CAPACITY shows a request-specific message, not a stale capacity claim', async ({
   page,
 }) => {
   await mockStatus(page, operationalStatus());
@@ -158,11 +177,16 @@ test('503 NO_CAPACITY shows the inline capacity message and no reply', async ({
   await messageBox(page).fill('Hello?');
   await sendButton(page).click();
 
-  await expect(page.getByText(NO_CAPACITY)).toBeVisible();
+  await expect(
+    page.getByText('No worker was available for this request.'),
+  ).toBeVisible();
+  await expect(page.getByText(NO_CAPACITY)).toHaveCount(0);
   await expect(assistantMessages(page)).toHaveCount(0);
   await expect(userMessages(page)).toContainText('Hello?');
 
   await expect.poll(() => statusRequests).toBeGreaterThan(1);
+  await expect(page.getByText(/capacity available/i)).toBeVisible();
+  await expect(page.getByText(NO_CAPACITY)).toHaveCount(0);
 });
 
 test('429 shows the rate-limit message from the server', async ({ page }) => {
@@ -360,15 +384,18 @@ test('Stop aborts the stream and keeps the partial response', async ({ page }) =
   await sendButton(page).click();
 
   const assistant = assistantMessages(page);
+  const stop = page.getByRole('button', { name: 'Stop', exact: true });
+  await expect(stop).toBeFocused();
   await expect(assistant).toContainText('Partial answer');
 
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await stop.click();
 
   await expect(assistant).toHaveAttribute('data-state', 'stopped');
   await expect(assistant).toContainText('Partial answer');
   await expect(assistant).not.toContainText('should not arrive');
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+  await expect(stop).toBeHidden();
   await expect(messageBox(page)).toBeEnabled();
+  await expect(messageBox(page)).toBeFocused();
 });
 
 test('a missing key disables Send and explains what is needed', async ({ page }) => {

@@ -48,6 +48,8 @@ const MESSAGE_STATE_COPY: Partial<Record<MessageState, string>> = {
   failed: 'Failed',
 };
 
+const NO_WORKER_FOR_REQUEST = 'No worker was available for this request.';
+
 function must<T extends Element>(root: ParentNode, selector: string): T {
   const element = root.querySelector<T>(selector);
   if (!element) throw new Error(`Chat page markup is missing ${selector}`);
@@ -343,6 +345,7 @@ export function startChatPage(root: HTMLElement): () => void {
   const send = async (): Promise<void> => {
     if (streaming) return;
 
+    const sendHadFocus = document.activeElement === sendButton;
     clearError();
 
     const apiKey = keyInput.value.trim();
@@ -378,6 +381,10 @@ export function startChatPage(root: HTMLElement): () => void {
     const abort = new AbortController();
     controller = abort;
     updateComposer();
+    if (sendHadFocus) {
+      if (!stopButton.hidden) stopButton.focus();
+      else if (!input.disabled) input.focus();
+    }
     announce('Message sent. Waiting for a response.');
 
     try {
@@ -408,7 +415,7 @@ export function startChatPage(root: HTMLElement): () => void {
         } else if (response.status === 429) {
           setError(failure.message ?? 'Rate limit reached. Try again shortly.');
         } else if (response.status === 503 && failure.code === 'NO_CAPACITY') {
-          setError(CAPACITY_COPY.none);
+          setError(NO_WORKER_FOR_REQUEST);
           refreshPublicStatus();
         } else {
           setError(failure.message ?? `The request failed (${response.status}).`);
@@ -504,10 +511,15 @@ export function startChatPage(root: HTMLElement): () => void {
       }
     } finally {
       if (runGeneration === generation) {
+        const stopHadFocus = document.activeElement === stopButton;
         controller = null;
         streaming = false;
         renderMessageState(assistant);
         updateComposer();
+        if (stopHadFocus) {
+          if (!input.disabled) input.focus();
+          else log.focus();
+        }
         announceMessageState(assistant.state);
       }
     }
@@ -545,7 +557,7 @@ export function startChatPage(root: HTMLElement): () => void {
     controller = null;
     streaming = false;
     messages = [];
-    log.replaceChildren();
+    log.replaceChildren(emptyState);
     syncEmptyState();
     clearError();
     input.value = '';
