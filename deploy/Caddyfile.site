@@ -47,6 +47,14 @@ example.com {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	}
 
+	# The Windows installer is a binary. Go's MIME table and host MIME databases
+	# disagree on `.exe` (octet-stream, x-msdownload, x-msdos-program), and
+	# file_server only guesses when Content-Type is unset. `header` is ordered
+	# before file_server, so pin the type here and do not depend on the host.
+	# Cache behavior is unchanged: /downloads/* still matches the no-cache rule.
+	@downloads path /downloads/*
+	header @downloads Content-Type application/octet-stream
+
 	@hashed path /_astro/*
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
 

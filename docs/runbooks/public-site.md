@@ -88,6 +88,9 @@ example.com {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	}
 
+	@downloads path /downloads/*
+	header @downloads Content-Type application/octet-stream
+
 	@hashed path /_astro/*
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
 
@@ -121,12 +124,21 @@ pnpm --filter @easyai/web build
 node scripts/smoke-site.mjs
 ```
 
-Remote check through Caddy (or an equivalent local server that reproduces the
-snippet):
+**Deploy gate.** After every deploy or rollback of the hosted site, run:
 
 ```bash
-SITE_BASE_URL=https://<approved-domain> node scripts/smoke-site.mjs
-# local example:
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
+
+This is the deploy gate for the hosted installer and checksum as well as the
+public routes, the unauthenticated chat 401, security headers, and cache
+behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset instead of
+silently skipping the remote half; without the flag the script is local-only.
+
+For a local Caddy, or an equivalent server that reproduces the snippet, omit
+the flag:
+
+```bash
 SITE_BASE_URL=http://localhost:8080 node scripts/smoke-site.mjs
 ```
 
@@ -141,7 +153,17 @@ Expected statuses:
 | `GET /health` | 200 |
 | `GET /not-a-page` | 404 with `404.html` |
 | `POST /v1/chat/completions` without a key | 401 |
+| `GET /downloads/EasyAI-Worker-Setup.exe` | 200, non-empty body, binary content type |
+| `GET /downloads/EasyAI-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest |
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
+
+The installer MIME check accepts `application/octet-stream`,
+`application/x-msdownload`, `application/x-msdos-program`, or
+`application/vnd.microsoft.portable-executable`; an empty or missing
+`Content-Type` fails. `deploy/Caddyfile.site` pins `/downloads/*` to
+`application/octet-stream` rather than relying on the host MIME table. The
+non-empty check reads a byte from the response stream instead of trusting
+`Content-Length`, so a 200 with no body fails.
 
 The smoke script also checks `Cache-Control: no-cache` on `/`, `/status`, and
 `/docs/quickstart`. It checks `X-Content-Type-Options`, `Referrer-Policy`, and
@@ -202,8 +224,8 @@ Invite steps:
 1. Review the pending rows and confirm the audience, tier, and hardware context.
 2. Prepare the invite: the model and role the worker will serve, the limits, and
    a one-time enrollment token bound to that install.
-3. Send the unsigned Windows installer and the token from an operator mailbox.
-   Do not publish a download link or create a public key/token UI.
+3. Send the enrollment token from an operator mailbox. The unsigned Windows
+   installer is public on `/download`; do not create a public key/token UI.
 4. Update the row to `invited` after the email is sent.
 5. Confirm the worker appears as active on `/status` after enrollment.
 6. Never run `pnpm db:seed` in production; it inserts development fixtures.
@@ -228,8 +250,11 @@ sudo mv /srv/easyai/web.<stamp> /srv/easyai/web
 
 HTML is `no-cache`, so the rollback takes effect on the next request. Hashed
 assets are immutable; old HTML and new assets can coexist because asset names
-change per build. Re-run `SITE_BASE_URL=... node scripts/smoke-site.mjs` after
-either direction.
+change per build. Re-run the deploy gate after either direction:
+
+```bash
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
 
 ## C1-first launch gate
 
