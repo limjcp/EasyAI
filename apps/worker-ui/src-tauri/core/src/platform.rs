@@ -200,11 +200,18 @@ mod imp {
         fn kill(pid: c_int, signal: c_int) -> c_int;
     }
 
+    // CoreGraphics query used by macOS idle time. `kCGAnyInputEventType` is
+    // `0xFFFFFFFF`; `kCGEventSourceStateCombinedSessionState` is `0`.
+    #[cfg(target_os = "macos")]
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
+    }
+
     const SIGKILL: c_int = 9;
 
-    pub(super) fn local_moment() -> LocalMoment {
-        // No libc dependency: UTC is used off Windows (the shipped target is
-        // Windows x64; this keeps `cargo test` working on developer hosts).
+    /// UTC fallback for non-macOS Unix, and for macOS if `localtime_r` fails.
+    fn utc_moment() -> LocalMoment {
         let seconds = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_secs())
@@ -219,8 +226,70 @@ mod imp {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn local_moment() -> LocalMoment {
+        // No libc dependency off Windows: UTC is used on non-macOS Unix (the
+        // shipped targets are Windows x64 and macOS).
+        utc_moment()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn local_moment() -> LocalMoment {
+        use std::mem::MaybeUninit;
+
+        // SAFETY: a null pointer asks libc for the current time.
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut local = MaybeUninit::<libc::tm>::uninit();
+        // SAFETY: `now` is a valid time_t and `local` points to writable
+        // storage for one `struct tm`; `localtime_r` fills it on success.
+        let converted = unsafe { libc::localtime_r(&now, local.as_mut_ptr()) };
+        if converted.is_null() {
+            return utc_moment();
+        }
+        // SAFETY: `localtime_r` returned non-null, so it initialized `local`.
+        let local = unsafe { local.assume_init() };
+        let weekday = match local.tm_wday {
+            0 => 7, // C Sunday=0, ISO Sunday=7
+            1..=6 => u8::try_from(local.tm_wday).unwrap_or(1),
+            _ => 1,
+        };
+        let minute_of_day = u16::try_from(
+            local
+                .tm_hour
+                .saturating_mul(60)
+                .saturating_add(local.tm_min),
+        )
+        .unwrap_or(0);
+        LocalMoment {
+            weekday,
+            minute_of_day,
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn idle_millis() -> Option<u64> {
         None
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn idle_millis() -> Option<u64> {
+        const COMBINED_SESSION_STATE: i32 = 0;
+        const ANY_INPUT_EVENT_TYPE: u32 = 0xFFFF_FFFF;
+
+        // SAFETY: CoreGraphics has no memory preconditions for this query.
+        let seconds = unsafe {
+            CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT_TYPE)
+        };
+        if !seconds.is_finite() || seconds < 0.0 {
+            return None;
+        }
+        let millis = seconds * 1000.0;
+        if millis >= u64::MAX as f64 {
+            return None;
+        }
+        // `millis` is finite, nonnegative, and bounded above, so the cast is
+        // lossy only in the sub-millisecond fraction.
+        Some(millis as u64)
     }
 
     pub(super) fn terminate(pid: u32) -> bool {
@@ -234,5 +303,26 @@ mod imp {
     pub(super) fn fill_random(bytes: &mut [u8]) {
         let mut file = std::fs::File::open("/dev/urandom").expect("open /dev/urandom");
         file.read_exact(bytes).expect("read /dev/urandom");
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn local_moment_is_a_valid_macos_wall_clock() {
+            let now = local_moment();
+            assert!((1..=7).contains(&now.weekday));
+            assert!(now.minute_of_day < 24 * 60);
+        }
+
+        #[test]
+        fn idle_millis_is_absent_or_finite() {
+            if let Some(millis) = idle_millis() {
+                // `u64` is already nonnegative; this guards against a bogus
+                // saturated float conversion.
+                assert!(millis < u64::MAX, "idle milliseconds must be finite");
+            }
+        }
     }
 }

@@ -1,0 +1,248 @@
+# Worker release runbook (Windows + macOS)
+
+Builds the EasyAI Worker desktop app (Tauri 2 shell plus the Node SEA sidecar)
+for Windows and macOS. The workflow is `.github/workflows/worker-release.yml`.
+
+The Windows NSIS installer must be built on Windows. The macOS DMGs must be
+built on macOS. Neither artifact can be produced on the Linux VM, and this
+repository's Windows CI job does not build or sign macOS binaries.
+
+## Beta window
+
+This is a temporary public beta: the control plane VM expires on **22 November
+2026**. Release artifacts and download links are for that beta window only; do
+not present them as long-lived support. The inference API remains invite-only.
+
+## What runs where
+
+| Job | Runner | Output |
+| --- | --- | --- |
+| `windows` | `windows-latest` | Unsigned NSIS installer (`*.exe`) |
+| `macos` (`arm64`) | `macos-15` (Apple Silicon) | `aarch64` DMG, signed and notarized |
+| `macos` (`x64`) | `macos-15-intel` (Intel) | `x86_64` DMG, signed and notarized |
+| `release-windows` | `ubuntu-latest` | Windows assets on a `worker-v*` release |
+| `release-macos` | `ubuntu-latest` | macOS assets on a `worker-v*` release |
+
+`macos-13` and `macos-14` are retired and must not be used. This slice builds
+separate Intel and Apple Silicon DMGs, not a universal binary: the Node SEA
+sidecar embeds the runner's own Node binary, so a universal build would need a
+manually lipo'd sidecar that is not CI-tested.
+
+Triggers:
+
+- `workflow_dispatch` — build all platforms and keep the artifacts on the
+  workflow run. Use this before a release.
+- Push a tag matching `worker-v*` (for example `worker-v0.1.0`) — build all
+  platforms, then attach the available artifacts to the GitHub Release.
+
+The release is published by two independent jobs. `release-windows` runs when
+the Windows build succeeded, even if macOS failed. `release-macos` runs only
+when both matrix legs succeeded. A **complete** release therefore requires all
+seven Apple secrets and both macOS matrix runners; a Windows-only release is
+still produced from a tag when the macOS lane is unavailable.
+
+## Before the macOS job can run
+
+The macOS job requires all of the following. Without them it fails early with a
+clear `::error::missing repository secret ...` message.
+
+1. A GitHub repository and remote. The workflow only runs from GitHub Actions;
+   a local worktree is not enough.
+2. An Apple Developer Program membership and a **Developer ID Application**
+   certificate (not Apple Development, not Mac App Distribution). Notarization
+   is performed by Apple's notary service and needs a paid membership.
+3. The repository secrets in the table below.
+
+### Required repository secrets
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE` | The Developer ID Application `.p12`, base64-encoded onto a single line |
+| `APPLE_CERTIFICATE_PASSWORD` | Password chosen when exporting the `.p12` |
+| `APPLE_SIGNING_IDENTITY` | `Developer ID Application: Your Name (TEAMID)` |
+| `APPLE_ID` | Apple ID email used for notarization |
+| `APPLE_PASSWORD` | App-specific password for that Apple ID (not the account password) |
+| `APPLE_TEAM_ID` | Ten-character Apple Developer Team ID |
+| `KEYCHAIN_PASSWORD` | Any random password for the temporary CI keychain |
+
+The workflow passes only `${{ secrets.* }}` values. It never writes credentials
+into the repository and deletes the temporary keychain at the end of the job
+(even when the build fails).
+
+### Export the certificate
+
+1. Open **Keychain Access → My Certificates** on a Mac that already has the
+   Developer ID Application certificate.
+2. Select the certificate **and its private key**. Expand the certificate if
+   needed, select both items, right-click, choose **Export**, and confirm the
+   dialog says **Export 2 items**. Save a `.p12` with a strong password. Use
+   that password for `APPLE_CERTIFICATE_PASSWORD`. Exporting only the
+   certificate produces a `.p12` with no signing identity and the workflow's
+   identity check fails.
+3. Base64-encode the `.p12` onto one line:
+
+   ```bash
+   openssl base64 -A -in DeveloperID.p12 > DeveloperID.p12.b64
+   # or: base64 -i DeveloperID.p12 | tr -d '\n' > DeveloperID.p12.b64
+   ```
+
+4. Store the secrets (the `gh` CLI must be authenticated against the repo):
+
+   ```bash
+   gh secret set APPLE_CERTIFICATE < DeveloperID.p12.b64
+   gh secret set APPLE_CERTIFICATE_PASSWORD
+   gh secret set APPLE_SIGNING_IDENTITY --body "Developer ID Application: Your Name (TEAMID)"
+   gh secret set APPLE_ID
+   gh secret set APPLE_PASSWORD
+   gh secret set APPLE_TEAM_ID
+   gh secret set KEYCHAIN_PASSWORD
+   ```
+
+5. Remove the local `.p12` and base64 file after uploading.
+
+`APPLE_SIGNING_IDENTITY` must match one of the identities printed by the
+workflow's `security find-identity -v -p codesigning` step. The workflow fails
+immediately after keychain import unless that list contains a
+`Developer ID Application` identity and the configured
+`APPLE_SIGNING_IDENTITY` appears in it. If it does not, the `.p12` was probably
+exported without the private key.
+
+## Run a release
+
+1. Confirm `pnpm --filter @easyai/worker-ui typecheck` and the Windows build are
+   green locally or in another workflow.
+2. Run the workflow manually once:
+
+   **Actions → Worker Release → Run workflow**
+
+   The mac jobs fail fast if the Apple secrets are missing. Download the
+   artifacts from the run page or with:
+
+   ```bash
+   gh run download --name easyai-worker-windows
+   gh run download --name easyai-worker-macos-arm64
+   gh run download --name easyai-worker-macos-x64
+   ```
+
+3. For a tagged release:
+
+   ```bash
+   git tag worker-v0.1.0
+   git push origin worker-v0.1.0
+   ```
+
+   The tag runs publish Windows and macOS assets independently. A macOS
+   failure does not block the Windows installer from being attached, but a
+   complete release needs all seven Apple secrets and both matrix legs.
+   `workflow_dispatch` runs do not publish a release; they only keep artifacts.
+
+## macOS details
+
+- **Minimum macOS:** 11.0 (Big Sur). Set in
+  `apps/worker-ui/src-tauri/tauri.macos.conf.json`.
+- **App data:** `~/Library/Application Support/EasyAI` (policy, device
+  credentials, model cache, logs), resolved from `HOME` by the Rust core.
+- **Targets:** `app` and `dmg`. The DMG installs into `/Applications`; the
+  default Tauri DMG layout is used.
+- **Sidecar path inside the bundle:** `EasyAI Worker.app/Contents/MacOS/easyai-worker`.
+  Tauri strips the target triple from the `externalBin` name.
+- **Sidecar build:** `pnpm --filter @easyai/worker-ui bundle:sidecar` emits
+  `easyai-worker-aarch64-apple-darwin` or `easyai-worker-x86_64-apple-darwin`
+  into `apps/worker-ui/src-tauri/binaries/` (gitignored). The script strips the
+  copied Node signature, injects the SEA blob with a `NODE_SEA` Mach-O segment,
+  disables the SEA code cache, ad-hoc signs the result, and `chmod 755`s it.
+- **Rust tests:** each macOS runner runs
+  `cargo test --workspace --manifest-path apps/worker-ui/src-tauri/Cargo.toml`
+  before the bundle build, so the macOS `HOME` data-dir path and local
+  time/idle implementations execute instead of only compiling.
+- **Hardened-runtime entitlements:** Tauri re-signs the `externalBin` with
+  `--options runtime`. Node/V8 needs JIT, so
+  `apps/worker-ui/src-tauri/entitlements.macos.plist` grants
+  `com.apple.security.cs.allow-jit`,
+  `com.apple.security.cs.allow-unsigned-executable-memory`, and
+  `com.apple.security.cs.disable-executable-page-protection`; it is referenced
+  by `bundle.macOS.entitlements` in `tauri.macos.conf.json`. Without these the
+  signed sidecar aborts at startup.
+- **Signing:** the workflow imports the Developer ID certificate into
+  `$RUNNER_TEMP/build.keychain`, makes it the default keychain, and appends it
+  to the existing user keychain search list (the list is not replaced). It
+  never touches the System keychain. It then fails unless
+  `security find-identity -v -p codesigning` lists a `Developer ID Application`
+  identity matching `APPLE_SIGNING_IDENTITY`. Tauri signs the `.app` with
+  `APPLE_SIGNING_IDENTITY` and notarizes/staples the app when `APPLE_ID`,
+  `APPLE_PASSWORD`, and `APPLE_TEAM_ID` are present.
+- **Signed-sidecar smoke:** after signing/notarization and before artifact
+  upload, the workflow runs
+  `EasyAI Worker.app/Contents/MacOS/easyai-worker` with a temporary `HOME`, a
+  temporary `DEVICE_KEY_PATH`, and no `ENROLL_TOKEN`. It requires a nonzero
+  exit and `ENROLL_TOKEN is required for the first run` in the output. This
+  catches a JIT abort that the pre-sign sidecar smoke test cannot.
+- **DMG caveat:** Tauri signs the DMG but does **not** notarize it. The workflow
+  runs `xcrun notarytool submit <dmg> --wait`, checks the result is `Accepted`,
+  then `xcrun stapler staple` and `xcrun stapler validate`. It also checks the
+  `.app` with `codesign --verify --deep --strict` and `spctl`, and the DMG with
+  `spctl --type open --context context:primary-signature`.
+- **Local build (native arch only):**
+
+  ```bash
+  pnpm --filter @easyai/worker-ui package:app:mac
+  ```
+
+  This runs `bundle:sidecar` and `tauri build --bundles app,dmg` for the host
+  architecture. A local build is ad-hoc signed unless the `APPLE_*` variables
+  are exported, and Gatekeeper blocks unnotarized builds on other Macs. Building
+  the Intel DMG on an Apple Silicon Mac requires the `x86_64-apple-darwin`
+  target, the matching Node binary for the sidecar, and:
+
+  ```bash
+  pnpm --filter @easyai/worker-ui exec tauri build \
+    --target x86_64-apple-darwin --bundles app,dmg
+  ```
+
+  CI does this on the correct runner instead of cross-compiling.
+
+## Windows details
+
+- **Runner:** `windows-latest`. Requires Node 22 and pnpm 10.34.9.
+- **Command:** `pnpm --filter @easyai/worker-ui package:app` (sidecar, Tauri
+  NSIS build, then `scripts/name-installer.mjs`).
+- **Output:** `apps/worker-ui/src-tauri/target/release/bundle/nsis/*.exe`,
+  including the documented `EasyAI-Setup.exe` copy.
+- **The Windows installer is unsigned.** It is not code-signed and will trigger
+  Windows SmartScreen ("Unknown publisher"). Do not describe it as signed. The
+  download page must keep the SmartScreen warning.
+- The Windows job has no Apple secrets and does not need a macOS runner.
+
+## Troubleshooting
+
+- **`missing repository secret`** — add the secret listed in the error. Forked
+  repositories and pull requests do not receive repository secrets.
+- **`security import` fails** — the base64 value is usually wrapped or includes
+  a trailing newline that broke the single line, or the `.p12` password is
+  wrong. Re-export and re-encode with `openssl base64 -A`.
+- **`no identity found` / identity check fails** — the `.p12` was exported
+  without its private key, or `APPLE_SIGNING_IDENTITY` does not exactly match
+  the certificate name and team ID printed by `security find-identity`. In
+  Keychain Access, select the certificate **and private key** and export
+  **2 items**.
+- **Notarization status `Invalid`** — the workflow prints the notary log. Common
+  causes are a Development certificate instead of Developer ID Application, a
+  missing hardened runtime, or an unsigned nested binary (the sidecar).
+- **macOS says the DMG “is damaged” or “Apple cannot check it”** — this is
+  Gatekeeper rejecting an unnotarized or unstapled build, not necessarily a
+  corrupt download. Verify with
+  `spctl --assess --type open --context context:primary-signature -v <dmg>`
+  and confirm the DMG notarization/stapling step ran. If the file was only
+  signed (for example a local build without Apple credentials), it is expected
+  to be blocked on other Macs.
+- **Artifacts missing** — `workflow_dispatch` runs keep artifacts on the run
+  page; only `worker-v*` tags create a GitHub Release.
+
+## Known limits
+
+- No universal macOS binary in this slice; Apple Silicon and Intel users get
+  separate DMGs.
+- No auto-updater and no code signing for Windows.
+- The macOS pipeline was validated by YAML/config review and Windows-side
+  checks only. The DMG is produced on macOS runners; it was not built during
+  this change.

@@ -1,9 +1,11 @@
 //! App data layout (native worker app, Task 4).
 //!
-//! Everything the desktop app persists lives under `%APPDATA%/EasyAI`:
+//! Everything the desktop app persists lives under a single `EasyAI` folder:
+//! `%APPDATA%/EasyAI` on Windows and `~/Library/Application Support/EasyAI` on
+//! macOS.
 //!
 //! ```text
-//! %APPDATA%/EasyAI/
+//! <data dir>/
 //!   policy.json          contributor policy (Task 5 writes it)
 //!   device-key.json      Ed25519 keypair (written by the sidecar on enroll)
 //!   model-cache/         content-addressed GGUF cache (Task 2)
@@ -12,7 +14,8 @@
 //!
 //! `APPDATA` is read from the environment (not hard-coded to `C:/Users/...`)
 //! so tests and non-standard profiles work; `USERPROFILE` is the documented
-//! fallback.
+//! Windows fallback. macOS uses `HOME` because `APPDATA`/`USERPROFILE` are not
+//! set there.
 
 use crate::policy::{Policy, PolicyError};
 use std::env;
@@ -30,7 +33,8 @@ pub const REFRESH_TOKEN_FILE_NAME: &str = "refresh-token";
 pub const MODEL_CACHE_DIR_NAME: &str = "model-cache";
 pub const LOGS_DIR_NAME: &str = "logs";
 
-/// `%APPDATA%/EasyAI`, falling back to `%USERPROFILE%/AppData/Roaming/EasyAI`.
+/// `%APPDATA%/EasyAI` on Windows, `~/Library/Application Support/EasyAI` on
+/// macOS; the Windows fallback is `%USERPROFILE%/AppData/Roaming/EasyAI`.
 #[must_use]
 pub fn data_dir() -> PathBuf {
     data_dir_from(|name| env::var_os(name))
@@ -39,6 +43,13 @@ pub fn data_dir() -> PathBuf {
 /// Testable form of [`data_dir`] with an injected environment reader.
 #[must_use]
 pub fn data_dir_from(mut read: impl FnMut(&str) -> Option<OsString>) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = read("HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join(DATA_DIR_NAME);
+    }
     if let Some(app_data) = read("APPDATA").filter(|value| !value.is_empty()) {
         return PathBuf::from(app_data).join(DATA_DIR_NAME);
     }
@@ -254,6 +265,24 @@ mod tests {
             PathBuf::from(r"C:\Users\vol")
                 .join("AppData")
                 .join("Roaming")
+                .join("EasyAI")
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_home_maps_to_application_support() {
+        let from_home = data_dir_from(|name| match name {
+            "HOME" => Some(OsString::from("/Users/vol")),
+            // macOS must prefer HOME even if a Windows-style variable leaks in.
+            "APPDATA" => Some(OsString::from("/tmp/ignored-appdata")),
+            _ => None,
+        });
+        assert_eq!(
+            from_home,
+            PathBuf::from("/Users/vol")
+                .join("Library")
+                .join("Application Support")
                 .join("EasyAI")
         );
     }

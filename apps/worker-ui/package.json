@@ -16,6 +16,7 @@
     "test:app": "cargo build --manifest-path src-tauri/Cargo.toml",
     "bundle:sidecar": "node scripts/bundle-sidecar.mjs",
     "package:app": "pnpm run bundle:sidecar && tauri build && node scripts/name-installer.mjs",
+    "package:app:mac": "pnpm run bundle:sidecar && tauri build --bundles app,dmg",
     "build:e2e-harness": "cargo build --manifest-path src-tauri/Cargo.toml -p easyai-worker-core --example supervisor_harness",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "test:e2e:full": "pnpm run bundle:sidecar && pnpm run build:e2e-harness && pnpm run test:e2e"
