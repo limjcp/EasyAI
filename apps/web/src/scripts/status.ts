@@ -72,6 +72,12 @@ export type PublicStatusListener = (status: PublicStatus | null) => void;
 export interface PublicStatusPollingOptions {
   /** Called whenever polling pauses: hidden tab, `pagehide`, or cleanup. */
   onPause?: () => void;
+  /**
+   * Called once with a function that runs an immediate poll while the tab is
+   * visible. Surfaces use it when a fresh snapshot is needed outside the
+   * regular 30 s cadence, such as after a capacity error.
+   */
+  onRefreshReady?: (refresh: () => void) => void;
 }
 
 /**
@@ -143,6 +149,10 @@ export function startPublicStatusPolling(
     pause();
   };
 
+  options.onRefreshReady?.(() => {
+    void load();
+  });
+
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('pagehide', onPageHide);
 
@@ -199,6 +209,7 @@ interface StatusBus {
   listeners: Set<PublicStatusListener>;
   pauseCallbacks: Set<() => void>;
   stop: () => void;
+  refresh: () => void;
   lastStatus: PublicStatus | null;
   hasResult: boolean;
 }
@@ -223,6 +234,7 @@ export function subscribePublicStatus(
       listeners: new Set(),
       pauseCallbacks: new Set(),
       stop: () => {},
+      refresh: () => {},
       lastStatus: null,
       hasResult: false,
     };
@@ -237,6 +249,9 @@ export function subscribePublicStatus(
       {
         onPause: () => {
           for (const callback of Array.from(bus.pauseCallbacks)) callback();
+        },
+        onRefreshReady: (refresh) => {
+          bus.refresh = refresh;
         },
       },
     );
@@ -255,6 +270,15 @@ export function subscribePublicStatus(
       if (statusBus === bus) statusBus = null;
     }
   };
+}
+
+/**
+ * Run an immediate status check through the shared poller, if one is running
+ * and the tab is visible. Use it after a capacity failure so the capacity line
+ * and composer catch up without waiting for the next 30 s tick.
+ */
+export function refreshPublicStatus(): void {
+  statusBus?.refresh();
 }
 
 /**
