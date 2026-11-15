@@ -182,7 +182,7 @@ describe('POST /v1/chat/completions', () => {
       }
 
       const words = chunks.map((chunk) => chunk.choices[0]!.delta.content);
-      expect(words.join(' ')).toBe(
+      expect(words.join('')).toBe(
         'Hello from the mock executor Hello from the mock executor Hello from the mock executor',
       );
 

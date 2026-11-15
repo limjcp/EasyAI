@@ -344,6 +344,8 @@ async function streamCompletion(
     response.on('close', onClose);
   };
 
+  let emittedToken = false;
+
   try {
     const deps: JobDeps = {
       onSubmitted: (submitted) => {
@@ -356,13 +358,18 @@ async function streamCompletion(
           return;
         }
         try {
+          const content =
+            emittedToken && !/^\s/.test(chunk.token)
+              ? ` ${chunk.token}`
+              : chunk.token;
+          emittedToken = true;
           await writeSse(
             raw,
             formatChunk({
               id: completionId,
               created,
               model: input.model,
-              content: chunk.token,
+              content,
               index: 0,
             }),
           );

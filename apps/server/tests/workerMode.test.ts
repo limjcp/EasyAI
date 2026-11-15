@@ -558,8 +558,8 @@ describe('gateway worker-executed mode', () => {
       expect(chunks).toHaveLength(3);
       expect(chunks.map((chunk) => chunk.choices[0]?.delta.content)).toEqual([
         'streamed',
-        'from',
-        'worker',
+        ' from',
+        ' worker',
       ]);
       expect(chunks.map((chunk) => chunk.id)).toEqual([
         `chatcmpl-${jobId}`,
