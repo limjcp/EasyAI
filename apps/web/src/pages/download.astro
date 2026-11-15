@@ -1,0 +1,1067 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import EnrollTokenPanel from '../components/EnrollTokenPanel.astro';
+import SectionLabel from '../components/SectionLabel.astro';
+
+const requirements = [
+  { label: 'Operating system', value: 'Windows 10/11, 64-bit' },
+  { label: 'System RAM', value: '8 GB minimum' },
+  { label: 'Graphics', value: '4 GB VRAM or CPU' },
+  { label: 'Disk space', value: '~5 GB available (LFM3 + app)' },
+  { label: 'Network', value: 'Broadband; unmetered preferred' },
+];
+
+const limits = [
+  { label: 'Contribution on or off', state: 'Enforced' },
+  { label: 'Idle-only wait', state: 'Enforced' },
+  { label: 'Active hours', state: 'Enforced' },
+  { label: 'VRAM budget', state: 'Used for eligibility' },
+  { label: 'Model-cache quota', state: 'Stored; eviction not implemented' },
+];
+
+const faqs = [
+  {
+    question: 'Does contributing create an API key?',
+    answer:
+      'No. Worker enrollment gives the app a device session, not an API key. The inference API stays invite-only and is reviewed separately.',
+  },
+  {
+    question: 'Can I call the API after I contribute?',
+    answer:
+      'Not automatically. Contributing a PC and calling the API are separate. Request API access and an invite is sent when a slot opens.',
+  },
+  {
+    question: 'Does the worker app need to stay open?',
+    answer:
+      'Yes. The app accepts jobs only while it is running and the machine is inside its limits. Closing it removes the worker from the pool until the app starts again.',
+  },
+  {
+    question: 'Which model will my PC run?',
+    answer:
+      'LFM3-1.7B is the only live model. Qwen3 models are planned and cannot be called. The app also has a canned runner for self-tests; that output is a fixture, not inference.',
+  },
+  {
+    question: 'Do I need an account?',
+    answer:
+      'No. There is no public account or signup. Download the app, get a one-time token on this page, and enroll the machine.',
+  },
+  {
+    question: 'Why does Windows warn about the installer?',
+    answer:
+      'The Windows build is unsigned, so SmartScreen may show “Windows protected your PC”. Verify the SHA-256, then choose More info → Run anyway. A signed build is planned, not available.',
+  },
+  {
+    question: 'What happens on 22 November 2026?',
+    answer:
+      'The control plane is deleted. Workers stop connecting, and this page can no longer issue enrollment tokens. Treat this public beta as temporary.',
+  },
+];
+---
+
+<BaseLayout
+  title="Download the worker"
+  description="Download the EasyAI Worker for Windows, get a one-time enrollment token, and contribute spare GPU or CPU time. The public beta ends 22 November 2026. The API stays invite-only."
+  canonicalPath="/download"
+>
+  <section class="hero" aria-labelledby="download-title">
+    <div class="container hero__grid">
+      <div class="hero__copy">
+        <p class="eyebrow">Public beta · Windows worker</p>
+        <h1 id="download-title">Run EasyAI on your PC.</h1>
+        <p class="lede">
+          Contribute spare GPU or CPU time to the network. The inference API stays invite-only;
+          contributing a PC does not create an API key or an account.
+        </p>
+        <div class="hero__actions">
+          <a class="button button--primary" href="#windows">Get the Windows build</a>
+          <a class="button button--secondary" href="#token">Get an enrollment token</a>
+        </div>
+        <p class="hero__note">Windows 10/11 x64 · macOS in progress · no account needed</p>
+      </div>
+
+      <aside class="beta" aria-labelledby="beta-title">
+        <div class="beta__head">
+          <p class="beta__label">Beta notice</p>
+          <span class="beta__tag">One week</span>
+        </div>
+        <h2 class="beta__title" id="beta-title">
+          This control plane is deleted on 22 November 2026.
+        </h2>
+        <p class="beta__body">
+          This is a temporary public beta. After that date, workers stop connecting and this page
+          can no longer issue enrollment tokens.
+        </p>
+        <dl class="beta__facts">
+          <div>
+            <dt>Windows build</dt>
+            <dd>Unsigned — SmartScreen will warn.</dd>
+          </div>
+          <div>
+            <dt>API access</dt>
+            <dd>Invite-only. Contributing does not create a key.</dd>
+          </div>
+        </dl>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section platforms" id="platforms" aria-labelledby="platforms-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Downloads" />
+          <h2 id="platforms-title">Pick your platform.</h2>
+        </div>
+        <p class="lede">
+          Download the Windows installer below. The macOS build is produced by CI and appears here
+          when a release is published.
+        </p>
+      </div>
+
+      <div class="platforms__grid">
+        <article class="platform platform--windows" id="windows" aria-labelledby="windows-title">
+          <div class="platform__head">
+            <p class="platform__eyebrow">Windows</p>
+            <span class="platform__tag platform__tag--ready">Public beta</span>
+          </div>
+          <h3 id="windows-title">Windows 10/11 x64</h3>
+          <p class="platform__detail">
+            Per-user installer. It does not ask for administrator rights or show a UAC prompt.
+          </p>
+
+          <dl class="platform__file">
+            <div>
+              <dt>File</dt>
+              <dd>EasyAI-Worker-Setup.exe</dd>
+            </div>
+            <div>
+              <dt>Architecture</dt>
+              <dd>x64</dd>
+            </div>
+          </dl>
+
+          <div class="platform__actions">
+            <a
+              class="button button--primary platform__download"
+              href="/downloads/EasyAI-Worker-Setup.exe"
+            >
+              Download installer
+            </a>
+            <a
+              class="platform__checksum"
+              href="/downloads/EasyAI-Worker-Setup.exe.sha256"
+            >
+              SHA-256 checksum
+            </a>
+          </div>
+
+          <p class="platform__warning">
+            <strong>Unsigned build — SmartScreen will warn.</strong> Check the SHA-256 first, then
+            choose <span class="platform__warning-action">More info → Run anyway</span>.
+          </p>
+        </article>
+
+        <article class="platform platform--mac" id="macos" aria-labelledby="mac-title">
+          <div class="platform__head">
+            <p class="platform__eyebrow">macOS</p>
+            <span class="platform__tag">Build in progress</span>
+          </div>
+          <h3 id="mac-title">macOS 11 Big Sur+</h3>
+          <p class="platform__detail">
+            Apple Silicon and Intel. The DMG is built by GitHub Actions on macOS runners.
+          </p>
+
+          <div class="platform__pending">
+            <span class="platform__pending-label">Release link</span>
+            <span class="platform__pending-value">Will appear here when the build is published.</span>
+          </div>
+
+          <p class="platform__note">
+            The macOS build is signed and notarized when the Apple signing secrets are configured.
+            Until then, no DMG is published.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section join" id="join" aria-labelledby="join-title">
+    <div class="container join__grid">
+      <div class="join__copy">
+        <SectionLabel label="How to join" />
+        <h2 id="join-title">Six steps, one token.</h2>
+        <p class="lede">
+          The app must stay open while you contribute. Closing it removes the machine from the
+          pool. The token is used once and cannot be shown again.
+        </p>
+
+        <ol class="join__steps">
+          <li class="join__step">
+            <span class="join__number" aria-hidden="true">01</span>
+            <div>
+              <h3>Download the installer</h3>
+              <p>
+                Save <code>EasyAI-Worker-Setup.exe</code> and, if you want to verify it, the
+                matching <code>.sha256</code> file.
+              </p>
+            </div>
+          </li>
+          <li class="join__step">
+            <span class="join__number" aria-hidden="true">02</span>
+            <div>
+              <h3>Install the app</h3>
+              <p>
+                Run the installer. It installs under <code>%LOCALAPPDATA%\EasyAI Worker</code>. If
+                SmartScreen appears, verify the file first, then choose More info → Run anyway.
+              </p>
+            </div>
+          </li>
+          <li class="join__step">
+            <span class="join__number" aria-hidden="true">03</span>
+            <div>
+              <h3>Get an enrollment token</h3>
+              <p>
+                Use the enrollment panel on this page. The token is shown once and expires 30
+                minutes after it is issued.
+              </p>
+            </div>
+          </li>
+          <li class="join__step">
+            <span class="join__number" aria-hidden="true">04</span>
+            <div>
+              <h3>Paste it into the app</h3>
+              <p>
+                Enter the token on the app’s enroll screen and confirm the server address the app
+                shows. Do not share the token.
+              </p>
+            </div>
+          </li>
+          <li class="join__step">
+            <span class="join__number" aria-hidden="true">05</span>
+            <div>
+              <h3>Install Ollama and LFM3</h3>
+              <p>
+                Install <a href="https://ollama.com">Ollama</a>, run <code>ollama pull lfm3</code>,
+                and select the Ollama runner in the app.
+              </p>
+            </div>
+          </li>
+          <li class="join__step">
+            <span class="join__number" aria-hidden="true">06</span>
+            <div>
+              <h3>Keep the app open</h3>
+              <p>
+                The worker accepts jobs only while the app runs and the machine is inside its
+                limits. Pause any time from the app.
+              </p>
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="join__panel" id="token">
+        <EnrollTokenPanel />
+      </div>
+    </div>
+  </section>
+
+  <section class="section requirements" aria-labelledby="requirements-title">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <SectionLabel label="Requirements" />
+          <h2 id="requirements-title">What a worker PC needs.</h2>
+        </div>
+        <p class="lede">
+          Minimums are per machine. The app re-checks them before it accepts jobs.
+        </p>
+      </div>
+
+      <div class="requirements__grid">
+        <div class="requirements__table-wrap">
+          <table class="requirements__table">
+            <caption class="visually-hidden">Minimum worker PC requirements</caption>
+            <tbody>
+              {
+                requirements.map((row) => (
+                  <tr>
+                    <th scope="row">{row.label}</th>
+                    <td>{row.value}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <aside class="limits" aria-labelledby="limits-title">
+          <p class="limits__label" id="limits-title">What you can set</p>
+          <ul>
+            {
+              limits.map((limit) => (
+                <li>
+                  <span>{limit.label}</span>
+                  <span class="limits__state">{limit.state}</span>
+                </li>
+              ))
+            }
+          </ul>
+          <p class="limits__note">
+            CPU, GPU, temperature, and bandwidth ceilings are not exposed in this build. Do not
+            assume they are active.
+          </p>
+        </aside>
+      </div>
+
+      <p class="requirements__footnote">
+        macOS 11 Big Sur+ is the target for the Mac build. It is not downloadable until the CI
+        release is published.
+      </p>
+    </div>
+  </section>
+
+  <section class="section faq" aria-labelledby="faq-title">
+    <div class="container faq__grid">
+      <div>
+        <SectionLabel label="Plain answers" />
+        <h2 id="faq-title">Before you install.</h2>
+        <p class="faq__more">
+          The inference API stays invite-only.
+          <a href="/contribute#invite">Request API access</a>. Worker limits and fixes are in the
+          <a href="/docs/worker/install">worker docs</a>.
+        </p>
+      </div>
+
+      <div class="faq__list">
+        {
+          faqs.map((faq) => (
+            <details class="faq__item">
+              <summary>{faq.question}</summary>
+              <p>{faq.answer}</p>
+            </details>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  /* Hero */
+  .hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding-block: var(--space-10) var(--space-9);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .hero::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    mask-image: radial-gradient(ellipse 70% 90% at 15% 0%, #000 0%, transparent 72%);
+    pointer-events: none;
+  }
+
+  .hero__grid {
+    display: grid;
+    gap: var(--space-8);
+    align-items: start;
+  }
+
+  .hero__copy {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-5);
+    min-width: 0;
+  }
+
+  .hero__copy .eyebrow {
+    margin-bottom: 0;
+  }
+
+  .hero h1 {
+    max-width: 13ch;
+  }
+
+  .hero__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+  }
+
+  .hero__note {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  /* Beta notice */
+  .beta {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--warn-line);
+    border-left: var(--rail-width) solid var(--warn-line);
+    border-radius: var(--radius-card);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+  }
+
+  .beta__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: var(--border-width) solid currentColor;
+    border-bottom-color: color-mix(in srgb, currentColor 30%, transparent);
+  }
+
+  .beta__label {
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .beta__tag {
+    padding: 3px 8px;
+    border: var(--border-width) solid currentColor;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .beta__title {
+    font-size: clamp(1.375rem, 3.6vw, 1.75rem);
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  .beta__body {
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .beta__facts {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+  }
+
+  .beta__facts div {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: var(--border-width) solid currentColor;
+    border-top-color: color-mix(in srgb, currentColor 20%, transparent);
+  }
+
+  .beta__facts dt {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .beta__facts dd {
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  /* Shared section headers */
+  .section-head {
+    display: grid;
+    gap: var(--space-4);
+    margin-bottom: var(--space-8);
+  }
+
+  .section-head h2 {
+    max-width: 22ch;
+  }
+
+  .section-head .lede {
+    max-width: 54ch;
+  }
+
+  /* Platforms */
+  .platforms {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .platforms__grid {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .platform {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    scroll-margin-top: var(--scroll-padding);
+  }
+
+  .platform--windows {
+    border-top: var(--rail-width) solid var(--accent);
+  }
+
+  .platform--mac {
+    border-style: dashed;
+    background: var(--surface-sunken);
+  }
+
+  .platform__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .platform__eyebrow {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .platform__tag {
+    padding: 3px 8px;
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .platform__tag--ready {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .platform h3 {
+    font-size: clamp(1.5rem, 3vw, 1.875rem);
+    line-height: 1.1;
+    letter-spacing: -0.015em;
+  }
+
+  .platform__detail {
+    max-width: 46ch;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .platform__file {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-6);
+    margin: 0;
+    padding-block: var(--space-3);
+    border-block: var(--border-width) solid var(--line);
+  }
+
+  .platform__file dt {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .platform__file dd {
+    margin: 2px 0 0;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .platform__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
+    margin-top: auto;
+  }
+
+  .platform__checksum {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    text-underline-offset: 0.18em;
+  }
+
+  .platform__checksum:hover {
+    color: var(--ink);
+  }
+
+  .platform__warning {
+    padding: var(--space-3) var(--space-4);
+    border-left: var(--rail-width) solid var(--warn-line);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .platform__warning strong {
+    font-weight: 600;
+  }
+
+  .platform__warning-action {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+  }
+
+  .platform__pending {
+    display: grid;
+    gap: 2px;
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) dashed var(--line-strong);
+    border-radius: var(--radius-input);
+    background: var(--canvas);
+  }
+
+  .platform__pending-label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .platform__pending-value {
+    color: var(--ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .platform__note {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  /* How to join */
+  .join {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .join__grid {
+    display: grid;
+    gap: var(--space-7);
+    align-items: start;
+  }
+
+  .join h2 {
+    max-width: 18ch;
+    margin-top: var(--space-4);
+  }
+
+  .join .lede {
+    max-width: 54ch;
+    margin-top: var(--space-4);
+  }
+
+  .join__steps {
+    display: grid;
+    margin: var(--space-7) 0 0;
+    padding: 0;
+    border-top: var(--border-width) solid var(--line-strong);
+    list-style: none;
+  }
+
+  .join__step {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: var(--space-3);
+    padding-block: var(--space-5);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .join__number {
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: var(--tracking-label);
+  }
+
+  .join__step h3 {
+    font-size: var(--text-h4);
+    line-height: var(--leading-h4);
+    letter-spacing: -0.01em;
+  }
+
+  .join__step p {
+    max-width: 54ch;
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .join__step code {
+    padding: 0.1em 0.3em;
+    border-radius: var(--radius-tag);
+    background: var(--surface-sunken);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  .join__panel {
+    min-width: 0;
+    scroll-margin-top: var(--scroll-padding);
+  }
+
+  /* Requirements */
+  .requirements {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .requirements__grid {
+    display: grid;
+    gap: var(--space-6);
+  }
+
+  .requirements__table-wrap {
+    overflow-x: auto;
+  }
+
+  .requirements__table {
+    width: 100%;
+    max-width: 720px;
+    border-collapse: collapse;
+    text-align: left;
+  }
+
+  .requirements__table th,
+  .requirements__table td {
+    padding: var(--space-4) var(--space-3) var(--space-4) 0;
+    border-bottom: var(--border-width) solid var(--line);
+    vertical-align: top;
+  }
+
+  .requirements__table th {
+    width: 40%;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .requirements__table td {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .limits {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface-sunken);
+  }
+
+  .limits__label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .limits ul {
+    display: grid;
+    gap: var(--space-3);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .limits li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-bottom: var(--space-2);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .limits li:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .limits__state {
+    flex: none;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1.5;
+    letter-spacing: 0.03em;
+    text-align: right;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+
+  .limits__note {
+    padding-top: var(--space-3);
+    border-top: var(--border-width) solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .requirements__footnote {
+    max-width: 62ch;
+    margin-top: var(--space-6);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  /* FAQ */
+  .faq {
+    border-top: var(--border-width) solid var(--line);
+  }
+
+  .faq__grid {
+    display: grid;
+    gap: var(--space-7);
+    align-items: start;
+  }
+
+  .faq h2 {
+    max-width: 16ch;
+  }
+
+  .faq__more {
+    max-width: 40ch;
+    margin-top: var(--space-4);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .faq__list {
+    border-top: var(--border-width) solid var(--line-strong);
+  }
+
+  .faq__item {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .faq__item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: 56px;
+    padding-block: var(--space-3);
+    font-size: var(--text-body);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .faq__item summary::after {
+    content: '+';
+    flex: none;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 1.125rem;
+  }
+
+  .faq__item[open] summary::after {
+    content: '−';
+  }
+
+  .faq__item summary:hover {
+    color: var(--accent);
+  }
+
+  .faq__item p {
+    max-width: 62ch;
+    padding-bottom: var(--space-4);
+    color: var(--muted);
+    font-size: 0.9375rem;
+    line-height: 1.65;
+  }
+
+  /* Layout */
+  @media (max-width: 479px) {
+    .beta__facts div {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+
+    .limits li {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+
+    .limits__state {
+      text-align: left;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .hero__actions,
+    .hero__actions .button,
+    .platform__download {
+      width: 100%;
+    }
+
+    .platform__checksum {
+      justify-content: center;
+      width: 100%;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .hero {
+      padding-block: var(--space-12) var(--space-10);
+    }
+
+    .platforms__grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 900px) {
+    .section-head {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      align-items: end;
+      gap: var(--space-9);
+      margin-bottom: var(--space-10);
+    }
+
+    .requirements__grid {
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+      gap: var(--space-8);
+    }
+
+    .faq__grid {
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+      gap: var(--space-10);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .hero__grid {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      align-items: start;
+      gap: var(--space-10);
+    }
+
+    .join__grid {
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: var(--space-10);
+    }
+
+    .join__panel {
+      position: sticky;
+      top: calc(var(--header-height-wide) + var(--space-6));
+    }
+  }
+
+  /* Motion */
+  @media (prefers-reduced-motion: no-preference) {
+    .hero__copy > * {
+      animation: hero-enter var(--motion-hero) var(--ease-standard) both;
+    }
+
+    .hero__copy > *:nth-child(2) {
+      animation-delay: 60ms;
+    }
+
+    .hero__copy > *:nth-child(3) {
+      animation-delay: 120ms;
+    }
+
+    .hero__copy > *:nth-child(4) {
+      animation-delay: 180ms;
+    }
+
+    .hero__copy > *:nth-child(5) {
+      animation-delay: 240ms;
+    }
+
+    .beta {
+      animation: hero-enter var(--motion-hero) var(--ease-standard) 120ms both;
+    }
+  }
+
+  @keyframes hero-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+</style>

@@ -46,14 +46,21 @@ const categories: FaqCategory[] = [
         id: 'can-i-set-hours-and-limits',
         question: 'Can I set hours and limits?',
         answer:
-          'Yes. The app lets you enable or disable contribution, set idle-only minutes and active hours, declare a VRAM budget, and set a model-cache quota. The current desktop build enforces the enable switch, idle-only setting, and active hours locally. CPU, GPU, and bandwidth ceilings are in the design but are not exposed in this release.',
+          'Yes. The app lets you enable or disable contribution, set idle-only minutes and active hours, declare a VRAM budget, and set a model-cache quota. The current desktop build enforces the enable switch, idle-only setting, and active hours locally. VRAM guides eligibility; the model-cache quota is stored but eviction is not implemented. CPU, GPU, and bandwidth ceilings are in the design but are not exposed in this release.',
         links: [{ href: '/docs/worker/limits', label: 'Read about worker limits' }],
       },
       {
         id: 'can-i-use-multiple-pcs',
         question: 'Can I use multiple PCs?',
         answer:
-          'Each PC enrolls separately with its own invite and one-time enrollment token. Invites are reviewed manually, so request one for each machine you want to add.',
+          'Each PC enrolls separately with its own one-time enrollment token from the download page. Tokens are single-use and expire in 30 minutes; no invite is needed for worker contribution. Request a new token for each machine you add.',
+      },
+      {
+        id: 'do-i-need-an-invite-to-contribute',
+        question: 'Do I need an invite to contribute?',
+        answer:
+          'No. Worker contribution is open during the public beta. Download the Windows app and get a one-time enrollment token on the download page. The token is single-use and expires in 30 minutes. API access is separate and invite-only.',
+        links: [{ href: '/download', label: 'Download the worker' }],
       },
       {
         id: 'how-do-i-uninstall',
@@ -73,13 +80,13 @@ const categories: FaqCategory[] = [
         id: 'which-windows-versions',
         question: 'Which Windows versions?',
         answer:
-          'Windows 10 or Windows 11, 64-bit. The current worker build does not support macOS, Linux, phones, or tablets.',
+          'Windows 10 or Windows 11, 64-bit. A macOS build is in progress but not published; Linux, phones, and tablets are not supported.',
       },
       {
         id: 'how-much-vram-does-each-model-need',
         question: 'How much VRAM does each model need?',
         answer:
-          'Only LFM3-1.7B is live in this release. The scheduler adds a 15% margin over the model plan’s VRAM requirement, so a stage that needs 9,500 MB requires at least 10,925 MB of declared or detected VRAM. The invite names the model and role before you install.',
+          'Only LFM3-1.7B is live in this release. The scheduler adds a 15% margin over the model plan’s VRAM requirement, so a stage that needs 9,500 MB requires at least 10,925 MB of declared or detected VRAM. The download page names the model before you install.',
       },
       {
         id: 'will-it-use-my-whole-gpu',
@@ -104,14 +111,14 @@ const categories: FaqCategory[] = [
         id: 'is-there-a-no-cost-tier',
         question: 'Is there a no-cost tier?',
         answer:
-          'Access is invite-only in this release. There is no self-serve plan, no public signup, and no card form. Credits and pricing are not live. If an allocation is available for your invite, the operator will state it in the invite.',
+          'API access is invite-only in this release; worker contribution is open. There is no self-serve API plan, no public signup, and no card form. Credits and pricing are not live. If an allocation is available for your API access, the operator will state it in the reply.',
       },
       {
         id: 'how-do-i-get-a-key',
         question: 'How do I get a key?',
         answer:
-          'Request access from the contribute page. The operator reviews requests manually and emails a key when a slot opens. There is no public signup, login, or key-creation endpoint.',
-        links: [{ href: '/contribute#invite', label: 'Request access' }],
+          'Request API access from the contribute page. The operator reviews requests manually and emails a key when a slot opens. There is no public signup, login, or key-creation endpoint.',
+        links: [{ href: '/contribute#invite', label: 'Request API access' }],
       },
       {
         id: 'is-it-openai-compatible',
@@ -215,7 +222,7 @@ const categories: FaqCategory[] = [
         id: 'macos-or-linux',
         question: 'macOS or Linux?',
         answer:
-          'The worker app runs on Windows 10/11 64-bit only. macOS and Linux are not supported in this release.',
+          'The worker app runs on Windows 10/11 64-bit today. A macOS build is in progress; Linux is not supported.',
       },
       {
         id: 'will-there-be-a-mobile-app',
@@ -316,12 +323,13 @@ const faqJsonLd = {
       <aside class="faq-more" aria-labelledby="faq-more-title">
         <h2 id="faq-more-title">Still have a question?</h2>
         <p>
-          Read the docs for the API and worker details, or request access and ask the operator
-          directly.
+          Read the docs for the API and worker details, or download the worker and get a token.
+          API keys are still reviewed separately.
         </p>
         <p class="faq-more__actions">
           <a class="button button--secondary" href="/docs">Read the docs</a>
-          <a class="button button--primary" href="/contribute#invite">Request access</a>
+          <a class="button button--secondary" href="/contribute#invite">Request API access</a>
+          <a class="button button--primary" href="/download">Download the worker</a>
         </p>
       </aside>
     </div>

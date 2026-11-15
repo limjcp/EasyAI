@@ -88,6 +88,11 @@ example.com {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	}
 
+	@downloadsInstaller path /downloads/*.exe
+	header @downloadsInstaller Content-Type application/octet-stream
+	@downloadsChecksum path /downloads/*.sha256
+	header @downloadsChecksum Content-Type text/plain
+
 	@hashed path /_astro/*
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
 
@@ -121,12 +126,21 @@ pnpm --filter @easyai/web build
 node scripts/smoke-site.mjs
 ```
 
-Remote check through Caddy (or an equivalent local server that reproduces the
-snippet):
+**Deploy gate.** After every deploy or rollback of the hosted site, run:
 
 ```bash
-SITE_BASE_URL=https://<approved-domain> node scripts/smoke-site.mjs
-# local example:
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
+
+This is the deploy gate for the hosted installer and checksum as well as the
+public routes, the unauthenticated chat 401, security headers, and cache
+behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset instead of
+silently skipping the remote half; without the flag the script is local-only.
+
+For a local Caddy, or an equivalent server that reproduces the snippet, omit
+the flag:
+
+```bash
 SITE_BASE_URL=http://localhost:8080 node scripts/smoke-site.mjs
 ```
 
@@ -141,7 +155,18 @@ Expected statuses:
 | `GET /health` | 200 |
 | `GET /not-a-page` | 404 with `404.html` |
 | `POST /v1/chat/completions` without a key | 401 |
+| `GET /downloads/EasyAI-Worker-Setup.exe` | 200, non-empty body, binary content type |
+| `GET /downloads/EasyAI-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest, `text/plain` |
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
+
+The installer MIME check accepts `application/octet-stream`,
+`application/x-msdownload`, `application/x-msdos-program`, or
+`application/vnd.microsoft.portable-executable`; an empty or missing
+`Content-Type` fails. `deploy/Caddyfile.site` pins `/downloads/*.exe` to
+`application/octet-stream` and `/downloads/*.sha256` to `text/plain` rather
+than relying on the host MIME table, so the checksum displays in the browser
+instead of downloading. The non-empty check reads a byte from the response
+stream instead of trusting `Content-Length`, so a 200 with no body fails.
 
 The smoke script also checks `Cache-Control: no-cache` on `/`, `/status`, and
 `/docs/quickstart`. It checks `X-Content-Type-Options`, `Referrer-Policy`, and
@@ -195,18 +220,34 @@ SET status = 'invited'
 WHERE id = '<uuid>';
 ```
 
-Use `status = 'rejected'` when the request is declined. There is no admin UI.
+Use `status = 'rejected'` when the request is declined.
 
-Invite steps:
+Invite steps by audience. Review and replies are manual: there is no admin UI,
+no automated email provider, and no website endpoint for issuing API keys.
 
-1. Review the pending rows and confirm the audience, tier, and hardware context.
-2. Prepare the invite: the model and role the worker will serve, the limits, and
-   a one-time enrollment token bound to that install.
-3. Send the unsigned Windows installer and the token from an operator mailbox.
-   Do not publish a download link or create a public key/token UI.
-4. Update the row to `invited` after the email is sent.
-5. Confirm the worker appears as active on `/status` after enrollment.
-6. Never run `pnpm db:seed` in production; it inserts development fixtures.
+**API requests (`audience = 'api'`):**
+
+1. Review the pending row and confirm the stated use case.
+2. Issue the API key out of band and send it to the requester from an operator
+   mailbox. The website never creates or displays user API keys.
+3. Update the row to `invited` after the key is sent.
+
+**Contributor requests (`audience = 'contributor'`):**
+
+1. Review the pending row and confirm the tier and hardware context.
+2. Point the contributor to `https://easyai.easyportal.live/download`; the
+   token panel is the `#token` section of that page. They self-issue their own
+   one-time enrollment token there. The raw token is shown once and never
+   stored, so do not create, email, or ask for an enrollment token.
+3. Update the row to `invited` after the reply is sent.
+4. Confirm the worker appears as active on `/status` after enrollment.
+5. Do not create a public API-key UI; the worker enrollment token UI is public
+   at `/download#token`.
+
+Rows with `audience = 'both'` get both treatments in one reply: the API key
+from the operator and the public download plus token-panel link.
+
+Never run `pnpm db:seed` in production; it inserts development fixtures.
 
 ## Rollback
 
@@ -228,8 +269,11 @@ sudo mv /srv/easyai/web.<stamp> /srv/easyai/web
 
 HTML is `no-cache`, so the rollback takes effect on the next request. Hashed
 assets are immutable; old HTML and new assets can coexist because asset names
-change per build. Re-run `SITE_BASE_URL=... node scripts/smoke-site.mjs` after
-either direction.
+change per build. Re-run the deploy gate after either direction:
+
+```bash
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
 
 ## C1-first launch gate
 

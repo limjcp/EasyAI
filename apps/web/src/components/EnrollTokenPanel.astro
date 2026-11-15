@@ -1,0 +1,267 @@
+---
+---
+
+<section class="enroll" aria-labelledby="enroll-title">
+  <div class="enroll__head">
+    <p class="enroll__eyebrow">Enrollment</p>
+    <span class="enroll__tag">One use</span>
+  </div>
+
+  <h3 class="enroll__title" id="enroll-title">Get an enrollment token</h3>
+  <p class="enroll__lede">
+    Request a token here, then paste it into the worker app. It works for one install and
+    expires 30 minutes after it is issued.
+  </p>
+
+  <div class="enroll__body" data-enroll-panel>
+    <p class="visually-hidden" role="status" aria-live="polite" data-enroll-status></p>
+
+    <p class="enroll__error" role="alert" tabindex="-1" data-enroll-error hidden></p>
+
+    <button class="button button--primary enroll__request" type="button" data-enroll-request>
+      Get enrollment token
+    </button>
+
+    <div class="enroll__result" data-enroll-result hidden>
+      <label class="enroll__label" for="enroll-token">Enrollment token</label>
+      <div class="enroll__field">
+        <input
+          class="enroll__token"
+          id="enroll-token"
+          data-enroll-token
+          type="text"
+          readonly
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-describedby="enroll-expiry enroll-privacy"
+        />
+        <button
+          class="enroll__copy"
+          type="button"
+          data-enroll-copy
+          aria-label="Copy enrollment token"
+        >
+          Copy
+        </button>
+      </div>
+      <p class="enroll__expiry" id="enroll-expiry">
+        Expires <time data-enroll-expiry></time>
+      </p>
+    </div>
+
+    <p class="enroll__privacy" id="enroll-privacy">
+      Shown once. Do not share it. The token is not saved in your browser; reloading this page
+      clears it.
+    </p>
+    <p class="enroll__limit">Requests are limited to 3 per hour from one IP address.</p>
+  </div>
+</section>
+
+<script>
+  import { initEnrollPanel } from '../scripts/download';
+
+  initEnrollPanel();
+</script>
+
+<style>
+  .enroll {
+    position: relative;
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--line);
+    border-top: 3px solid var(--accent);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    box-shadow: 0 1px 0 var(--line);
+  }
+
+  .enroll__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .enroll__eyebrow {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .enroll__tag {
+    padding: 3px 8px;
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .enroll__title {
+    font-size: clamp(1.5rem, 4vw, 1.875rem);
+    line-height: 1.12;
+    letter-spacing: -0.015em;
+  }
+
+  .enroll__lede {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    text-wrap: pretty;
+  }
+
+  .enroll__body {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .enroll__error {
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) solid var(--danger);
+    border-radius: var(--radius-input);
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .enroll__error:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .enroll__request {
+    width: 100%;
+    margin-top: var(--space-1);
+  }
+
+  .enroll__request[disabled] {
+    cursor: progress;
+    opacity: 0.75;
+  }
+
+  .enroll__result {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-left: var(--rail-width) solid var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .enroll__label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .enroll__field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2);
+  }
+
+  .enroll__token {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-input);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+  }
+
+  .enroll__token:focus-visible {
+    border-color: var(--focus);
+  }
+
+  .enroll__copy {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: var(--space-4);
+    border: var(--border-width) solid var(--line-strong);
+    border-radius: var(--radius-input);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    transition:
+      background-color var(--motion-fast) var(--ease-standard),
+      border-color var(--motion-fast) var(--ease-standard),
+      color var(--motion-fast) var(--ease-standard);
+  }
+
+  .enroll__copy:hover {
+    border-color: var(--ink);
+  }
+
+  .enroll__copy[data-state='copied'] {
+    border-color: var(--accent);
+    background: var(--surface);
+    color: var(--accent);
+  }
+
+  .enroll__expiry {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.5;
+    letter-spacing: 0.01em;
+  }
+
+  .enroll__expiry time {
+    color: var(--ink);
+  }
+
+  .enroll__privacy {
+    padding-top: var(--space-3);
+    border-top: var(--border-width) solid var(--line);
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .enroll__limit {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 1.5;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  @media (max-width: 479px) {
+    .enroll {
+      padding: var(--space-5);
+    }
+
+    .enroll__field {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .enroll__copy {
+      width: 100%;
+    }
+  }
+</style>

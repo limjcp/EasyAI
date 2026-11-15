@@ -78,7 +78,27 @@ Caddy instance (or any server that reproduces the snippet):
 SITE_BASE_URL=http://localhost:8080 node scripts/smoke-site.mjs
 ```
 
-That checks `/`, `/docs/quickstart`, `/v1/public/status`, `/health`,
-`/not-a-page`, the unauthenticated chat 401, and an immutable `_astro/` asset.
-Use the local smoke only until Slice B is approved; do not describe the site as
-production-deployed from this task.
+**Post-deploy gate.** Run this after every deploy or rollback of the hosted
+site:
+
+```bash
+SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+```
+
+This is the deploy gate for the hosted installer and checksum as well as the
+public routes, the unauthenticated chat 401, security headers, and cache
+behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset, so a deploy
+cannot pass on the local artifact check alone; without the flag the script is
+local-only.
+
+The installer check requires a 200 with a non-empty body and accepts the common
+binary content types: `application/octet-stream`,
+`application/x-msdownload`, `application/x-msdos-program`, and
+`application/vnd.microsoft.portable-executable`. An empty or missing
+`Content-Type` still fails. `Caddyfile.site` pins `/downloads/*.exe` to
+`application/octet-stream` and `/downloads/*.sha256` to `text/plain` so neither
+file depends on the host's MIME database and the checksum displays instead of
+downloading.
+
+For local Caddy, keep using `SITE_BASE_URL=http://localhost:8080` without
+`--require-remote`. Production acceptance still belongs to Slice B.

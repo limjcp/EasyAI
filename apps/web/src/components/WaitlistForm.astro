@@ -2,9 +2,11 @@
 export interface Props {
   idPrefix?: string;
   class?: string;
+  mode?: 'api' | 'both';
 }
 
-const { idPrefix = 'waitlist', class: className } = Astro.props;
+const { idPrefix = 'waitlist', class: className, mode = 'both' } = Astro.props;
+const apiOnly = mode === 'api';
 const emailId = `${idPrefix}-email`;
 const audienceId = `${idPrefix}-audience`;
 const noteId = `${idPrefix}-note`;
@@ -19,15 +21,29 @@ const consentErrorId = `${idPrefix}-consent-error`;
   <form
     class="waitlist__form"
     data-waitlist-form
+    data-waitlist-mode={mode}
     novalidate
     aria-labelledby={`${idPrefix}-title`}
   >
     <div class="waitlist__head">
-      <p class="waitlist__eyebrow">Waitlist</p>
-      <h3 class="waitlist__title" id={`${idPrefix}-title`}>Request an invite</h3>
+      <p class="waitlist__eyebrow">{apiOnly ? 'API access' : 'Waitlist'}</p>
+      <h3 class="waitlist__title" id={`${idPrefix}-title`}>
+        {apiOnly ? 'Request API access' : 'Request an invite'}
+      </h3>
       <p class="waitlist__lede">
-        Tell us whether you want to call the API, contribute a PC, or both. We review requests
-        manually.
+        {
+          apiOnly ? (
+            <>
+              API access is invite-only. Worker contribution is open; download the app on the{' '}
+              <a href="/download">download page</a>. Tell us what you plan to build.
+            </>
+          ) : (
+            <>
+              Tell us whether you want to call the API, contribute a PC, or both. We review
+              requests manually.
+            </>
+          )
+        }
       </p>
     </div>
 
@@ -53,21 +69,27 @@ const consentErrorId = `${idPrefix}-consent-error`;
       <p class="waitlist__error" id={emailErrorId} data-error-for="email" hidden></p>
     </div>
 
-    <div class="waitlist__field">
-      <label for={audienceId}>I want API access, contributing, or both</label>
-      <select
-        id={audienceId}
-        name="audience"
-        required
-        aria-describedby={audienceErrorId}
-      >
-        <option value="" selected disabled>Choose one</option>
-        <option value="api">API access</option>
-        <option value="contributor">Contributing a PC</option>
-        <option value="both">Both</option>
-      </select>
-      <p class="waitlist__error" id={audienceErrorId} data-error-for="audience" hidden></p>
-    </div>
+    {
+      apiOnly ? (
+        <input type="hidden" name="audience" value="api" />
+      ) : (
+        <div class="waitlist__field">
+          <label for={audienceId}>I want API access, contributing, or both</label>
+          <select
+            id={audienceId}
+            name="audience"
+            required
+            aria-describedby={audienceErrorId}
+          >
+            <option value="" selected disabled>Choose one</option>
+            <option value="api">API access</option>
+            <option value="contributor">Contributing a PC</option>
+            <option value="both">Both</option>
+          </select>
+          <p class="waitlist__error" id={audienceErrorId} data-error-for="audience" hidden></p>
+        </div>
+      )
+    }
 
     <div class="waitlist__field">
       <label for={noteId}>
@@ -94,25 +116,31 @@ const consentErrorId = `${idPrefix}-consent-error`;
         type="checkbox"
         aria-describedby={consentErrorId}
       />
-      <label for={consentId}>Email me about EasyAI invites and launch updates.</label>
+      <label for={consentId}>
+        {apiOnly
+          ? 'Email me about API access and launch updates.'
+          : 'Email me about EasyAI invites and launch updates.'}
+      </label>
       <p class="waitlist__error" id={consentErrorId} data-error-for="consent" hidden></p>
     </div>
 
     <p class="waitlist__privacy">
-      We use this address only to reply about access. Read the
+      We use this address only to reply about {apiOnly ? 'API access' : 'access'}. Read the
       <a href="/privacy">privacy notice</a>.
     </p>
 
     <button class="button button--primary waitlist__submit" type="submit" data-waitlist-submit>
-      Request an invite
+      {apiOnly ? 'Request API access' : 'Request an invite'}
     </button>
   </form>
 
   <div class="waitlist__success" data-waitlist-success role="status" hidden>
     <p class="waitlist__success-title" data-waitlist-success-title tabindex="-1">
-      You’re on the list.
+      {apiOnly ? 'API access request received.' : 'You’re on the list.'}
     </p>
-    <p class="waitlist__success-detail">We’ll email you when access opens.</p>
+    <p class="waitlist__success-detail">
+      {apiOnly ? 'We’ll email you if a slot opens.' : 'We’ll email you when access opens.'}
+    </p>
   </div>
 </section>
 

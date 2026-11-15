@@ -21,13 +21,19 @@ const GENERIC_ERROR = 'Something went wrong. Try again.';
 const ERROR_MESSAGES: Record<string, string> = {
   INVALID_EMAIL: 'Enter a valid email address.',
   INVALID_REQUEST: 'Check the form fields and try again.',
-  CONSENT_REQUIRED: 'Please agree to be contacted about an invite.',
+  CONSENT_REQUIRED: 'Please agree to be contacted about your request.',
   RATE_LIMITED: 'Too many requests. Try again in a few minutes.',
   WAITLIST_UNAVAILABLE: 'The waitlist is temporarily unavailable. Try again later.',
   NETWORK: 'Could not reach the server. Check your connection and try again.',
 };
 
 const AUDIENCES: readonly WaitlistAudience[] = ['api', 'contributor', 'both'];
+
+type WaitlistMode = 'api' | 'both';
+
+function formMode(form: HTMLFormElement): WaitlistMode {
+  return form.dataset.waitlistMode === 'api' ? 'api' : 'both';
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -39,7 +45,7 @@ function errorCodeFrom(body: unknown): string | null {
 }
 
 /**
- * Submit an invite request to `POST /v1/waitlist`.
+ * Submit an access request to `POST /v1/waitlist`.
  *
  * Network and contract failures become readable codes so the caller can show
  * an inline message. Success is only reported when the server returns
@@ -150,14 +156,26 @@ function validate(form: HTMLFormElement): HTMLElement | null {
   const audience = field(form, 'audience') as HTMLSelectElement | null;
   if (audience) {
     if (!AUDIENCES.includes(audience.value as WaitlistAudience)) {
-      setFieldError(form, 'audience', 'Choose API access, a contributor invite, or both.');
+      setFieldError(
+        form,
+        'audience',
+        formMode(form) === 'api'
+          ? 'Choose API access.'
+          : 'Choose API access, a contributor invite, or both.',
+      );
       firstInvalid.push(audience);
     }
   }
 
   const consent = field(form, 'consent') as HTMLInputElement | null;
   if (consent && !consent.checked) {
-    setFieldError(form, 'consent', 'Please agree to be contacted about an invite.');
+    setFieldError(
+      form,
+      'consent',
+      formMode(form) === 'api'
+        ? 'Please agree to be contacted about API access.'
+        : 'Please agree to be contacted about an invite.',
+    );
     firstInvalid.push(consent);
   }
 
@@ -172,14 +190,17 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
   }
 
   const submit = form.querySelector<HTMLButtonElement>('[data-waitlist-submit]');
-  const submitLabel = submit?.textContent ?? 'Request an invite';
+  const mode = formMode(form);
+  const submitLabel =
+    submit?.textContent ??
+    (mode === 'api' ? 'Request API access' : 'Request an invite');
   const note = field(form, 'note') as HTMLTextAreaElement | null;
   const website = field(form, 'website') as HTMLInputElement | null;
   const audience = field(form, 'audience') as HTMLSelectElement | null;
 
   const payload: WaitlistPayload = {
     email: (field(form, 'email') as HTMLInputElement).value.trim(),
-    audience: (audience?.value ?? 'api') as WaitlistAudience,
+    audience: (mode === 'api' ? 'api' : (audience?.value ?? 'api')) as WaitlistAudience,
     source: window.location.pathname,
     consent: (field(form, 'consent') as HTMLInputElement).checked,
     website: website?.value ?? '',

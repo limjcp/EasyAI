@@ -6,6 +6,10 @@
  * When `SITE_BASE_URL` is set, also checks the routes through a running
  * server (Caddy or an equivalent local static server) and verifies the
  * unauthenticated API and cache behavior.
+ *
+ * Pass `--require-remote` to turn a missing `SITE_BASE_URL` into a failure.
+ * Use that form as the post-deploy gate so the hosted installer, checksum,
+ * and route checks cannot be skipped silently.
  */
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,6 +23,7 @@ const requiredFiles = [
   'how-it-works/index.html',
   'models/index.html',
   'contribute/index.html',
+  'download/index.html',
   'faq/index.html',
   'status/index.html',
   'docs/quickstart/index.html',
@@ -27,6 +32,24 @@ const requiredFiles = [
   'security/index.html',
   '404.html',
 ];
+
+// Caddy, Go's MIME table, and the host OS disagree on `.exe`; all of these are
+// valid ways to label a Windows installer. An empty or missing type is not.
+const installerContentTypes = new Set([
+  'application/octet-stream',
+  'application/x-msdownload',
+  'application/x-msdos-program',
+  'application/vnd.microsoft.portable-executable',
+]);
+
+const knownFlags = new Set(['--require-remote']);
+const unknownFlags = process.argv.slice(2).filter((arg) => !knownFlags.has(arg));
+if (unknownFlags.length > 0) {
+  console.error(`Unknown argument(s): ${unknownFlags.join(' ')}`);
+  console.error('Usage: node scripts/smoke-site.mjs [--require-remote]');
+  process.exit(1);
+}
+const requireRemote = process.argv.includes('--require-remote');
 
 let failures = 0;
 
@@ -134,12 +157,72 @@ async function checkSecurityHeaders(base) {
   }
 }
 
+async function bodyHasBytes(response) {
+  if (!response.body) return false;
+
+  // Content-Length is advisory (and absent on chunked responses), so read from
+  // the stream to prove the body is actually non-empty. Stop after the first
+  // chunk so the installer is not downloaded in full.
+  const reader = response.body.getReader();
+  try {
+    const { value, done } = await reader.read();
+    return !done && (value?.byteLength ?? 0) > 0;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function checkDownloadArtifacts(base) {
+  console.log('\nDownload artifacts:');
+
+  const installerPath = '/downloads/EasyAI-Worker-Setup.exe';
+  try {
+    const response = await remoteRequest(base, installerPath);
+    const contentType = (response.headers.get('content-type') ?? '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+
+    if (response.status !== 200) {
+      fail(`${installerPath}: expected 200, got ${response.status}`);
+    } else if (!installerContentTypes.has(contentType)) {
+      fail(
+        `${installerPath}: expected a binary installer content type (${[...installerContentTypes].join(', ')}), got ${contentType || 'empty'}`,
+      );
+    } else if (!(await bodyHasBytes(response))) {
+      fail(`${installerPath}: installer body is empty or unreadable`);
+    } else {
+      pass(`${installerPath}: 200, non-empty ${contentType}`);
+    }
+  } catch (error) {
+    fail(`${installerPath}: request failed (${error.message})`);
+  }
+
+  const checksumPath = '/downloads/EasyAI-Worker-Setup.exe.sha256';
+  try {
+    const response = await remoteRequest(base, checksumPath);
+    if (response.status !== 200) {
+      fail(`${checksumPath}: expected 200, got ${response.status}`);
+    } else {
+      const body = await response.text();
+      if (!/[a-f0-9]{64}/i.test(body)) {
+        fail(`${checksumPath}: body does not contain a 64-hex SHA-256 digest`);
+      } else {
+        pass(`${checksumPath}: 200 with a 64-hex SHA-256 digest`);
+      }
+    }
+  } catch (error) {
+    fail(`${checksumPath}: request failed (${error.message})`);
+  }
+}
+
 async function checkRemote(baseUrl) {
   const base = new URL(baseUrl);
   console.log(`\nRemote check: ${base.href}`);
 
   const routes = [
     { path: '/', expected: 200 },
+    { path: '/download', expected: 200 },
     { path: '/status', expected: 200 },
     { path: '/docs/quickstart', expected: 200 },
     { path: '/v1/public/status', expected: [200, 503] },
@@ -156,6 +239,7 @@ async function checkRemote(baseUrl) {
     }
   }
 
+  await checkDownloadArtifacts(base);
   await checkSecurityHeaders(base);
 
   for (const pathname of ['/', '/status', '/docs/quickstart']) {
@@ -199,10 +283,19 @@ async function checkRemote(baseUrl) {
   }
 }
 
+const siteBaseUrl = process.env.SITE_BASE_URL;
+
+if (!siteBaseUrl && requireRemote) {
+  console.error(
+    'FAIL --require-remote was set but SITE_BASE_URL is unset. The hosted installer, checksum, route, and cache checks cannot run.',
+  );
+  process.exit(1);
+}
+
 await checkArtifacts();
 
-if (process.env.SITE_BASE_URL) {
-  await checkRemote(process.env.SITE_BASE_URL);
+if (siteBaseUrl) {
+  await checkRemote(siteBaseUrl);
 } else {
   console.log('\nRemote check skipped: set SITE_BASE_URL to smoke a running server.');
 }

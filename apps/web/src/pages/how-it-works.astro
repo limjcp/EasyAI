@@ -7,37 +7,37 @@ import StepDiagram from '../components/StepDiagram.astro';
 
 const contributeSteps = [
   {
-    title: 'Check',
+    title: 'Download',
     detail:
-      'Run the local check in your browser. It reads your graphics adapter or CPU, memory estimate, OS, and browser.',
+      'Download the Windows app from the download page. The installer is unsigned, so verify its SHA-256 before running it.',
   },
   {
-    title: 'Get an invite',
+    title: 'Get a token',
     detail:
-      'Access is invite-only. If the hardware fits, you receive an invite and a one-time enrollment token by email.',
+      'Request a one-time enrollment token on the same page. It is shown once, expires in 30 minutes, and works for one install.',
   },
   {
     title: 'Install',
     detail:
-      'Install the Windows worker app, enroll with the token, and confirm the model and backend it will serve.',
+      'Install the Windows worker app, paste the token, and confirm the model and backend it will serve.',
   },
   {
     title: 'Set limits',
     detail:
-      'Choose the enable switch, VRAM budget, model-cache quota, idle-only wait, and active hours. The worker enforces them locally; CPU, power, thermal, and network ceilings are planned.',
+      'Choose the enable switch, VRAM budget, model-cache quota, idle-only wait, and active hours. The app enforces enable, idle-only, and active hours locally. VRAM guides eligibility; model-cache eviction is not implemented yet.',
   },
   {
     title: 'Go online',
     detail:
-      'The worker registers its model and sends heartbeats. It accepts jobs only while every limit allows it.',
+      'The worker registers its model and sends heartbeats. It accepts jobs only while every enforced limit allows it.',
   },
 ];
 
 const apiSteps = [
   {
-    title: 'Request access',
+    title: 'Request API access',
     detail:
-      'Access is invite-only while the network grows. Request a key; it arrives when a slot opens.',
+      'API access is invite-only while the network grows. Request a key; it arrives when a slot opens.',
   },
   {
     title: 'Send a request',
@@ -73,9 +73,9 @@ const schedulerFilters = [
       'Placement keeps headroom so the model and context do not push the machine into swap or an out-of-memory stop.',
   },
   {
-    title: 'Network limits',
+    title: 'Schedule windows',
     detail:
-      'Worker network limits and schedule windows are checked before a job is assigned.',
+      'The worker’s active hours and availability are checked before a job is assigned.',
   },
 ];
 
@@ -110,7 +110,7 @@ const currentLimits = [
   {
     title: 'Windows only',
     detail:
-      'The worker app runs on Windows 10/11 64-bit. macOS and Linux workers are not supported.',
+      'The worker app runs on Windows 10/11 64-bit. A macOS build is in progress; Linux workers are not supported.',
   },
   {
     title: 'LFM3 only',
@@ -118,9 +118,9 @@ const currentLimits = [
       'LFM3-1.7B is the only model supported by the current worker build. Qwen3 models are planned, not callable.',
   },
   {
-    title: 'Invite-only access',
+    title: 'API access is invite-only',
     detail:
-      'There is no public signup. API keys and contributor invites are reviewed manually.',
+      'There is no public API signup or key creation. API keys are reviewed manually; worker contribution is open during the public beta.',
   },
   {
     title: 'No phones',
@@ -134,7 +134,7 @@ const currentLimits = [
   {
     title: 'Credits not live',
     detail:
-      'Contributor credits are not live yet. Terms are set per invite while the network grows.',
+      'Contributor credits are not live. The beta has no rates or payouts.',
   },
 ];
 
@@ -183,7 +183,8 @@ const codeTabs = [
         <h1 id="how-title">How a request moves</h1>
         <p class="lede">
           Two paths share one scheduler: one sends a request, the other supplies the machine
-          that runs it. Access is invite-only for both.
+          that runs it. API access is invite-only; worker contribution is open during the public
+          beta.
         </p>
         <p class="intro__definition">
           <strong>Inference</strong> is the work of turning a prompt into output one token at a
@@ -194,12 +195,13 @@ const codeTabs = [
       </div>
 
       <aside class="intro__aside" aria-label="Access">
-        <SectionLabel label="Invite-only" />
+        <SectionLabel label="Access" />
         <p>
-          Contributor invites and API keys are reviewed manually. There is no public signup,
-          key creation, or installer download.
+          API access is invite-only and reviewed manually. Worker contribution is open: download
+          the Windows app and get a one-time token on the download page.
         </p>
-        <a class="button button--secondary" href="/contribute#invite">Request access</a>
+        <a class="button button--primary" href="/download">Download the worker</a>
+        <a class="button button--secondary" href="/contribute#invite">Request API access</a>
       </aside>
     </div>
   </section>
@@ -253,18 +255,20 @@ const codeTabs = [
           aria-labelledby="flow-tab-contribute"
           data-flow-panel="contribute"
         >
-          <StepDiagram steps={contributeSteps} ariaLabel="Contributor flow: check, get an invite, install, set limits, go online" />
+          <StepDiagram steps={contributeSteps} ariaLabel="Contributor flow: download, get a token, install, set limits, go online" />
 
-          <aside class="gate" aria-label="The invite gate">
-            <p class="gate__label">The invite gate</p>
+          <aside class="gate" aria-label="Public beta details">
+            <p class="gate__label">Public beta</p>
             <p>
-              The Windows installer is not publicly linked in v1. Invited contributors receive it,
-              plus a one-time enrollment token, by email. The installer is not code-signed yet.
+              The Windows installer is public during the beta and is unsigned, so SmartScreen will
+              warn. Verify the SHA-256 before running it. The control plane is deleted on
+              22 November 2026.
             </p>
           </aside>
 
           <p class="flow-panel__actions">
-            <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
+            <a class="button button--primary" href="/download">Download the worker</a>
+            <a class="button button--quiet" href="/download#token">Get a token</a>
             <a class="button button--quiet" href="/contribute#requirements">See the requirements</a>
           </p>
         </div>
@@ -288,7 +292,7 @@ const codeTabs = [
           </div>
 
           <p class="flow-panel__actions">
-            <a class="button button--primary" href="/contribute#invite">Request access</a>
+            <a class="button button--primary" href="/contribute#invite">Request API access</a>
             <a class="button button--quiet" href="/docs/quickstart">Read the quickstart</a>
           </p>
         </div>
@@ -387,13 +391,13 @@ const codeTabs = [
         <SectionLabel label="Next step" />
         <h2 id="cta-title">Start with the path that fits.</h2>
         <p class="lede">
-          Check what your PC can host, or request API access and we will email a key when a slot
-          opens.
+          Download the worker and get a token, or request API access and we will email a key when
+          a slot opens.
         </p>
       </div>
       <div class="cta-band__actions">
-        <a class="button button--primary" href="/contribute#qualify">Check your PC</a>
-        <a class="button button--secondary" href="/contribute#invite">Request access</a>
+        <a class="button button--primary" href="/download">Download the worker</a>
+        <a class="button button--secondary" href="/contribute#invite">Request API access</a>
         <a class="button button--quiet" href="/docs/quickstart">Read the quickstart</a>
       </div>
     </div>

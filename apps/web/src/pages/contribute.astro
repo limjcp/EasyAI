@@ -32,7 +32,7 @@ const controls = [
   },
   {
     title: 'Uninstall and clear',
-    detail: 'Remove the app and its local data. The invite and enrollment token are not reused.',
+    detail: 'Remove the app and its local data. The enrollment token is not reused.',
   },
   {
     title: 'Electricity stays yours',
@@ -56,12 +56,17 @@ const faqs = [
     answer:
       'No. It estimates a tier from browser signals. Exact VRAM and model load are checked by the Windows app after install, and that check can revise the tier.',
   },
+  {
+    question: 'Do I need an invite to contribute?',
+    answer:
+      'No. Worker contribution is open during the public beta. Download the Windows app and get a one-time enrollment token on the download page. The token is single-use and expires in 30 minutes. API access is separate and invite-only.',
+  },
 ];
 ---
 
 <BaseLayout
   title="Contribute a PC"
-  description="Run a local check to estimate whether your PC can host an EasyAI worker. The check runs in your browser; nothing is uploaded until you ask for an invite."
+  description="Run a local check to estimate whether your PC can host an EasyAI worker. The check runs in your browser; nothing is uploaded unless you submit the API request form."
   canonicalPath="/contribute"
 >
   <section class="hero" aria-labelledby="contribute-title">
@@ -75,7 +80,7 @@ const faqs = [
         </p>
 
         <ul class="hero__points">
-          <li>Windows 10/11 64-bit today. macOS and Linux are not supported yet.</li>
+          <li>Windows 10/11 64-bit today. A macOS build is in progress; Linux is not supported.</li>
           <li>8 GB RAM minimum; a 4 GB GPU helps, and a 4-core CPU can still contribute.</li>
           <li>
             You choose whether the worker runs, the idle-only wait, and active hours. The app
@@ -85,9 +90,11 @@ const faqs = [
         </ul>
 
         <p class="hero__privacy">
-          The check runs locally. Nothing is uploaded until you ask for an invite.
+          The check runs locally. Nothing is uploaded unless you submit the API request form.
         </p>
-        <p class="hero__note">Contribution is invite-only. There is no public signup.</p>
+        <p class="hero__note">
+          Worker contribution is open for the public beta. API access stays invite-only.
+        </p>
       </div>
 
       <div class="hero__module">
@@ -126,8 +133,8 @@ const faqs = [
         <aside class="requirements__aside" aria-label="Before you install">
           <p class="requirements__aside-title">Before you install</p>
           <p>
-            An invite names the model the worker will serve. The Windows app confirms the GPU,
-            memory, and model load before the worker can accept jobs.
+            The download page names the model the worker will serve. The Windows app confirms the
+            GPU, memory, and model load before the worker can accept jobs.
           </p>
           <a class="button button--secondary" href="#qualify">Run the local check</a>
         </aside>
@@ -138,32 +145,38 @@ const faqs = [
   <section class="section invite" id="invite" aria-labelledby="invite-title">
     <div class="container invite__grid">
       <div class="invite__copy">
-        <SectionLabel label="Invite and install" />
-        <h2 id="invite-title">Install after an invite</h2>
+        <SectionLabel label="Download" />
+        <h2 id="invite-title">Download, then enroll.</h2>
         <p class="lede">
-          Invited contributors receive the Windows installer and a one-time enrollment token by
-          email. The installer is not publicly linked until it is code-signed.
+          The Windows worker and a one-time enrollment token are available on the download page.
+          The app confirms the hardware and model before it accepts jobs. API access stays
+          invite-only and is reviewed separately.
         </p>
-        <p class="invite__no-download">
-          There is no public installer download, no account signup, and no API key creation on this
-          page.
+        <p class="invite__links">
+          <a class="button button--primary" href="/download">Download the worker</a>
+          <a class="button button--secondary" href="/download#token">Get an enrollment token</a>
+        </p>
+        <p class="invite__note">
+          No invite or account is needed to contribute. Contributing a PC does not create an API
+          key.
         </p>
       </div>
 
       <div class="invite__panel">
-        <p class="invite__panel-title">What the invite covers</p>
+        <p class="invite__panel-title">What you need</p>
         <ul>
-          <li>The model and role the worker will serve.</li>
-          <li>A one-time enrollment token, bound to the install.</li>
+          <li>The Windows installer and its SHA-256 checksum.</li>
+          <li>A one-time enrollment token, shown once and valid for 30 minutes.</li>
+          <li>Ollama and LFM3, or the canned runner for a self-test.</li>
           <li>The limits the worker must respect on the machine.</li>
         </ul>
         <p class="invite__panel-note">
-          Do not forward the email or share the token. The operator sends both manually.
+          The Windows build is unsigned, so SmartScreen will warn. Do not share the token.
         </p>
       </div>
 
       <div class="invite__form">
-        <WaitlistForm idPrefix="contribute-waitlist" />
+        <WaitlistForm idPrefix="contribute-waitlist" mode="api" />
       </div>
     </div>
   </section>
@@ -428,7 +441,14 @@ const faqs = [
     max-width: 56ch;
   }
 
-  .invite__no-download {
+  .invite__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: var(--space-5);
+  }
+
+  .invite__note {
     max-width: 56ch;
     margin-top: var(--space-4);
     color: var(--muted);
@@ -640,7 +660,9 @@ const faqs = [
   }
 
   @media (max-width: 767px) {
-    .requirements__aside .button {
+    .requirements__aside .button,
+    .invite__links,
+    .invite__links .button {
       width: 100%;
     }
   }

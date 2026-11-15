@@ -9,6 +9,7 @@ interface NavItem {
 const links: NavItem[] = [
   { href: '/how-it-works', label: 'How it works' },
   { href: '/models', label: 'Models' },
+  { href: '/download', label: 'Download' },
   { href: '/contribute', label: 'Contribute' },
   { href: '/docs', label: 'Docs' },
   { href: '/chat', label: 'Chat' },
@@ -82,10 +83,10 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
         <StatusChip status="unknown" global />
       </p>
       <a class="button button--secondary" href="/contribute#invite" data-menu-close-on-click>
-        Request access
+        Request API access
       </a>
-      <a class="button button--primary" href="/contribute#qualify" data-menu-close-on-click>
-        Check your PC
+      <a class="button button--primary" href="/download" data-menu-close-on-click>
+        Download the worker
       </a>
     </div>
   </div>

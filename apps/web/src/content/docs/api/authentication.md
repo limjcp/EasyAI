@@ -32,16 +32,16 @@ reactivated by the client.
 ## Worker credentials are separate
 
 Worker-control and worker-execution routes under `/v1/worker/*` do not accept
-user API keys. A worker enrolls with a one-time invite token, then uses a
-short-lived session token plus a refresh token for later starts. Keep the two
-credential types separate:
+user API keys. A worker enrolls with a one-time enrollment token from the
+[download page](/download#token), then uses a short-lived session token plus a
+refresh token for later starts. Keep the two credential types separate:
 
 - **User key:** for `/v1/chat/completions`, `/v1/models`, and
   `/v1/jobs/:id`.
 - **Worker session:** for heartbeat, capability reports, assignment polling,
   and token submission.
 
-The invite email carries the enrollment token; the desktop app discards it
+The download page shows the enrollment token once; the desktop app discards it
 after enrollment and stores a rotating device session instead.
 
 ## Rate limiting
