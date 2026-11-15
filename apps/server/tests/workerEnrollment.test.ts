@@ -11,6 +11,7 @@ import {
 } from '../src/db/schema.js';
 import { hashWorkerEnrollToken } from '../src/workers/enrollTokens.js';
 import { resetWorkerEnrollRateLimit } from '../src/workers/enrollRateLimit.js';
+import { resetWorkerRegisterRateLimit } from '../src/workers/registerRateLimit.js';
 
 /**
  * Public worker enrollment integration tests. They expect a migrated Postgres
@@ -27,6 +28,7 @@ const BASE62 =
 
 beforeEach(() => {
   resetWorkerEnrollRateLimit();
+  resetWorkerRegisterRateLimit();
 });
 
 afterAll(async () => {
@@ -63,10 +65,15 @@ async function issueToken() {
   return res;
 }
 
-async function register(enrollToken: string, protocolVersion: unknown = '1.0') {
+async function register(
+  enrollToken: string,
+  protocolVersion: unknown = '1.0',
+  headers: Record<string, string> = {},
+) {
   const res = await app.inject({
     method: 'POST',
     url: '/v1/worker/register',
+    headers,
     payload: {
       protocolVersion,
       devicePublicKey: `ed25519:enrollment-test-${runId}-${randomUUID()}`,
@@ -212,6 +219,30 @@ describe('POST /v1/worker/register with a public enr_ token', () => {
     const res = await register(token, '0.1');
     expect(res.statusCode).toBe(410);
     expect(res.json()).toEqual({ error: { code: 'PROTOCOL_INCOMPATIBLE' } });
+  });
+});
+
+describe('POST /v1/worker/register rate limit', () => {
+  it('returns 429 on the 31st registration per IP within an hour', async () => {
+    const headers = { 'x-forwarded-for': '198.51.100.9' };
+
+    // Invalid tokens still count: the limiter runs before body parsing and
+    // before any database work, so an attacker gains nothing by failing auth.
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const res = await register(randomToken(), '1.0', headers);
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toEqual({ error: { code: 'INVALID_ENROLL_TOKEN' } });
+    }
+
+    const limited = await register(randomToken(), '1.0', headers);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json()).toEqual({ error: { code: 'RATE_LIMITED' } });
+
+    // A different address is unaffected.
+    const other = await register(randomToken(), '1.0', {
+      'x-forwarded-for': '198.51.100.10',
+    });
+    expect(other.statusCode).toBe(401);
   });
 });
 

@@ -11,6 +11,7 @@ import {
   revokeWorkerSelf,
 } from '../workers/registry.js';
 import { HEARTBEAT_TTL_SECONDS } from '../redis/keys.js';
+import { checkWorkerRegisterRateLimit } from '../workers/registerRateLimit.js';
 import {
   assignmentParamsSchema,
   correlationId,
@@ -83,31 +84,45 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
         return payload;
       });
 
-      scope.post('/register', async (request, reply) => {
-        try {
-          const body = parse(registerSchema, request.body, reply);
-          if (!body) {
-            return reply;
-          }
+      scope.post(
+        '/register',
+        {
+          // The default request log records the client IP. Registration is
+          // public and unauthenticated, so keep only warnings/errors here.
+          logLevel: 'warn',
+        },
+        async (request, reply) => {
+          try {
+            // Coarse per-IP brake before the body is parsed: rejected requests
+            // must not consume a pool connection.
+            if (!checkWorkerRegisterRateLimit(request.ip)) {
+              return reply.code(429).send({ error: { code: 'RATE_LIMITED' } });
+            }
 
-          const protocolVersion =
-            body.protocolVersion ??
-            body.protocol_version ??
-            headerValue(request, 'x-protocol-version');
-          if (!protocolVersion) {
-            return sendError(reply, 400, 'VALIDATION_FAILED');
-          }
+            const body = parse(registerSchema, request.body, reply);
+            if (!body) {
+              return reply;
+            }
 
-          const result = await registerWorker({
-            protocolVersion,
-            devicePublicKey: body.devicePublicKey,
-            enrollToken: body.enrollToken,
-          });
-          return reply.code(201).send(result);
-        } catch (error) {
-          return handleRouteError(request, reply, error);
-        }
-      });
+            const protocolVersion =
+              body.protocolVersion ??
+              body.protocol_version ??
+              headerValue(request, 'x-protocol-version');
+            if (!protocolVersion) {
+              return sendError(reply, 400, 'VALIDATION_FAILED');
+            }
+
+            const result = await registerWorker({
+              protocolVersion,
+              devicePublicKey: body.devicePublicKey,
+              enrollToken: body.enrollToken,
+            });
+            return reply.code(201).send(result);
+          } catch (error) {
+            return handleRouteError(request, reply, error);
+          }
+        },
+      );
 
       scope.post('/session/refresh', async (request, reply) => {
         try {

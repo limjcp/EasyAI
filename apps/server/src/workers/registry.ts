@@ -128,8 +128,15 @@ export interface RegisteredWorker {
   refreshToken: string;
 }
 
-async function resolveSeedOwnerId(): Promise<string> {
-  const [byId] = await db
+/**
+ * Resolves (creating if needed) the development seed owner inside the caller's
+ * transaction so registration never needs a second pool client while a
+ * transaction is open.
+ */
+async function resolveSeedOwnerId(
+  tx: WorkerEnrollTransaction,
+): Promise<string> {
+  const [byId] = await tx
     .select({ id: users.id })
     .from(users)
     .where(eq(users.id, SEED_OWNER_ID))
@@ -138,7 +145,7 @@ async function resolveSeedOwnerId(): Promise<string> {
     return byId.id;
   }
 
-  const [byEmail] = await db
+  const [byEmail] = await tx
     .select({ id: users.id })
     .from(users)
     .where(eq(users.email, SEED_OWNER_EMAIL))
@@ -147,7 +154,7 @@ async function resolveSeedOwnerId(): Promise<string> {
     return byEmail.id;
   }
 
-  const [created] = await db
+  const [created] = await tx
     .insert(users)
     .values({
       id: SEED_OWNER_ID,
@@ -161,7 +168,7 @@ async function resolveSeedOwnerId(): Promise<string> {
   }
 
   // A concurrent registration inserted the owner between our select and insert.
-  const [raced] = await db
+  const [raced] = await tx
     .select({ id: users.id })
     .from(users)
     .where(eq(users.email, SEED_OWNER_EMAIL))
@@ -217,8 +224,9 @@ async function insertWorkerAndSession(
 }
 
 /**
- * Redeems a public `enr_` token. The token row is locked before the worker and
- * session inserts, then marked consumed in the same transaction. Concurrent
+ * Redeems a public `enr_` token. The token row is locked before anything else
+ * in the transaction, so junk/expired/used tokens are rejected without
+ * resolving the seed owner or touching unrelated tables. Concurrent
  * redemptions serialize on that lock, so exactly one succeeds; the losers see
  * the committed `consumed_at` and receive 403 `ENROLL_TOKEN_USED`.
  */
@@ -227,8 +235,6 @@ async function registerPublicWorker(
   protocolVersion: string,
   devicePublicKey: string,
 ): Promise<RegisteredWorker> {
-  const ownerUserId = await resolveSeedOwnerId();
-
   const { workerId, sessionId } = await db.transaction(async (tx) => {
     const locked = await lockWorkerEnrollToken(tx, token);
     if (locked.status === 'used') {
@@ -246,6 +252,9 @@ async function registerPublicWorker(
       );
     }
 
+    // Resolved only for an active token, and on the same transaction/client:
+    // an unauthenticated junk token must never cost a second pool client.
+    const ownerUserId = await resolveSeedOwnerId(tx);
     const created = await insertWorkerAndSession(tx, {
       ownerUserId,
       devicePublicKey,
@@ -316,9 +325,11 @@ export async function registerWorker(
 
   // Consume before writing so a crash cannot leave a replayable token.
   consumedEnrollTokens.add(token);
-  const ownerUserId = await resolveSeedOwnerId();
 
   const { workerId, sessionId } = await db.transaction(async (tx) => {
+    // Same transaction-aware owner path as public tokens: no second pool
+    // client while this transaction is open.
+    const ownerUserId = await resolveSeedOwnerId(tx);
     return insertWorkerAndSession(tx, {
       ownerUserId,
       devicePublicKey: input.devicePublicKey,

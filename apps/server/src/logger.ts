@@ -7,6 +7,7 @@ export const redactPaths = [
   'prompt',
   'messages',
   'req.headers.authorization',
+  'req.remoteAddress',
   'err.prompt',
   'err.messages',
   'req.body.prompt',
