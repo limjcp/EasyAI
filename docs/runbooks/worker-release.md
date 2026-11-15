@@ -7,6 +7,12 @@ The Windows NSIS installer must be built on Windows. The macOS DMGs must be
 built on macOS. Neither artifact can be produced on the Linux VM, and this
 repository's Windows CI job does not build or sign macOS binaries.
 
+## Beta window
+
+This is a temporary public beta: the control plane VM expires on **22 November
+2026**. Release artifacts and download links are for that beta window only; do
+not present them as long-lived support. The inference API remains invite-only.
+
 ## What runs where
 
 | Job | Runner | Output |
@@ -14,7 +20,8 @@ repository's Windows CI job does not build or sign macOS binaries.
 | `windows` | `windows-latest` | Unsigned NSIS installer (`*.exe`) |
 | `macos` (`arm64`) | `macos-15` (Apple Silicon) | `aarch64` DMG, signed and notarized |
 | `macos` (`x64`) | `macos-15-intel` (Intel) | `x86_64` DMG, signed and notarized |
-| `release` | `ubuntu-latest` | GitHub Release assets, tags only |
+| `release-windows` | `ubuntu-latest` | Windows assets on a `worker-v*` release |
+| `release-macos` | `ubuntu-latest` | macOS assets on a `worker-v*` release |
 
 `macos-13` and `macos-14` are retired and must not be used. This slice builds
 separate Intel and Apple Silicon DMGs, not a universal binary: the Node SEA
@@ -26,7 +33,13 @@ Triggers:
 - `workflow_dispatch` — build all platforms and keep the artifacts on the
   workflow run. Use this before a release.
 - Push a tag matching `worker-v*` (for example `worker-v0.1.0`) — build all
-  platforms, then download the artifacts and attach them to the GitHub Release.
+  platforms, then attach the available artifacts to the GitHub Release.
+
+The release is published by two independent jobs. `release-windows` runs when
+the Windows build succeeded, even if macOS failed. `release-macos` runs only
+when both matrix legs succeeded. A **complete** release therefore requires all
+seven Apple secrets and both macOS matrix runners; a Windows-only release is
+still produced from a tag when the macOS lane is unavailable.
 
 ## Before the macOS job can run
 
@@ -60,8 +73,12 @@ into the repository and deletes the temporary keychain at the end of the job
 
 1. Open **Keychain Access → My Certificates** on a Mac that already has the
    Developer ID Application certificate.
-2. Right-click the certificate, choose **Export**, and save a `.p12` with a
-   strong password. Use that password for `APPLE_CERTIFICATE_PASSWORD`.
+2. Select the certificate **and its private key**. Expand the certificate if
+   needed, select both items, right-click, choose **Export**, and confirm the
+   dialog says **Export 2 items**. Save a `.p12` with a strong password. Use
+   that password for `APPLE_CERTIFICATE_PASSWORD`. Exporting only the
+   certificate produces a `.p12` with no signing identity and the workflow's
+   identity check fails.
 3. Base64-encode the `.p12` onto one line:
 
    ```bash
@@ -84,8 +101,11 @@ into the repository and deletes the temporary keychain at the end of the job
 5. Remove the local `.p12` and base64 file after uploading.
 
 `APPLE_SIGNING_IDENTITY` must match one of the identities printed by the
-workflow's `security find-identity -v -p codesigning` step. If it does not, the
-Tauri build fails with a signing error.
+workflow's `security find-identity -v -p codesigning` step. The workflow fails
+immediately after keychain import unless that list contains a
+`Developer ID Application` identity and the configured
+`APPLE_SIGNING_IDENTITY` appears in it. If it does not, the `.p12` was probably
+exported without the private key.
 
 ## Run a release
 
@@ -111,14 +131,17 @@ Tauri build fails with a signing error.
    git push origin worker-v0.1.0
    ```
 
-   The `release` job attaches every artifact to the `worker-v0.1.0` GitHub
-   Release. `workflow_dispatch` runs do not publish a release; they only keep
-   artifacts.
+   The tag runs publish Windows and macOS assets independently. A macOS
+   failure does not block the Windows installer from being attached, but a
+   complete release needs all seven Apple secrets and both matrix legs.
+   `workflow_dispatch` runs do not publish a release; they only keep artifacts.
 
 ## macOS details
 
 - **Minimum macOS:** 11.0 (Big Sur). Set in
   `apps/worker-ui/src-tauri/tauri.macos.conf.json`.
+- **App data:** `~/Library/Application Support/EasyAI` (policy, device
+  credentials, model cache, logs), resolved from `HOME` by the Rust core.
 - **Targets:** `app` and `dmg`. The DMG installs into `/Applications`; the
   default Tauri DMG layout is used.
 - **Sidecar path inside the bundle:** `EasyAI Worker.app/Contents/MacOS/easyai-worker`.
@@ -128,11 +151,32 @@ Tauri build fails with a signing error.
   into `apps/worker-ui/src-tauri/binaries/` (gitignored). The script strips the
   copied Node signature, injects the SEA blob with a `NODE_SEA` Mach-O segment,
   disables the SEA code cache, ad-hoc signs the result, and `chmod 755`s it.
+- **Rust tests:** each macOS runner runs
+  `cargo test --workspace --manifest-path apps/worker-ui/src-tauri/Cargo.toml`
+  before the bundle build, so the macOS `HOME` data-dir path and local
+  time/idle implementations execute instead of only compiling.
+- **Hardened-runtime entitlements:** Tauri re-signs the `externalBin` with
+  `--options runtime`. Node/V8 needs JIT, so
+  `apps/worker-ui/src-tauri/entitlements.macos.plist` grants
+  `com.apple.security.cs.allow-jit`,
+  `com.apple.security.cs.allow-unsigned-executable-memory`, and
+  `com.apple.security.cs.disable-executable-page-protection`; it is referenced
+  by `bundle.macOS.entitlements` in `tauri.macos.conf.json`. Without these the
+  signed sidecar aborts at startup.
 - **Signing:** the workflow imports the Developer ID certificate into
-  `$RUNNER_TEMP/build.keychain` and makes it the default keychain. It never
-  touches the System keychain. Tauri signs the `.app` with
+  `$RUNNER_TEMP/build.keychain`, makes it the default keychain, and appends it
+  to the existing user keychain search list (the list is not replaced). It
+  never touches the System keychain. It then fails unless
+  `security find-identity -v -p codesigning` lists a `Developer ID Application`
+  identity matching `APPLE_SIGNING_IDENTITY`. Tauri signs the `.app` with
   `APPLE_SIGNING_IDENTITY` and notarizes/staples the app when `APPLE_ID`,
   `APPLE_PASSWORD`, and `APPLE_TEAM_ID` are present.
+- **Signed-sidecar smoke:** after signing/notarization and before artifact
+  upload, the workflow runs
+  `EasyAI Worker.app/Contents/MacOS/easyai-worker` with a temporary `HOME`, a
+  temporary `DEVICE_KEY_PATH`, and no `ENROLL_TOKEN`. It requires a nonzero
+  exit and `ENROLL_TOKEN is required for the first run` in the output. This
+  catches a JIT abort that the pre-sign sidecar smoke test cannot.
 - **DMG caveat:** Tauri signs the DMG but does **not** notarize it. The workflow
   runs `xcrun notarytool submit <dmg> --wait`, checks the result is `Accepted`,
   then `xcrun stapler staple` and `xcrun stapler validate`. It also checks the
@@ -176,14 +220,21 @@ Tauri build fails with a signing error.
 - **`security import` fails** — the base64 value is usually wrapped or includes
   a trailing newline that broke the single line, or the `.p12` password is
   wrong. Re-export and re-encode with `openssl base64 -A`.
-- **`no identity found`** — `APPLE_SIGNING_IDENTITY` does not exactly match the
-  certificate name and team ID printed by `security find-identity`.
+- **`no identity found` / identity check fails** — the `.p12` was exported
+  without its private key, or `APPLE_SIGNING_IDENTITY` does not exactly match
+  the certificate name and team ID printed by `security find-identity`. In
+  Keychain Access, select the certificate **and private key** and export
+  **2 items**.
 - **Notarization status `Invalid`** — the workflow prints the notary log. Common
   causes are a Development certificate instead of Developer ID Application, a
   missing hardened runtime, or an unsigned nested binary (the sidecar).
-- **DMG opens but macOS says it is damaged** — the DMG was not stapled or was
-  downloaded incompletely. Re-run the staple step; users can also verify with
-  `spctl --assess --type open --context context:primary-signature -v <dmg>`.
+- **macOS says the DMG “is damaged” or “Apple cannot check it”** — this is
+  Gatekeeper rejecting an unnotarized or unstapled build, not necessarily a
+  corrupt download. Verify with
+  `spctl --assess --type open --context context:primary-signature -v <dmg>`
+  and confirm the DMG notarization/stapling step ran. If the file was only
+  signed (for example a local build without Apple credentials), it is expected
+  to be blocked on other Macs.
 - **Artifacts missing** — `workflow_dispatch` runs keep artifacts on the run
   page; only `worker-v*` tags create a GitHub Release.
 

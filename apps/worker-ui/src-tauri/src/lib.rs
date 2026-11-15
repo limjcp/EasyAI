@@ -278,7 +278,7 @@ fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError
         "easyai-worker.exe",
     ] {
         let candidate = dir.join(name);
-        if candidate.exists() {
+        if candidate.is_file() {
             return Ok((candidate, Vec::new(), None));
         }
     }
