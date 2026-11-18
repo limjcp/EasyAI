@@ -48,36 +48,45 @@ sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
 ```
 
 `--exclude=/downloads` is required. `/srv/easyai/web/downloads` holds the
-hosted `EasyAI-Worker-Setup.exe` and its `.sha256`; neither is part of
+Windows installer, both macOS DMGs, and their `.sha256` files; none are part of
 `apps/web/dist/`, so `--delete` without the exclusion removes the live
-installer and checksum. Keep the previous artifact before the copy if you want
-a fast rollback (see below).
+downloads. Keep the previous artifacts before the copy if you want a fast
+rollback (see below).
 
-### Restore or publish the installer
+### Restore or publish downloads
 
 After a deploy or rollback, confirm `/srv/easyai/web/downloads/` still contains
-the installer and checksum. If it is empty, restore the files from the previous
-artifact or publish a fresh build:
+the installer, both DMGs, and their checksums. If files are missing, restore
+them from the previous artifact or publish a fresh build:
 
 ```bash
 sudo mkdir -p /srv/easyai/web/downloads
 sudo install -m 0644 EasyAI-Worker-Setup.exe \
   /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
-sha256sum /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe \
-  | awk '{ print $1 }' \
-  | sudo tee /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe.sha256 >/dev/null
+sudo install -m 0644 EasyAI-Worker-0.1.0-arm64.dmg \
+  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-arm64.dmg
+sudo install -m 0644 EasyAI-Worker-0.1.0-x64.dmg \
+  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-x64.dmg
+
+for file in EasyAI-Worker-Setup.exe \
+  EasyAI-Worker-0.1.0-arm64.dmg \
+  EasyAI-Worker-0.1.0-x64.dmg; do
+  sha256sum "/srv/easyai/web/downloads/$file" \
+    | awk '{ print $1 }' \
+    | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
+done
 ```
 
-Build the installer as described in
-[`worker-release.md`](worker-release.md); do not commit the binary. Then run
+Build the installer and DMGs as described in
+[`worker-release.md`](worker-release.md); do not commit the binaries. Then run
 the remote deploy gate from the repository root:
 
 ```bash
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-The gate hashes the served installer bytes and fails on a checksum mismatch.
-The installer is unsigned; do not describe it as signed.
+The gate hashes each served download and fails on a checksum mismatch. The
+Windows installer is unsigned; the macOS DMGs are signed and notarized.
 
 ## Caddy snippet and cache headers
 
@@ -121,6 +130,8 @@ example.com {
 
 	@downloadsInstaller path /downloads/*.exe
 	header @downloadsInstaller Content-Type application/octet-stream
+	@downloadsDmg path /downloads/*.dmg
+	header @downloadsDmg Content-Type application/x-apple-diskimage
 	@downloadsChecksum path /downloads/*.sha256
 	header @downloadsChecksum Content-Type text/plain
 
@@ -163,10 +174,11 @@ node scripts/smoke-site.mjs
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-This is the deploy gate for the hosted installer and checksum as well as the
-public routes, the unauthenticated chat 401, security headers, and cache
-behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset instead of
-silently skipping the remote half; without the flag the script is local-only.
+This is the deploy gate for the hosted installer, both DMGs, and their
+checksums as well as the public routes, the unauthenticated chat 401, security
+headers, and cache behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is
+unset instead of silently skipping the remote half; without the flag the script
+is local-only.
 
 For a local Caddy, or an equivalent server that reproduces the snippet, omit
 the flag:
@@ -188,16 +200,22 @@ Expected statuses:
 | `POST /v1/chat/completions` without a key | 401 |
 | `GET /downloads/EasyAI-Worker-Setup.exe` | 200, non-empty body, binary content type |
 | `GET /downloads/EasyAI-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest that matches the served installer, `text/plain` |
+| `GET /downloads/EasyAI-Worker-0.1.0-arm64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
+| `GET /downloads/EasyAI-Worker-0.1.0-arm64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served arm64 DMG, `text/plain` |
+| `GET /downloads/EasyAI-Worker-0.1.0-x64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
+| `GET /downloads/EasyAI-Worker-0.1.0-x64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served x64 DMG, `text/plain` |
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
 
 The installer MIME check accepts `application/octet-stream`,
 `application/x-msdownload`, `application/x-msdos-program`, or
 `application/vnd.microsoft.portable-executable`; an empty or missing
-`Content-Type` fails. `deploy/Caddyfile.site` pins `/downloads/*.exe` to
-`application/octet-stream` and `/downloads/*.sha256` to `text/plain` rather
-than relying on the host MIME table, so the checksum displays in the browser
-instead of downloading. The installer check streams the response body and
-fails when it is empty; it also hashes the served bytes and compares the
+`Content-Type` fails. The DMG check accepts `application/x-apple-diskimage` or
+`application/octet-stream`. `deploy/Caddyfile.site` pins `/downloads/*.exe` to
+`application/octet-stream`, `/downloads/*.dmg` to
+`application/x-apple-diskimage`, and `/downloads/*.sha256` to `text/plain`
+rather than relying on the host MIME table, so the checksum displays in the
+browser instead of downloading. Each download check streams the response body
+and fails when it is empty; it also hashes the served bytes and compares the
 digest with the first 64-hex value in the served `.sha256`, so a stale
 checksum fails the gate.
 
