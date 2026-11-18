@@ -169,21 +169,64 @@ const faqs = [
         <article class="platform platform--mac" id="macos" aria-labelledby="mac-title">
           <div class="platform__head">
             <p class="platform__eyebrow">macOS</p>
-            <span class="platform__tag">Not yet published</span>
+            <span class="platform__tag platform__tag--ready">Signed &amp; notarized</span>
           </div>
           <h3 id="mac-title">macOS 11 Big Sur+</h3>
           <p class="platform__detail">
-            Apple Silicon and Intel. The DMGs will be built by GitHub Actions on macOS runners.
+            Apple Silicon and Intel builds. Both DMGs are signed with a Developer ID certificate
+            and notarized by Apple.
           </p>
 
-          <div class="platform__pending">
-            <span class="platform__pending-label">Release link</span>
-            <span class="platform__pending-value">A signed DMG link will be added when a release is published.</span>
+          <div class="platform__downloads">
+            <div class="platform__download-row">
+              <div class="platform__download-meta">
+                <span class="platform__variant">Apple Silicon</span>
+                <span class="platform__filename">EasyAI-Worker-0.1.0-arm64.dmg</span>
+              </div>
+              <div class="platform__actions">
+                <a
+                  class="button button--primary platform__download"
+                  href="/downloads/EasyAI-Worker-0.1.0-arm64.dmg"
+                  download
+                >
+                  Download Apple Silicon DMG
+                </a>
+                <a
+                  class="platform__checksum"
+                  href="/downloads/EasyAI-Worker-0.1.0-arm64.dmg.sha256"
+                >
+                  SHA-256 checksum
+                </a>
+              </div>
+            </div>
+
+            <div class="platform__download-row">
+              <div class="platform__download-meta">
+                <span class="platform__variant">Intel</span>
+                <span class="platform__filename">EasyAI-Worker-0.1.0-x64.dmg</span>
+              </div>
+              <div class="platform__actions">
+                <a
+                  class="button button--primary platform__download"
+                  href="/downloads/EasyAI-Worker-0.1.0-x64.dmg"
+                  download
+                >
+                  Download Intel DMG
+                </a>
+                <a
+                  class="platform__checksum"
+                  href="/downloads/EasyAI-Worker-0.1.0-x64.dmg.sha256"
+                >
+                  SHA-256 checksum
+                </a>
+              </div>
+            </div>
           </div>
 
           <p class="platform__note">
-            The macOS builds will be signed and notarized when the Apple signing secrets are
-            configured. Until then, no DMG is published.
+            Open the DMG and drag EasyAI Worker to Applications. The app is signed and notarized.
+            Automatic Ollama setup is Windows-only for now; on macOS, install Ollama, pull LFM3,
+            then choose Check again in the app.
           </p>
         </article>
       </div>
@@ -204,10 +247,10 @@ const faqs = [
           <li class="join__step">
             <span class="join__number" aria-hidden="true">01</span>
             <div>
-              <h3>Download the installer</h3>
+              <h3>Download the app</h3>
               <p>
-                Save <code>EasyAI-Worker-Setup.exe</code> and, if you want to verify it, the
-                matching <code>.sha256</code> file.
+                Windows: save <code>EasyAI-Worker-Setup.exe</code>. macOS: save the arm64 or x64
+                DMG. Each has a matching <code>.sha256</code> file if you want to verify it.
               </p>
             </div>
           </li>
@@ -216,8 +259,10 @@ const faqs = [
             <div>
               <h3>Install the app</h3>
               <p>
-                Run the installer. It installs under <code>%LOCALAPPDATA%\EasyAI Worker</code>. If
-                SmartScreen appears, verify the file first, then choose More info → Run anyway.
+                Windows: run the installer; it installs under
+                <code>%LOCALAPPDATA%\EasyAI Worker</code>. If SmartScreen appears, verify the file
+                first, then choose More info → Run anyway. macOS: open the DMG and drag EasyAI
+                Worker to Applications.
               </p>
             </div>
           </li>
@@ -226,9 +271,10 @@ const faqs = [
             <div>
               <h3>Set up Ollama and LFM3</h3>
               <p>
-                Open the app’s Setup tab and choose <strong>Set up automatically</strong>. The app
-                downloads the pinned Ollama installer, verifies its checksum, installs it, and pulls
-                LFM3. You do not need to install Ollama yourself.
+                Windows: open the Setup tab and choose <strong>Set up automatically</strong>. The
+                app downloads the pinned Ollama installer, verifies its checksum, installs it, and
+                pulls LFM3. macOS: install Ollama, run <code>ollama pull lfm3</code>, then choose
+                <strong>Check again</strong> in the app.
               </p>
             </div>
           </li>
@@ -320,8 +366,8 @@ const faqs = [
       </div>
 
       <p class="requirements__footnote">
-        macOS 11 Big Sur+ is the target for the Mac build. It is not downloadable until the CI
-        release is published.
+        Both macOS DMGs are signed with a Developer ID certificate and notarized by Apple. The
+        Windows installer remains unsigned, so SmartScreen may warn.
       </p>
     </div>
   </section>
@@ -540,8 +586,7 @@ const faqs = [
   }
 
   .platform--mac {
-    border-style: dashed;
-    background: var(--surface-sunken);
+    border-top: var(--rail-width) solid var(--accent);
   }
 
   .platform__head {
@@ -592,6 +637,58 @@ const faqs = [
     color: var(--muted);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
+  }
+
+  .platform__downloads {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .platform__download-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    padding-block: var(--space-3);
+    border-top: var(--border-width) solid var(--line);
+  }
+
+  .platform__download-row:first-child {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .platform__download-row:last-child {
+    padding-bottom: 0;
+  }
+
+  .platform__download-meta {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .platform__variant {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .platform__filename {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .platform__download-row .platform__actions {
+    margin-top: 0;
+    margin-left: auto;
   }
 
   .platform__file {
@@ -659,31 +756,6 @@ const faqs = [
   .platform__warning-action {
     font-family: var(--font-mono);
     font-size: 0.8125rem;
-  }
-
-  .platform__pending {
-    display: grid;
-    gap: 2px;
-    padding: var(--space-3) var(--space-4);
-    border: var(--border-width) dashed var(--line-strong);
-    border-radius: var(--radius-input);
-    background: var(--canvas);
-  }
-
-  .platform__pending-label {
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 500;
-    line-height: 1.4;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
-  .platform__pending-value {
-    color: var(--ink);
-    font-size: var(--text-sm);
-    line-height: var(--leading-sm);
   }
 
   .platform__note {
@@ -981,6 +1053,10 @@ const faqs = [
 
     .platform__checksum {
       justify-content: center;
+      width: 100%;
+    }
+
+    .platform__download-row .platform__actions {
       width: 100%;
     }
   }

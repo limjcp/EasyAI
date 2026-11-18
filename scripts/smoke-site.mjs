@@ -5,11 +5,11 @@
  * Always checks that every required static route exists in `apps/web/dist`.
  * When `SITE_BASE_URL` is set, also checks the routes through a running
  * server (Caddy or an equivalent local static server), verifies the
- * unauthenticated API and cache behavior, and proves the served installer
- * matches its published SHA-256.
+ * unauthenticated API and cache behavior, and proves each served download
+ * (Windows installer and both macOS DMGs) matches its published SHA-256.
  *
  * Pass `--require-remote` to turn a missing `SITE_BASE_URL` into a failure.
- * Use that form as the post-deploy gate so the hosted installer, checksum,
+ * Use that form as the post-deploy gate so the hosted downloads, checksums,
  * and route checks cannot be skipped silently.
  */
 import { access, readFile } from 'node:fs/promises';
@@ -43,6 +43,31 @@ const installerContentTypes = new Set([
   'application/x-msdos-program',
   'application/vnd.microsoft.portable-executable',
 ]);
+
+// Caddy pins DMGs to `application/x-apple-diskimage`; accept octet-stream too
+// so local static servers and older host MIME tables still pass.
+const dmgContentTypes = new Set([
+  'application/x-apple-diskimage',
+  'application/octet-stream',
+]);
+
+const downloadArtifacts = [
+  {
+    path: '/downloads/EasyAI-Worker-Setup.exe',
+    label: 'Windows installer',
+    contentTypes: installerContentTypes,
+  },
+  {
+    path: '/downloads/EasyAI-Worker-0.1.0-arm64.dmg',
+    label: 'macOS arm64 DMG',
+    contentTypes: dmgContentTypes,
+  },
+  {
+    path: '/downloads/EasyAI-Worker-0.1.0-x64.dmg',
+    label: 'macOS x64 DMG',
+    contentTypes: dmgContentTypes,
+  },
+];
 
 const knownFlags = new Set(['--require-remote']);
 const unknownFlags = process.argv.slice(2).filter((arg) => !knownFlags.has(arg));
@@ -179,41 +204,38 @@ function firstSha256(body) {
   return match ? match[0].toLowerCase() : null;
 }
 
-async function checkDownloadArtifacts(base) {
-  console.log('\nDownload artifacts:');
-
-  const installerPath = '/downloads/EasyAI-Worker-Setup.exe';
-  let installerDigest = null;
+async function checkDownloadArtifact(base, artifact) {
+  let servedDigest = null;
   try {
-    const response = await remoteRequest(base, installerPath);
+    const response = await remoteRequest(base, artifact.path);
     const contentType = (response.headers.get('content-type') ?? '')
       .split(';')[0]
       .trim()
       .toLowerCase();
 
     if (response.status !== 200) {
-      fail(`${installerPath}: expected 200, got ${response.status}`);
+      fail(`${artifact.path}: expected 200, got ${response.status}`);
     } else {
       const { digest, bytes } = await hashResponseBody(response);
-      installerDigest = digest;
+      servedDigest = digest;
 
-      if (!installerContentTypes.has(contentType)) {
+      if (!artifact.contentTypes.has(contentType)) {
         fail(
-          `${installerPath}: expected a binary installer content type (${[...installerContentTypes].join(', ')}), got ${contentType || 'empty'}`,
+          `${artifact.path}: expected ${[...artifact.contentTypes].join(' or ')}, got ${contentType || 'empty'}`,
         );
       } else if (bytes === 0) {
-        fail(`${installerPath}: installer body is empty or unreadable`);
+        fail(`${artifact.path}: ${artifact.label} body is empty or unreadable`);
       } else {
         pass(
-          `${installerPath}: 200, non-empty ${contentType}, sha256 ${digest}`,
+          `${artifact.path}: 200, non-empty ${contentType}, sha256 ${digest}`,
         );
       }
     }
   } catch (error) {
-    fail(`${installerPath}: request failed (${error.message})`);
+    fail(`${artifact.path}: request failed (${error.message})`);
   }
 
-  const checksumPath = '/downloads/EasyAI-Worker-Setup.exe.sha256';
+  const checksumPath = `${artifact.path}.sha256`;
   try {
     const response = await remoteRequest(base, checksumPath);
     if (response.status !== 200) {
@@ -222,20 +244,29 @@ async function checkDownloadArtifacts(base) {
       const publishedDigest = firstSha256(await response.text());
       if (!publishedDigest) {
         fail(`${checksumPath}: body does not contain a 64-hex SHA-256 digest`);
-      } else if (installerDigest === null) {
+      } else if (servedDigest === null) {
         fail(
-          `${checksumPath}: cannot compare the published checksum because the installer check failed`,
+          `${checksumPath}: cannot compare the published checksum because the ${artifact.label} check failed`,
         );
-      } else if (installerDigest !== publishedDigest) {
+      } else if (servedDigest !== publishedDigest) {
         fail(
-          `${checksumPath}: served installer SHA-256 ${installerDigest} does not match the published ${publishedDigest}`,
+          `${checksumPath}: served ${artifact.label} SHA-256 ${servedDigest} does not match the published ${publishedDigest}`,
         );
       } else {
-        pass(`${checksumPath}: 200, checksum matches the served installer`);
+        pass(
+          `${checksumPath}: 200, checksum matches the served ${artifact.label}`,
+        );
       }
     }
   } catch (error) {
     fail(`${checksumPath}: request failed (${error.message})`);
+  }
+}
+
+async function checkDownloadArtifacts(base) {
+  console.log('\nDownload artifacts:');
+  for (const artifact of downloadArtifacts) {
+    await checkDownloadArtifact(base, artifact);
   }
 }
 

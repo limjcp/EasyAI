@@ -51,16 +51,24 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   const mac = page.locator('#macos');
   await expect(mac.getByRole('heading', { name: 'macOS 11 Big Sur+' })).toBeVisible();
   await expect(mac).toContainText(/Apple Silicon and Intel/i);
-  await expect(mac).toContainText(/signed DMG link will be added/i);
-  await expect(mac).toContainText(/signed and notarized when the Apple signing secrets/i);
-
-  await expect(page.locator('a[href*=".dmg"]')).toHaveCount(0);
+  await expect(mac).toContainText('Signed & notarized');
+  await expect(mac.getByRole('link', { name: 'Download Apple Silicon DMG' })).toHaveAttribute(
+    'href',
+    '/downloads/EasyAI-Worker-0.1.0-arm64.dmg',
+  );
+  await expect(mac.getByRole('link', { name: 'Download Intel DMG' })).toHaveAttribute(
+    'href',
+    '/downloads/EasyAI-Worker-0.1.0-x64.dmg',
+  );
+  await expect(mac.getByRole('link', { name: 'SHA-256 checksum' })).toHaveCount(2);
+  await expect(page.locator('a[href*=".dmg"]')).toHaveCount(4);
 
   const setup = page.getByRole('heading', { name: 'Set up Ollama and LFM3' });
   await expect(setup).toBeVisible();
   await expect(
-    page.getByText(/You do not need to install Ollama yourself/i),
+    page.getByText(/app downloads the pinned Ollama installer/i),
   ).toBeVisible();
+  await expect(page.getByText(/macOS: install Ollama/i)).toBeVisible();
 });
 
 test('a token request shows the token, expiry, and announces copied', async ({

@@ -1,11 +1,11 @@
 ---
 title: Install the worker
-description: Download the EasyAI Worker for Windows, get a one-time enrollment token, and join the public beta.
+description: Download the EasyAI Worker for Windows or macOS, get a one-time enrollment token, and join the public beta.
 order: 1
 group: Worker
 ---
 
-The worker app lets a Windows PC contribute spare capacity to the network. During the public
+The worker app lets a Windows or macOS PC contribute spare capacity to the network. During the public
 beta, download the installer and get a one-time enrollment token from the
 [download page](/download). Worker contribution is open during the beta; the inference API
 stays invite-only, and contributing does not create an API key.
@@ -15,7 +15,8 @@ date, workers stop connecting and the download page can no longer issue enrollme
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit.
+- Windows 10 or 11, 64-bit, or macOS 11 Big Sur or later.
+- Apple Silicon or Intel on macOS.
 - 8 GB RAM.
 - A 4 GB GPU or a CPU that can run LFM3-1.7B.
 - About 8 GB of free disk for the app, Ollama, and the LFM3 model.
@@ -28,30 +29,44 @@ The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not calla
 ## Download
 
 1. Open the [download page](/download).
-2. Download `EasyAI-Worker-Setup.exe` and its `.sha256` file.
-3. Compare the file hash with the published value:
+2. Windows: download `EasyAI-Worker-Setup.exe` and its `.sha256` file.
+   macOS: download `EasyAI-Worker-0.1.0-arm64.dmg` for Apple Silicon or
+   `EasyAI-Worker-0.1.0-x64.dmg` for Intel, plus its `.sha256` file.
+3. Compare the file hash with the published value.
+
+   Windows PowerShell:
 
    ```powershell
    Get-FileHash .\EasyAI-Worker-Setup.exe -Algorithm SHA256
    ```
 
-The installer is not code-signed. Windows SmartScreen may show "Windows protected your PC".
-After verifying the file came from the project and the checksum matches, choose
+   macOS:
+
+   ```bash
+   shasum -a 256 ~/Downloads/EasyAI-Worker-0.1.0-arm64.dmg
+   ```
+
+The Windows installer is not code-signed. Windows SmartScreen may show "Windows protected your
+PC". After verifying the file came from the project and the checksum matches, choose
 **More info → Run anyway**. A signed build is planned, not available.
 
-## macOS
-
-macOS 11 Big Sur+ is the target. Apple Silicon and Intel DMGs will be built by GitHub Actions on
-macOS runners. No DMG is published or available to install today; the [download page](/download)
-will link to one when a signed and notarized release is published.
-
 ## Install
+
+### Windows
 
 1. Run `EasyAI-Worker-Setup.exe`.
 2. Follow the wizard. The installer is per-user and installs under
    `%LOCALAPPDATA%\EasyAI Worker`; it does not require administrator rights or a UAC prompt.
 3. The current installer does not register the app at Windows sign-in. Autostart is stored as
-   a preference for the signed installer that is planned.
+   a preference for a future signed installer.
+
+### macOS
+
+Both DMGs are signed with a Developer ID Application certificate and notarized by Apple.
+
+1. Open the downloaded DMG.
+2. Drag **EasyAI Worker** to the Applications folder.
+3. Launch it from Applications. Gatekeeper should allow it without a right-click override.
 
 ## Set up Ollama and LFM3
 
@@ -92,7 +107,8 @@ for self-tests.
 
 ## Where data lives
 
-The app keeps local state under `%APPDATA%\EasyAI`:
+The app keeps local state under `%APPDATA%\EasyAI` on Windows and
+`~/Library/Application Support/EasyAI` on macOS:
 
 | Path | Contents |
 | --- | --- |

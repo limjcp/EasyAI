@@ -42,26 +42,36 @@ sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
 
 The trailing slash matters: `dist/` contents are copied into
 `/srv/easyai/web/`, not into a nested `dist` directory. `--exclude=/downloads`
-is required because `/srv/easyai/web/downloads` holds the hosted
-`EasyAI-Worker-Setup.exe` and its `.sha256`, which are not in `apps/web/dist/`.
-Without the exclusion, `--delete` removes the live installer and checksum.
+is required because `/srv/easyai/web/downloads` holds the Windows installer,
+both macOS DMGs, and their `.sha256` files, which are not in `apps/web/dist/`.
+Without the exclusion, `--delete` removes the live downloads.
 
-## Publish or restore the installer
+## Publish or restore downloads
 
 After a deploy or rollback, confirm `/srv/easyai/web/downloads/` still contains
-the installer and checksum. If it is empty, restore the files from the previous
-artifact or publish a fresh build:
+the installer, both DMGs, and their checksums. If files are missing, restore
+them from the previous artifact or publish a fresh build:
 
 ```bash
 sudo mkdir -p /srv/easyai/web/downloads
 sudo install -m 0644 EasyAI-Worker-Setup.exe \
   /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
-sha256sum /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe \
-  | awk '{ print $1 }' \
-  | sudo tee /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe.sha256 >/dev/null
+sudo install -m 0644 EasyAI-Worker-0.1.0-arm64.dmg \
+  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-arm64.dmg
+sudo install -m 0644 EasyAI-Worker-0.1.0-x64.dmg \
+  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-x64.dmg
+
+for file in EasyAI-Worker-Setup.exe \
+  EasyAI-Worker-0.1.0-arm64.dmg \
+  EasyAI-Worker-0.1.0-x64.dmg; do
+  sha256sum "/srv/easyai/web/downloads/$file" \
+    | awk '{ print $1 }' \
+    | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
+done
 ```
 
-Build the unsigned installer as described in
+Build the unsigned Windows installer and signed/notarized macOS DMGs as
+described in
 [`docs/runbooks/worker-release.md`](../docs/runbooks/worker-release.md), then
 run the post-deploy gate from the repository root:
 
@@ -69,7 +79,7 @@ run the post-deploy gate from the repository root:
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-The gate hashes the served installer bytes and fails on a checksum mismatch.
+The gate hashes each served download and fails on a checksum mismatch.
 
 ## Include the Caddy snippet
 

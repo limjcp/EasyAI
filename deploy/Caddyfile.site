@@ -47,14 +47,15 @@ example.com {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	}
 
-	# The installer is a binary but the checksum is text. Go's MIME table and
-	# host MIME databases disagree on `.exe` (octet-stream, x-msdownload,
-	# x-msdos-program), and file_server only guesses when Content-Type is unset.
-	# `header` is ordered before file_server, so pin both types here and do not
-	# depend on the host. Cache behavior is unchanged: /downloads/* still
-	# matches the no-cache rule below.
+	# Binaries and checksums. Go's MIME table and host MIME databases disagree
+	# on `.exe` and `.dmg`, and file_server only guesses when Content-Type is
+	# unset. `header` is ordered before file_server, so pin all three types here.
+	# Cache behavior is unchanged: /downloads/* still matches the no-cache rule
+	# below.
 	@downloadsInstaller path /downloads/*.exe
 	header @downloadsInstaller Content-Type application/octet-stream
+	@downloadsDmg path /downloads/*.dmg
+	header @downloadsDmg Content-Type application/x-apple-diskimage
 	@downloadsChecksum path /downloads/*.sha256
 	header @downloadsChecksum Content-Type text/plain
 
