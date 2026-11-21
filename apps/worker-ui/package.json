@@ -15,6 +15,7 @@
     "test:core": "cargo test --manifest-path src-tauri/Cargo.toml -p easyai-worker-core",
     "test:app": "cargo build --manifest-path src-tauri/Cargo.toml",
     "bundle:sidecar": "node scripts/bundle-sidecar.mjs",
+    "icon": "node scripts/generate-konx-icon.mjs",
     "package:app": "pnpm run bundle:sidecar && tauri build && node scripts/name-installer.mjs",
     "package:app:mac": "pnpm run bundle:sidecar && tauri build --bundles app,dmg",
     "build:e2e-harness": "cargo build --manifest-path src-tauri/Cargo.toml -p easyai-worker-core --example supervisor_harness",
@@ -29,6 +30,7 @@
     "@types/node": "^22.19.0",
     "esbuild": "^0.28.2",
     "postject": "1.0.0-alpha.6",
+    "sharp": "^0.35.5",
     "typescript": "^5.9.3",
     "vite": "^7.1.0",
     "vitest": "^5.0.5"
