@@ -1,12 +1,13 @@
 # Public site runbook
 
-Operational notes for the static EasyAI public site in `apps/web`. The site is
+Operational notes for the static KONX public site in `apps/web`. The site is
 built with Astro, served by Caddy from `/srv/easyai/web`, and calls the Fastify
-API on the same origin. It is live for the one-week public worker beta at
-`https://easyai.easyportal.live`; the control plane is deleted on 22 November
-2026. The public flow is `/download`: the page links the hosted Windows
-installer, publishes its SHA-256, and issues one-time worker enrollment tokens.
-The inference API remains invite-only.
+API on the same origin. It is live for the public worker beta at
+`https://easyai.easyportal.live`; the control plane is deleted on 30 November
+2026, 11:59 PM ET (1 December 2026, 04:59 UTC). The public flow is `/download`:
+the page links the hosted Windows installer and both macOS DMGs, publishes their
+SHA-256 values, and issues one-time worker enrollment tokens. The inference API
+remains invite-only.
 
 Prerequisites: Node.js 22 or newer, pnpm 10.34.9, and access to the deploy host.
 
@@ -61,16 +62,16 @@ them from the previous artifact or publish a fresh build:
 
 ```bash
 sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 EasyAI-Worker-Setup.exe \
-  /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
-sudo install -m 0644 EasyAI-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 EasyAI-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-x64.dmg
+sudo install -m 0644 KONX-Worker-Setup.exe \
+  /srv/easyai/web/downloads/KONX-Worker-Setup.exe
+sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
+sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
 
-for file in EasyAI-Worker-Setup.exe \
-  EasyAI-Worker-0.1.0-arm64.dmg \
-  EasyAI-Worker-0.1.0-x64.dmg; do
+for file in KONX-Worker-Setup.exe \
+  KONX-Worker-0.1.0-arm64.dmg \
+  KONX-Worker-0.1.0-x64.dmg; do
   sha256sum "/srv/easyai/web/downloads/$file" \
     | awk '{ print $1 }' \
     | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
@@ -198,12 +199,12 @@ Expected statuses:
 | `GET /health` | 200 |
 | `GET /not-a-page` | 404 with `404.html` |
 | `POST /v1/chat/completions` without a key | 401 |
-| `GET /downloads/EasyAI-Worker-Setup.exe` | 200, non-empty body, binary content type |
-| `GET /downloads/EasyAI-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest that matches the served installer, `text/plain` |
-| `GET /downloads/EasyAI-Worker-0.1.0-arm64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
-| `GET /downloads/EasyAI-Worker-0.1.0-arm64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served arm64 DMG, `text/plain` |
-| `GET /downloads/EasyAI-Worker-0.1.0-x64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
-| `GET /downloads/EasyAI-Worker-0.1.0-x64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served x64 DMG, `text/plain` |
+| `GET /downloads/KONX-Worker-Setup.exe` | 200, non-empty body, binary content type |
+| `GET /downloads/KONX-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest that matches the served installer, `text/plain` |
+| `GET /downloads/KONX-Worker-0.1.0-arm64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
+| `GET /downloads/KONX-Worker-0.1.0-arm64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served arm64 DMG, `text/plain` |
+| `GET /downloads/KONX-Worker-0.1.0-x64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
+| `GET /downloads/KONX-Worker-0.1.0-x64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served x64 DMG, `text/plain` |
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
 
 The installer MIME check accepts `application/octet-stream`,
@@ -332,7 +333,7 @@ SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --requi
 ## C1-first launch gate (pre-launch record)
 
 These were the pre-launch conditions for the beta; they remain the acceptance
-record. The site is now live for the one-week beta, so ongoing changes use the
+record. The site is now live for the beta, so ongoing changes use the
 deploy and rollback gate above.
 
 Publish only after all of these are true:
@@ -399,8 +400,8 @@ throttling, and Playwright's bundled Chromium. The built `dist` was served by a
 local static server that reproduces the Caddy routing and gzip compression.
 `GET /v1/public/status` was mocked with a valid 200 snapshot because the
 production API was not yet deployed in that measurement environment; the mock
-was a measurement harness, not site data. The API is now live for the one-week
-public beta, so a re-run would read the real status endpoint (and can legitimately
+was a measurement harness, not site data. The API is now live for the public
+beta, so a re-run would read the real status endpoint (and can legitimately
 return `503` when the network is unavailable).
 
 ```bash

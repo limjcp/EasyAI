@@ -1,6 +1,6 @@
 # Worker release runbook (Windows + macOS)
 
-Builds the EasyAI Worker desktop app (Tauri 2 shell plus the Node SEA sidecar)
+Builds the KONX Worker desktop app (Tauri 2 shell plus the Node SEA sidecar)
 for Windows and macOS. The workflow is `.github/workflows/worker-release.yml`.
 
 The Windows NSIS installer must be built on Windows. The macOS DMGs must be
@@ -9,9 +9,10 @@ repository's Windows CI job does not build or sign macOS binaries.
 
 ## Beta window
 
-This is a temporary public beta: the control plane VM expires on **22 November
-2026**. Release artifacts and download links are for that beta window only; do
-not present them as long-lived support. The inference API remains invite-only.
+This is a temporary public beta: the control plane VM expires on **30 November
+2026, 11:59 PM ET (1 December 2026, 04:59 UTC)**. Release artifacts and download
+links are for that beta window only; do not present them as long-lived support.
+The inference API remains invite-only.
 
 ## What runs where
 
@@ -212,7 +213,7 @@ exported without the private key.
 - **Command:** `pnpm --filter @easyai/worker-ui package:app` (sidecar, Tauri
   NSIS build, then `scripts/name-installer.mjs`).
 - **Output:** `apps/worker-ui/src-tauri/target/release/bundle/nsis/*.exe`,
-  including the documented `EasyAI-Worker-Setup.exe` copy.
+  including the documented `KONX-Worker-Setup.exe` copy.
 - **The Windows installer is unsigned.** It is not code-signed and will trigger
   Windows SmartScreen ("Unknown publisher"). Do not describe it as signed. The
   download page must keep the SmartScreen warning.
@@ -222,18 +223,18 @@ exported without the private key.
 
 Build the installer on Windows with
 `pnpm --filter @easyai/worker-ui package:app`, then copy the produced
-`apps/worker-ui/src-tauri/target/release/bundle/nsis/EasyAI-Worker-Setup.exe`
+`apps/worker-ui/src-tauri/target/release/bundle/nsis/KONX-Worker-Setup.exe`
 to the deploy host. Do **not** commit the installer binary; the hosted files
 are server state.
 
 ```bash
 # Run on the deploy host. Copy the built installer there first.
 sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 EasyAI-Worker-Setup.exe \
-  /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
-sha256sum /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe \
+sudo install -m 0644 KONX-Worker-Setup.exe \
+  /srv/easyai/web/downloads/KONX-Worker-Setup.exe
+sha256sum /srv/easyai/web/downloads/KONX-Worker-Setup.exe \
   | awk '{ print $1 }' \
-  | sudo tee /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe.sha256 >/dev/null
+  | sudo tee /srv/easyai/web/downloads/KONX-Worker-Setup.exe.sha256 >/dev/null
 ```
 
 `/srv/easyai/web/downloads/` is not part of `apps/web/dist/`, so every site

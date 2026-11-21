@@ -56,23 +56,23 @@ const faqs = [
       'The Windows build is unsigned, so SmartScreen may show “Windows protected your PC”. Verify the SHA-256, then choose More info → Run anyway. A signed build is planned, not available.',
   },
   {
-    question: 'What happens on 22 November 2026?',
+    question: 'What happens on 30 November 2026?',
     answer:
-      'The control plane is deleted. Workers stop connecting, and this page can no longer issue enrollment tokens. Treat this public beta as temporary.',
+      'The control plane is deleted at 11:59 PM ET (1 December 2026, 04:59 UTC). Workers stop connecting, and this page can no longer issue enrollment tokens. Treat this public beta as temporary.',
   },
 ];
 ---
 
 <BaseLayout
   title="Download the worker"
-  description="Download the EasyAI Worker for Windows, get a one-time enrollment token, and contribute spare GPU or CPU time. The public beta ends 22 November 2026. The API stays invite-only."
+  description="Download the KONX Worker for Windows or macOS, get a one-time enrollment token, and contribute spare GPU or CPU time. The public beta ends 30 November 2026, 11:59 PM ET (1 December 2026, 04:59 UTC). The API stays invite-only."
   canonicalPath="/download"
 >
   <section class="hero" aria-labelledby="download-title">
     <div class="container hero__grid">
       <div class="hero__copy">
-        <p class="eyebrow">Public beta · Windows worker</p>
-        <h1 id="download-title">Run EasyAI on your PC.</h1>
+        <p class="eyebrow">Public beta · Windows and macOS worker</p>
+        <h1 id="download-title">Run KONX Worker on your PC.</h1>
         <p class="lede">
           Contribute spare GPU or CPU time to the network. The inference API stays invite-only;
           contributing a PC does not create an API key or an account.
@@ -81,16 +81,17 @@ const faqs = [
           <a class="button button--primary" href="#windows">Get the Windows build</a>
           <a class="button button--secondary" href="#token">Get an enrollment token</a>
         </div>
-        <p class="hero__note">Windows 10/11 x64 · macOS in progress · no account needed</p>
+        <p class="hero__note">Windows 10/11 x64 · macOS Apple Silicon and Intel · no account needed</p>
       </div>
 
       <aside class="beta" aria-labelledby="beta-title">
         <div class="beta__head">
           <p class="beta__label">Beta notice</p>
-          <span class="beta__tag">One week</span>
+          <span class="beta__tag">Temporary</span>
         </div>
         <h2 class="beta__title" id="beta-title">
-          This control plane is deleted on 22 November 2026.
+          This control plane is deleted on 30 November 2026, 11:59 PM ET (1 December 2026, 04:59
+          UTC).
         </h2>
         <p class="beta__body">
           This is a temporary public beta. After that date, workers stop connecting and this page
@@ -118,8 +119,8 @@ const faqs = [
           <h2 id="platforms-title">Pick your platform.</h2>
         </div>
         <p class="lede">
-          Download the Windows installer below. CI will produce macOS DMGs; a signed link will be
-          added here when a release is published.
+          Download the Windows installer or a macOS DMG below. The Windows build is unsigned; the
+          macOS builds are signed and notarized.
         </p>
       </div>
 
@@ -137,7 +138,7 @@ const faqs = [
           <dl class="platform__file">
             <div>
               <dt>File</dt>
-              <dd>EasyAI-Worker-Setup.exe</dd>
+              <dd>KONX-Worker-Setup.exe</dd>
             </div>
             <div>
               <dt>Architecture</dt>
@@ -148,13 +149,13 @@ const faqs = [
           <div class="platform__actions">
             <a
               class="button button--primary platform__download"
-              href="/downloads/EasyAI-Worker-Setup.exe"
+              href="/downloads/KONX-Worker-Setup.exe"
             >
               Download installer
             </a>
             <a
               class="platform__checksum"
-              href="/downloads/EasyAI-Worker-Setup.exe.sha256"
+              href="/downloads/KONX-Worker-Setup.exe.sha256"
             >
               SHA-256 checksum
             </a>
@@ -181,19 +182,19 @@ const faqs = [
             <div class="platform__download-row">
               <div class="platform__download-meta">
                 <span class="platform__variant">Apple Silicon</span>
-                <span class="platform__filename">EasyAI-Worker-0.1.0-arm64.dmg</span>
+                <span class="platform__filename">KONX-Worker-0.1.0-arm64.dmg</span>
               </div>
               <div class="platform__actions">
                 <a
                   class="button button--primary platform__download"
-                  href="/downloads/EasyAI-Worker-0.1.0-arm64.dmg"
+                  href="/downloads/KONX-Worker-0.1.0-arm64.dmg"
                   download
                 >
                   Download Apple Silicon DMG
                 </a>
                 <a
                   class="platform__checksum"
-                  href="/downloads/EasyAI-Worker-0.1.0-arm64.dmg.sha256"
+                  href="/downloads/KONX-Worker-0.1.0-arm64.dmg.sha256"
                 >
                   SHA-256 checksum
                 </a>
@@ -203,19 +204,19 @@ const faqs = [
             <div class="platform__download-row">
               <div class="platform__download-meta">
                 <span class="platform__variant">Intel</span>
-                <span class="platform__filename">EasyAI-Worker-0.1.0-x64.dmg</span>
+                <span class="platform__filename">KONX-Worker-0.1.0-x64.dmg</span>
               </div>
               <div class="platform__actions">
                 <a
                   class="button button--primary platform__download"
-                  href="/downloads/EasyAI-Worker-0.1.0-x64.dmg"
+                  href="/downloads/KONX-Worker-0.1.0-x64.dmg"
                   download
                 >
                   Download Intel DMG
                 </a>
                 <a
                   class="platform__checksum"
-                  href="/downloads/EasyAI-Worker-0.1.0-x64.dmg.sha256"
+                  href="/downloads/KONX-Worker-0.1.0-x64.dmg.sha256"
                 >
                   SHA-256 checksum
                 </a>
@@ -224,7 +225,7 @@ const faqs = [
           </div>
 
           <p class="platform__note">
-            Open the DMG and drag EasyAI Worker to Applications. The app is signed and notarized.
+            Open the DMG and drag KONX Worker to Applications. The app is signed and notarized.
             Automatic Ollama setup is Windows-only for now; on macOS, install Ollama, pull LFM3,
             then choose Check again in the app.
           </p>
@@ -249,7 +250,7 @@ const faqs = [
             <div>
               <h3>Download the app</h3>
               <p>
-                Windows: save <code>EasyAI-Worker-Setup.exe</code>. macOS: save the arm64 or x64
+                Windows: save <code>KONX-Worker-Setup.exe</code>. macOS: save the arm64 or x64
                 DMG. Each has a matching <code>.sha256</code> file if you want to verify it.
               </p>
             </div>
@@ -260,8 +261,8 @@ const faqs = [
               <h3>Install the app</h3>
               <p>
                 Windows: run the installer; it installs under
-                <code>%LOCALAPPDATA%\EasyAI Worker</code>. If SmartScreen appears, verify the file
-                first, then choose More info → Run anyway. macOS: open the DMG and drag EasyAI
+                <code>%LOCALAPPDATA%\KONX Worker</code>. If SmartScreen appears, verify the file
+                first, then choose More info → Run anyway. macOS: open the DMG and drag KONX
                 Worker to Applications.
               </p>
             </div>

@@ -1,10 +1,10 @@
-# EasyAI public site deployment
+# KONX public site deployment
 
 This directory contains the Caddy snippet and artifact-copy notes for the
-public website. The site and API are live for the one-week public worker beta
-at `https://easyai.easyportal.live`; the control plane is deleted on
-22 November 2026. Treat this deployment as temporary and do not present it as
-long-lived support.
+public website. The site and API are live for the public worker beta at
+`https://easyai.easyportal.live`; the control plane is deleted on
+30 November 2026, 11:59 PM ET (1 December 2026, 04:59 UTC). Treat this
+deployment as temporary and do not present it as long-lived support.
 
 ## Scope
 
@@ -12,7 +12,7 @@ long-lived support.
   copy, the hosted Windows installer under `/downloads`, and a local
   Caddy/static smoke test.
 - The current deployment serves the public site, proxies `/v1` and `/health` to
-  the live API, publishes `EasyAI-Worker-Setup.exe` with its SHA-256, and
+  the live API, publishes `KONX-Worker-Setup.exe` with its SHA-256, and
   exposes `POST /v1/worker/enroll-token` for the `/download` page. Worker
   contribution is public during the beta; the inference API is invite-only.
 - `/srv/easyai/web/downloads/` is server state, not build output. Exclude it
@@ -54,16 +54,16 @@ them from the previous artifact or publish a fresh build:
 
 ```bash
 sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 EasyAI-Worker-Setup.exe \
-  /srv/easyai/web/downloads/EasyAI-Worker-Setup.exe
-sudo install -m 0644 EasyAI-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 EasyAI-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/EasyAI-Worker-0.1.0-x64.dmg
+sudo install -m 0644 KONX-Worker-Setup.exe \
+  /srv/easyai/web/downloads/KONX-Worker-Setup.exe
+sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
+sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
 
-for file in EasyAI-Worker-Setup.exe \
-  EasyAI-Worker-0.1.0-arm64.dmg \
-  EasyAI-Worker-0.1.0-x64.dmg; do
+for file in KONX-Worker-Setup.exe \
+  KONX-Worker-0.1.0-arm64.dmg \
+  KONX-Worker-0.1.0-x64.dmg; do
   sha256sum "/srv/easyai/web/downloads/$file" \
     | awk '{ print $1 }' \
     | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null

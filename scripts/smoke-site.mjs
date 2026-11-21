@@ -53,17 +53,20 @@ const dmgContentTypes = new Set([
 
 const downloadArtifacts = [
   {
-    path: '/downloads/EasyAI-Worker-Setup.exe',
+    path: '/downloads/KONX-Worker-Setup.exe',
+    checksumPath: '/downloads/KONX-Worker-Setup.exe.sha256',
     label: 'Windows installer',
     contentTypes: installerContentTypes,
   },
   {
-    path: '/downloads/EasyAI-Worker-0.1.0-arm64.dmg',
+    path: '/downloads/KONX-Worker-0.1.0-arm64.dmg',
+    checksumPath: '/downloads/KONX-Worker-0.1.0-arm64.dmg.sha256',
     label: 'macOS arm64 DMG',
     contentTypes: dmgContentTypes,
   },
   {
-    path: '/downloads/EasyAI-Worker-0.1.0-x64.dmg',
+    path: '/downloads/KONX-Worker-0.1.0-x64.dmg',
+    checksumPath: '/downloads/KONX-Worker-0.1.0-x64.dmg.sha256',
     label: 'macOS x64 DMG',
     contentTypes: dmgContentTypes,
   },
@@ -235,7 +238,7 @@ async function checkDownloadArtifact(base, artifact) {
     fail(`${artifact.path}: request failed (${error.message})`);
   }
 
-  const checksumPath = `${artifact.path}.sha256`;
+  const checksumPath = artifact.checksumPath;
   try {
     const response = await remoteRequest(base, checksumPath);
     if (response.status !== 200) {

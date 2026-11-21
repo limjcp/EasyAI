@@ -10,8 +10,9 @@ beta, download the installer and get a one-time enrollment token from the
 [download page](/download). Worker contribution is open during the beta; the inference API
 stays invite-only, and contributing does not create an API key.
 
-The public beta is temporary. The control plane is deleted on **22 November 2026**. After that
-date, workers stop connecting and the download page can no longer issue enrollment tokens.
+The public beta is temporary. The control plane is deleted on **30 November 2026, 11:59 PM ET
+(1 December 2026, 04:59 UTC)**. After that date, workers stop connecting and the download page can
+no longer issue enrollment tokens.
 
 ## Requirements
 
@@ -123,8 +124,9 @@ firewall ports.
 
 ## When the beta ends
 
-The control plane is deleted on 22 November 2026. The app stops connecting, and the network no
-longer accepts jobs. Do not use the worker for anything that must keep running after that date.
+The control plane is deleted on 30 November 2026, 11:59 PM ET (1 December 2026, 04:59 UTC). The
+app stops connecting, and the network no longer accepts jobs. Do not use the worker for anything
+that must keep running after that date.
 
 ## Next steps
 

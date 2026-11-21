@@ -24,11 +24,14 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   await page.goto('/download');
 
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Run EasyAI on your PC.' }),
+    page.getByRole('heading', { level: 1, name: 'Run KONX Worker on your PC.' }),
   ).toBeVisible();
+  await expect(page.locator('body')).toContainText('KONX Worker');
+  await expect(page.locator('body')).toContainText('30 November 2026');
+  await expect(page.locator('body')).not.toContainText('22 November 2026');
 
   const beta = page.getByRole('complementary', {
-    name: /control plane is deleted on 22 November 2026/i,
+    name: /control plane is deleted on 30 November 2026/i,
   });
   await expect(beta).toBeVisible();
   await expect(beta).toContainText(/temporary public beta/i);
@@ -38,13 +41,15 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   await expect(windows.getByRole('heading', { name: 'Windows 10/11 x64' })).toBeVisible();
   await expect(windows).toContainText('Public beta');
   await expect(windows.getByText('Available')).toHaveCount(0);
+  await expect(windows.locator('a[href="/downloads/KONX-Worker-Setup.exe"]')).toHaveCount(1);
   await expect(windows.getByRole('link', { name: 'Download installer' })).toHaveAttribute(
     'href',
-    '/downloads/EasyAI-Worker-Setup.exe',
+    '/downloads/KONX-Worker-Setup.exe',
   );
+  await expect(windows.locator('a[href="/downloads/KONX-Worker-Setup.exe.sha256"]')).toHaveCount(1);
   await expect(windows.getByRole('link', { name: 'SHA-256 checksum' })).toHaveAttribute(
     'href',
-    '/downloads/EasyAI-Worker-Setup.exe.sha256',
+    '/downloads/KONX-Worker-Setup.exe.sha256',
   );
   await expect(windows.getByText(/Unsigned build — SmartScreen will warn/i)).toBeVisible();
 
@@ -52,14 +57,26 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   await expect(mac.getByRole('heading', { name: 'macOS 11 Big Sur+' })).toBeVisible();
   await expect(mac).toContainText(/Apple Silicon and Intel/i);
   await expect(mac).toContainText('Signed & notarized');
+  await expect(
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-arm64.dmg"]'),
+  ).toHaveCount(1);
   await expect(mac.getByRole('link', { name: 'Download Apple Silicon DMG' })).toHaveAttribute(
     'href',
-    '/downloads/EasyAI-Worker-0.1.0-arm64.dmg',
+    '/downloads/KONX-Worker-0.1.0-arm64.dmg',
   );
+  await expect(
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-arm64.dmg.sha256"]'),
+  ).toHaveCount(1);
+  await expect(
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-x64.dmg"]'),
+  ).toHaveCount(1);
   await expect(mac.getByRole('link', { name: 'Download Intel DMG' })).toHaveAttribute(
     'href',
-    '/downloads/EasyAI-Worker-0.1.0-x64.dmg',
+    '/downloads/KONX-Worker-0.1.0-x64.dmg',
   );
+  await expect(
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-x64.dmg.sha256"]'),
+  ).toHaveCount(1);
   await expect(mac.getByRole('link', { name: 'SHA-256 checksum' })).toHaveCount(2);
   await expect(page.locator('a[href*=".dmg"]')).toHaveCount(4);
 
