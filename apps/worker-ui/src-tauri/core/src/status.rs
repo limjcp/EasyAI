@@ -3,6 +3,36 @@
 
 use serde::{Deserialize, Serialize};
 
+/// One credit-ledger entry in the contributor wallet view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletEvent {
+    pub id: String,
+    /// `job_reward` or `uptime_bonus`.
+    pub kind: String,
+    pub amount_units: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_key: Option<String>,
+    pub created_at: String,
+}
+
+/// Read-only contributor wallet snapshot (`GET /v1/worker/wallet`), forwarded
+/// verbatim from the sidecar. Internal credits only: non-spendable and beta by
+/// definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletSnapshot {
+    pub currency: String,
+    pub spendable: bool,
+    pub beta: bool,
+    pub balance_units: i64,
+    pub today_earned_units: i64,
+    pub lifetime_earned_units: i64,
+    pub recent: Vec<WalletEvent>,
+}
+
 /// The sidecar's `GET /status` payload (Task 3). Optional fields are omitted
 /// on the wire, so they default to `None` here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +47,8 @@ pub struct SidecarStatus {
     pub jobs_completed: u64,
     pub tokens_produced: u64,
     pub uptime_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet: Option<WalletSnapshot>,
 }
 
 /// What the UI polls. `state` is uppercase and always present; counters are
@@ -38,6 +70,9 @@ pub struct StatusView {
     pub restarts: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// Present only when the live sidecar reported a wallet; omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet: Option<WalletSnapshot>,
 }
 
 impl StatusView {
@@ -54,6 +89,7 @@ impl StatusView {
             uptime_ms: 0,
             restarts,
             last_error,
+            wallet: None,
         }
     }
 
@@ -79,6 +115,7 @@ impl StatusView {
             uptime_ms: status.uptime_ms,
             restarts,
             last_error: None,
+            wallet: status.wallet,
         }
     }
 }
@@ -116,5 +153,92 @@ mod tests {
         let status: SidecarStatus = serde_json::from_str(wire).unwrap();
         assert!(status.job_id.is_none());
         assert!(status.model.is_none());
+        assert!(status.wallet.is_none());
+    }
+
+    #[test]
+    fn forwards_wallet_from_sidecar() {
+        let status: SidecarStatus = serde_json::from_value(serde_json::json!({
+            "state": "IDLE",
+            "jobsCompleted": 1,
+            "tokensProduced": 12,
+            "uptimeMs": 1000,
+            "wallet": {
+                "currency": "credits",
+                "spendable": false,
+                "beta": true,
+                "balanceUnits": 12,
+                "todayEarnedUnits": 12,
+                "lifetimeEarnedUnits": 12,
+                "recent": [{
+                    "id": "t1",
+                    "kind": "job_reward",
+                    "amountUnits": 12,
+                    "jobId": "j1",
+                    "modelKey": "lfm3",
+                    "createdAt": "2026-11-21T12:00:00.000Z"
+                }]
+            }
+        }))
+        .unwrap();
+        let view = StatusView::from_sidecar(status, 0);
+        assert_eq!(view.wallet.unwrap().balance_units, 12);
+    }
+
+    #[test]
+    fn wallet_serializes_camel_case_for_the_webview() {
+        let status: SidecarStatus = serde_json::from_value(serde_json::json!({
+            "state": "IDLE",
+            "jobsCompleted": 0,
+            "tokensProduced": 0,
+            "uptimeMs": 5,
+            "wallet": {
+                "currency": "credits",
+                "spendable": false,
+                "beta": true,
+                "balanceUnits": -3,
+                "todayEarnedUnits": 0,
+                "lifetimeEarnedUnits": 7,
+                "recent": [{
+                    "id": "t2",
+                    "kind": "uptime_bonus",
+                    "amountUnits": 7,
+                    "createdAt": "2026-11-21T13:00:00.000Z"
+                }]
+            }
+        }))
+        .unwrap();
+        let value = serde_json::to_value(StatusView::from_sidecar(status, 0)).unwrap();
+        assert_eq!(value["wallet"]["balanceUnits"], -3);
+        assert_eq!(value["wallet"]["todayEarnedUnits"], 0);
+        assert_eq!(value["wallet"]["lifetimeEarnedUnits"], 7);
+        assert_eq!(value["wallet"]["recent"][0]["amountUnits"], 7);
+        assert_eq!(
+            value["wallet"]["recent"][0]["createdAt"],
+            "2026-11-21T13:00:00.000Z"
+        );
+        assert!(value["wallet"]["recent"][0].get("jobId").is_none());
+        assert!(value["wallet"]["recent"][0].get("modelKey").is_none());
+    }
+
+    #[test]
+    fn omitted_wallet_is_absent_from_the_view() {
+        let status: SidecarStatus = serde_json::from_value(serde_json::json!({
+            "state": "IDLE",
+            "jobsCompleted": 0,
+            "tokensProduced": 0,
+            "uptimeMs": 5
+        }))
+        .unwrap();
+        assert!(status.wallet.is_none());
+
+        let value = serde_json::to_value(StatusView::from_sidecar(status, 0)).unwrap();
+        assert!(value.get("wallet").is_none());
+    }
+
+    #[test]
+    fn down_clears_wallet() {
+        let view = StatusView::down(0, None);
+        assert!(view.wallet.is_none());
     }
 }

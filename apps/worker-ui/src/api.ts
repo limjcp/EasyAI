@@ -7,6 +7,30 @@ import type { Policy } from './policy';
  * testable without a window.
  */
 
+/** One credit-ledger entry in the contributor wallet view. */
+export interface WalletEvent {
+  id: string;
+  kind: 'job_reward' | 'uptime_bonus';
+  amountUnits: number;
+  jobId?: string;
+  modelKey?: string;
+  createdAt: string;
+}
+
+/**
+ * Read-only contributor wallet snapshot forwarded from the sidecar. Internal
+ * credits only: non-spendable and beta by definition.
+ */
+export interface WalletSnapshot {
+  currency: 'credits';
+  spendable: false;
+  beta: true;
+  balanceUnits: number;
+  todayEarnedUnits: number;
+  lifetimeEarnedUnits: number;
+  recent: WalletEvent[];
+}
+
 export interface StatusView {
   /** `DOWN`, `STARTING`, `PAUSED`, `ERROR`, or a Task 3 sidecar state. */
   state: string;
@@ -17,6 +41,8 @@ export interface StatusView {
   uptimeMs: number;
   restarts: number;
   lastError?: string;
+  /** Present only when the live sidecar reported a wallet. */
+  wallet?: WalletSnapshot;
 }
 
 /** Progress from the one-click Ollama + LFM3 setup. */
