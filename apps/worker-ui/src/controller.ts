@@ -275,7 +275,7 @@ export class WorkerController implements Controller {
     await this.refreshStatus();
     this.notify(
       'success',
-      'Revoked. This computer was removed from the EasyAI network. Downloaded models are still on this PC.',
+      'Revoked. This computer was removed from the KONX network. Downloaded models are still on this PC.',
     );
   }
 
@@ -300,7 +300,7 @@ export class WorkerController implements Controller {
 
     const status = this.status;
     const profile: Record<string, unknown> = {
-      app: 'EasyAI Worker',
+      app: 'KONX Worker',
       version: APP_VERSION,
       generatedAt: new Date().toISOString(),
       dataDir: this.dataDir,

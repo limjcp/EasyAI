@@ -99,7 +99,7 @@ export function mountSetup(controller: Controller): void {
     if (ready && !lastReady) {
       controller.notify(
         'success',
-        'Setup complete. Continue to enrollment to join the network.',
+        'Setup complete. Continue to enrollment to join the KONX network.',
       );
     }
     lastReady = ready;

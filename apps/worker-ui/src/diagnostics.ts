@@ -131,8 +131,8 @@ export function buildDiagnosticsBundle(
   };
 }
 
-/** `easyai-worker-diagnostics-2026-11-01T12-34-56-789Z.json` */
+/** `konx-worker-diagnostics-2026-11-01T12-34-56-789Z.json` */
 export function diagnosticsFileName(date: Date = new Date()): string {
   const stamp = date.toISOString().replace(/[:.]/g, '-');
-  return `easyai-worker-diagnostics-${stamp}.json`;
+  return `konx-worker-diagnostics-${stamp}.json`;
 }

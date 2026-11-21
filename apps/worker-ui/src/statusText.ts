@@ -17,8 +17,8 @@ export const STATE_HINT: Record<string, string> = {
   PAUSED: 'The worker is stopped and will wait until you resume.',
   ERROR:
     'The worker stopped after repeated failures. Read the last error, then try Start contributing again.',
-  IDLE: 'The worker is connected and waiting for EasyAI to send a job.',
-  RESERVED: 'EasyAI assigned a job; the worker is preparing it.',
+  IDLE: 'The worker is connected and waiting for KONX to send a job.',
+  RESERVED: 'KONX assigned a job; the worker is preparing it.',
   LOADING: 'The worker is loading the model this job needs.',
   EXECUTING: 'The worker is producing tokens for a job.',
 };

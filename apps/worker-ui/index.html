@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>EasyAI Worker</title>
+    <title>KONX Worker</title>
   </head>
   <body>
     <main class="app">
       <header class="app-header">
         <div>
-          <h1>EasyAI Worker</h1>
+          <h1>KONX Worker</h1>
           <p class="lede">
-            Share this computer's spare capacity with EasyAI when you choose to.
+            Share this computer's spare capacity with KONX when you choose to.
             The worker runs model jobs within the limits you set, and you can
             pause it at any time.
           </p>
@@ -67,7 +67,7 @@
           aria-selected="false"
           tabindex="-1"
         >
-          Credits
+          KONX
         </button>
         <button
           id="tab-diagnostics"
@@ -92,7 +92,7 @@
       >
         <h2>Set up this computer</h2>
         <p class="hint">
-          EasyAI can install Ollama and download the LFM3 model for you. The
+          KONX can install Ollama and download the LFM3 model for you. The
           download is about 3 GB, so use a connection without a data cap. You do
           not need to install anything else by hand.
         </p>
@@ -142,8 +142,8 @@
       >
         <h2>Enroll this computer</h2>
         <p class="hint">
-          Enrollment links this computer to the EasyAI worker network. Get a
-          one-time token from the EasyAI download page. The token is used once,
+          Enrollment links this computer to the KONX worker network. Get a
+          one-time token from the KONX download page. The token is used once,
           then discarded — it is never saved to disk.
         </p>
         <p id="enroll-existing" class="hint" hidden></p>
@@ -159,7 +159,7 @@
             placeholder="enr_…"
           />
 
-          <label for="control-plane-url">EasyAI server address</label>
+          <label for="control-plane-url">KONX server address</label>
           <input
             id="control-plane-url"
             name="control-plane-url"
@@ -168,7 +168,7 @@
             value="https://easyai.easyportal.live"
           />
           <p class="hint">
-            The public EasyAI control plane. Change this only if you run your
+            The public KONX control plane. Change this only if you run your
             own server.
           </p>
 
@@ -310,7 +310,7 @@
 
           <label class="check">
             <input id="policy-autostart" type="checkbox" disabled />
-            Open EasyAI Worker when I sign in (saved preference)
+            Open KONX Worker when I sign in (saved preference)
           </label>
           <p class="hint">
             The preference is saved, but automatic start arrives with the signed
@@ -379,7 +379,7 @@
         hidden
       >
         <div class="credits-header">
-          <h2>Credits</h2>
+          <h2>KONX credits</h2>
           <span class="chip credits-chip">Beta - not spendable</span>
         </div>
         <p class="hint">
@@ -390,7 +390,7 @@
 
         <p class="credits-balance">
           <span id="credits-balance">—</span>
-          <span class="credits-unit">credits</span>
+          <span class="credits-unit">KONX credits</span>
         </p>
 
         <dl class="facts credits-summary">
@@ -447,7 +447,7 @@
       </section>
 
       <footer class="footer">
-        <span>App data:</span>
+        <span>KONX data folder:</span>
         <span id="data-dir" class="path">Loading…</span>
       </footer>
     </main>
@@ -458,7 +458,7 @@
           Stop contributing and remove this worker from the network?
         </h2>
         <p class="hint">
-          Revoke asks the EasyAI server to remove this worker, then removes this
+          Revoke asks the KONX server to remove this worker, then removes this
           computer's saved credentials. Downloaded models and your saved limits
           stay on this PC. The worker must be running.
         </p>

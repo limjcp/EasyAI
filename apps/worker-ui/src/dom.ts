@@ -6,7 +6,7 @@ export function element<T extends Element>(
 ): T {
   const node = root.querySelector<T>(selector);
   if (node === null) {
-    throw new Error(`EasyAI Worker UI is missing ${selector}`);
+    throw new Error(`KONX Worker UI is missing ${selector}`);
   }
   return node;
 }

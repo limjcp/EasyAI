@@ -148,7 +148,7 @@ async function start(): Promise<void> {
     }, POLL_INTERVAL_MS);
   } catch (error) {
     const line = element<HTMLElement>(document, '#boot-error');
-    line.textContent = `EasyAI Worker could not start its screens: ${errorMessage(error)}`;
+    line.textContent = `KONX Worker could not start its screens: ${errorMessage(error)}`;
     line.hidden = false;
   }
 }

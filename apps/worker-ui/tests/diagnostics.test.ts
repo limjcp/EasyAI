@@ -17,7 +17,7 @@ const SEED = 'seed-x';
 describe('buildDiagnosticsBundle', () => {
   it('strips an enroll token and every occurrence in the log tail', () => {
     const bundle = buildDiagnosticsBundle({
-      profile: { app: 'EasyAI Worker', note: `token=${SEED}` },
+      profile: { app: 'KONX Worker', note: `token=${SEED}` },
       logTail: `[worker] boot\n[worker] enroll ${SEED}\n[worker] ready`,
       policy: { enabled: true, enrollToken: SEED },
       secrets: [SEED],
@@ -31,19 +31,19 @@ describe('buildDiagnosticsBundle', () => {
 
   it('returns exactly the documented bundle keys', () => {
     const bundle = buildDiagnosticsBundle({
-      profile: { app: 'EasyAI Worker' },
+      profile: { app: 'KONX Worker' },
       logTail: 'line',
       policy: { enabled: false },
     });
 
     expect(Object.keys(bundle).sort()).toEqual(['logTail', 'policy', 'profile']);
-    expect(bundle.profile).toEqual({ app: 'EasyAI Worker' });
+    expect(bundle.profile).toEqual({ app: 'KONX Worker' });
     expect(bundle.logTail).toBe('line');
   });
 
   it('redacts secret-shaped keys even when the caller forgot the secret list', () => {
     const bundle = buildDiagnosticsBundle({
-      profile: { app: 'EasyAI Worker' },
+      profile: { app: 'KONX Worker' },
       logTail: 'no secrets here',
       policy: {
         enabled: true,
@@ -63,7 +63,7 @@ describe('buildDiagnosticsBundle', () => {
 
   it('redacts bearer tokens and PEM private key blocks in free text', () => {
     const bundle = buildDiagnosticsBundle({
-      profile: { app: 'EasyAI Worker' },
+      profile: { app: 'KONX Worker' },
       logTail: [
         'GET /status Authorization: Bearer eyJhbGciOi.abc-def_123',
         '-----BEGIN PRIVATE KEY-----',
@@ -97,7 +97,7 @@ describe('redactText', () => {
 describe('diagnosticsFileName', () => {
   it('is filesystem-safe and sortable', () => {
     expect(diagnosticsFileName(new Date('2026-11-01T12:34:56.789Z'))).toBe(
-      'easyai-worker-diagnostics-2026-11-01T12-34-56-789Z.json',
+      'konx-worker-diagnostics-2026-11-01T12-34-56-789Z.json',
     );
     expect(diagnosticsFileName(new Date('2026-11-01T12:34:56.789Z'))).not.toMatch(
       /[:\\/]/,
