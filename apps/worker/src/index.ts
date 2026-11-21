@@ -48,6 +48,7 @@ import {
   startStatusServer,
   type SidecarState,
   type SidecarStatus,
+  type WalletSnapshot,
 } from './status.js';
 
 /**
@@ -167,6 +168,7 @@ export interface WorkerLoopClient {
   reject(assignmentId: string, reason: string): Promise<unknown>;
   postTokens(assignmentId: string, chunks: TokenChunk[]): Promise<unknown>;
   complete(assignmentId: string): Promise<unknown>;
+  getWallet(limit?: number): Promise<WalletSnapshot>;
 }
 
 /** A front backend owns a child process that must be torn down per job. */
@@ -590,6 +592,10 @@ export async function runWorker(
   let activeModel: string | undefined;
   let jobsCompleted = 0;
   let tokensProduced = 0;
+  // Last successfully fetched contributor wallet. Kept only in memory; a
+  // failed refresh leaves the previous snapshot in place.
+  let wallet: WalletSnapshot | undefined;
+  let walletTimer: NodeJS.Timeout | undefined;
 
   const publishStatus = (): void => {
     if (options.status === undefined) {
@@ -602,7 +608,22 @@ export async function runWorker(
       jobsCompleted,
       tokensProduced,
       uptimeMs: Date.now() - startedAt,
+      ...(wallet === undefined ? {} : { wallet }),
     });
+  };
+
+  /**
+   * Refreshes the sidecar's wallet view. Credits are informational only, so a
+   * failed refresh keeps the last snapshot, logs one line, and never touches
+   * the heartbeat, job flow, or shutdown path.
+   */
+  const refreshWallet = async (): Promise<void> => {
+    try {
+      wallet = await client.getWallet(20);
+      publishStatus();
+    } catch (error) {
+      logger.warn(`[worker] wallet refresh failed: ${describeError(error)}`);
+    }
   };
 
   const beginExecution = (jobId: string): void => {
@@ -631,6 +652,9 @@ export async function runWorker(
     } else {
       logger.info(`[worker] registered ${registered.workerId}`);
     }
+
+    // Wallet sync is fire-and-forget: the loop must never wait on it.
+    void refreshWallet();
 
     /**
      * RPC role lifecycle (Task 5 review fix A).
@@ -753,6 +777,14 @@ export async function runWorker(
     }, heartbeatIntervalMs);
     heartbeatTimer.unref();
 
+    // Wallet refresh cadence (30 s). Started here, after the session exists,
+    // and unref'd so it never holds the process open; the shutdown `finally`
+    // clears it alongside the heartbeat timer.
+    walletTimer = setInterval(() => {
+      void refreshWallet();
+    }, 30_000);
+    walletTimer.unref();
+
     // Fire-and-forget: a heartbeat failure is logged inside `heartbeat` and
     // must never gate the first `pollAssignments` call.
     void heartbeat();
@@ -872,6 +904,9 @@ export async function runWorker(
         logger.info(
           `[worker] completed ${assignmentId} (${postedCount} tokens)`,
         );
+        // A completion may have credited the wallet; refresh without blocking
+        // the next poll.
+        void refreshWallet();
       } catch (error) {
         logger.warn(
           `[worker] complete failed for ${assignmentId}: ${describeError(error)}`,
@@ -1094,6 +1129,7 @@ export async function runWorker(
       }
     } finally {
       clearInterval(heartbeatTimer);
+      clearInterval(walletTimer);
       // Idle rpc workers still hold the listener; release it on shutdown so a
       // stale ggml-rpc-server never outlives the loop.
       try {

@@ -21,6 +21,7 @@ import {
   isAssignmentWithinPolicy,
   startStatusServer,
   type SidecarStatus,
+  type WalletSnapshot,
 } from '../src/status.js';
 
 /**
@@ -37,6 +38,26 @@ import {
 
 const ASSIGNMENT_ID = '11111111-1111-4111-8111-111111111111';
 const JOB_ID = '22222222-2222-4222-8222-222222222222';
+
+/** Contributor wallet fixture; internal non-spendable credits only. */
+const WALLET: WalletSnapshot = {
+  currency: 'credits',
+  spendable: false,
+  beta: true,
+  balanceUnits: 12,
+  todayEarnedUnits: 12,
+  lifetimeEarnedUnits: 12,
+  recent: [
+    {
+      id: 't1',
+      kind: 'job_reward',
+      amountUnits: 12,
+      jobId: 'j1',
+      modelKey: 'lfm3',
+      createdAt: '2026-11-21T12:00:00.000Z',
+    },
+  ],
+};
 
 const silentLogger: WorkerLogger = {
   info: () => {},
@@ -118,6 +139,10 @@ class StubLoopClient implements WorkerLoopClient {
   onReject: (() => void) | null = null;
   onComplete: (() => void) | null = null;
 
+  wallet: WalletSnapshot | undefined;
+  walletError: Error | null = null;
+  walletCalls = 0;
+
   async register(): Promise<{ workerId: string }> {
     this.calls.push('register');
     return { workerId: 'worker-1' };
@@ -161,6 +186,18 @@ class StubLoopClient implements WorkerLoopClient {
     this.calls.push('complete');
     this.onComplete?.();
     return {};
+  }
+
+  async getWallet(_limit = 20): Promise<WalletSnapshot> {
+    this.calls.push('wallet');
+    this.walletCalls += 1;
+    if (this.walletError !== null) {
+      throw this.walletError;
+    }
+    if (this.wallet === undefined) {
+      throw new Error('no wallet snapshot configured');
+    }
+    return this.wallet;
   }
 }
 
@@ -262,6 +299,53 @@ describe('startStatusServer', () => {
       expect(
         (await fetch(`${base}/status`, { method: 'POST' })).status,
       ).toBe(405);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('serves the reported wallet snapshot on GET /status', async () => {
+    const srv = await startStatusServer('tok');
+    try {
+      srv.report({
+        state: 'IDLE',
+        jobsCompleted: 1,
+        tokensProduced: 12,
+        uptimeMs: 50,
+        wallet: WALLET,
+      });
+      const response = await fetch(
+        `http://127.0.0.1:${srv.port}/status`,
+        { headers: { authorization: 'Bearer tok' } },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        state: 'IDLE',
+        jobsCompleted: 1,
+        tokensProduced: 12,
+        uptimeMs: 50,
+        wallet: WALLET,
+      });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('omits wallet from GET /status when none has been reported', async () => {
+    const srv = await startStatusServer('tok');
+    try {
+      srv.report({
+        state: 'IDLE',
+        jobsCompleted: 0,
+        tokensProduced: 0,
+        uptimeMs: 0,
+      });
+      const response = await fetch(
+        `http://127.0.0.1:${srv.port}/status`,
+        { headers: { authorization: 'Bearer tok' } },
+      );
+      const payload = (await response.json()) as Record<string, unknown>;
+      expect(payload).not.toHaveProperty('wallet');
     } finally {
       await srv.close();
     }
@@ -421,6 +505,94 @@ describe('WorkerClient.revokeSelf', () => {
       'worker is not registered',
     );
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('WorkerClient.getWallet', () => {
+  it('fetches the wallet with the session token', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const client = new WorkerClient(
+      testConfig({ controlPlaneUrl: 'https://control.test' }),
+      {
+        requestTimeoutMs: 1_000,
+        fetch: async (url, init) => {
+          const href = String(url);
+          if (href.endsWith('/v1/worker/session/refresh')) {
+            return new Response(
+              JSON.stringify({
+                sessionToken: 'session-1',
+                refreshToken: 'refresh-2',
+              }),
+              {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              },
+            );
+          }
+          if (!href.includes('/v1/worker/wallet')) {
+            throw new Error(`unexpected request ${href}`);
+          }
+          calls.push({ url: href, init: init ?? {} });
+          return new Response(JSON.stringify(WALLET), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      },
+    );
+
+    await client.resumeSession('refresh-1');
+    await expect(client.getWallet(20)).resolves.toEqual(WALLET);
+
+    const walletCall = calls.find((call) =>
+      call.url.includes('/v1/worker/wallet'),
+    );
+    if (!walletCall) throw new Error('wallet request was not made');
+    expect(walletCall.url).toBe(
+      'https://control.test/v1/worker/wallet?limit=20',
+    );
+    expect(
+      (walletCall.init.headers as Record<string, string>).authorization,
+    ).toBe('Bearer session-1');
+  });
+
+  it('rejects malformed wallet responses without echoing them', async () => {
+    const malformed: unknown[] = [
+      { ...WALLET, spendable: true },
+      { ...WALLET, balanceUnits: '12' },
+      { ...WALLET, recent: 'none' },
+      { ...WALLET, recent: [{ ...WALLET.recent[0], kind: 'transfer' }] },
+      { ...WALLET, recent: [{ ...WALLET.recent[0], amountUnits: -1 }] },
+    ];
+
+    for (const body of malformed) {
+      const calls: string[] = [];
+      const client = new WorkerClient(
+        testConfig({ controlPlaneUrl: 'https://control.test' }),
+        {
+          requestTimeoutMs: 1_000,
+          fetch: async (url) => {
+            const href = String(url);
+            if (href.endsWith('/v1/worker/session/refresh')) {
+              return jsonResponse({
+                sessionToken: 'session-1',
+                refreshToken: 'refresh-2',
+              });
+            }
+            calls.push(href);
+            return jsonResponse(body);
+          },
+        },
+      );
+
+      await client.resumeSession('refresh-1');
+      await expect(client.getWallet()).rejects.toThrow(
+        'wallet response is invalid',
+      );
+      expect(calls).toEqual([
+        'https://control.test/v1/worker/wallet?limit=20',
+      ]);
+    }
   });
 });
 
@@ -646,5 +818,65 @@ describe('runWorker status wiring', () => {
       state: 'IDLE',
       tokensProduced: 128,
     });
+  });
+
+  it('publishes the wallet snapshot and refreshes after completion', async () => {
+    const client = new StubLoopClient();
+    client.wallet = WALLET;
+    const controller = new AbortController();
+    client.onComplete = () => controller.abort();
+    client.pollResults = [[assignment]];
+    const reports: SidecarStatus[] = [];
+
+    await runWorker(
+      testConfig({ modelKeys: ['astral-27b'] }),
+      cannedTokens(1),
+      client,
+      {
+        signal: controller.signal,
+        pollIntervalMs: 1,
+        heartbeatIntervalMs: 100_000,
+        logger: silentLogger,
+        status: { report: (status) => reports.push(status) },
+      },
+    );
+
+    expect(
+      reports.some((report) => report.wallet?.balanceUnits === 12),
+    ).toBe(true);
+    const completeIndex = client.calls.indexOf('complete');
+    expect(completeIndex).toBeGreaterThanOrEqual(0);
+    expect(client.calls.slice(completeIndex + 1)).toContain('wallet');
+  });
+
+  it('keeps the last wallet snapshot when a refresh fails', async () => {
+    const client = new StubLoopClient();
+    client.wallet = WALLET;
+    const controller = new AbortController();
+    client.onComplete = () => {
+      client.walletError = new Error('wallet unavailable');
+      controller.abort();
+    };
+    client.pollResults = [[assignment]];
+    const reports: SidecarStatus[] = [];
+
+    await expect(
+      runWorker(
+        testConfig({ modelKeys: ['astral-27b'] }),
+        cannedTokens(1),
+        client,
+        {
+          signal: controller.signal,
+          pollIntervalMs: 1,
+          heartbeatIntervalMs: 100_000,
+          logger: silentLogger,
+          status: { report: (status) => reports.push(status) },
+        },
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(client.calls).toContain('complete');
+    expect(client.walletCalls).toBeGreaterThanOrEqual(2);
+    expect(reports.at(-1)?.wallet).toEqual(WALLET);
   });
 });

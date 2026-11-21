@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { TokenChunk } from './backend.js';
 import { advertisedBackend, type WorkerConfig } from './config.js';
+import type { WalletEvent, WalletSnapshot } from './status.js';
 
 /**
  * Worker-side HTTP client for the control-plane protocol
@@ -331,6 +332,101 @@ export function parsePipelineBlock(value: unknown): PipelineInfo | undefined {
 }
 
 /**
+ * Wallet parsing errors must not be mistaken for protocol violations of the
+ * job flow, and must not echo the payload: the snapshot may carry ledger ids
+ * that are not this worker's business to log.
+ */
+function invalidWallet(): Error {
+  return new Error('wallet response is invalid');
+}
+
+function walletUnits(
+  record: Record<string, unknown>,
+  key: string,
+): number {
+  const value = record[key];
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw invalidWallet();
+  }
+  return value;
+}
+
+function optionalWalletString(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = record[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw invalidWallet();
+  }
+  return value;
+}
+
+/**
+ * Strict parser for `GET /v1/worker/wallet`. Every field and every recent
+ * event is checked because the snapshot is republished on the sidecar status
+ * endpoint without further validation. Malformed data is rejected whole, never
+ * partially trusted.
+ */
+export function parseWalletSnapshot(value: unknown): WalletSnapshot {
+  const record = asRecord(value);
+  if (
+    record === null ||
+    record.currency !== 'credits' ||
+    record.spendable !== false ||
+    record.beta !== true ||
+    !Array.isArray(record.recent)
+  ) {
+    throw invalidWallet();
+  }
+
+  const recent: WalletEvent[] = record.recent.map((entry) => {
+    const event = asRecord(entry);
+    if (event === null) {
+      throw invalidWallet();
+    }
+    const id = event.id;
+    const kind = event.kind;
+    const createdAt = event.createdAt;
+    if (typeof id !== 'string' || id.length === 0) {
+      throw invalidWallet();
+    }
+    if (kind !== 'job_reward' && kind !== 'uptime_bonus') {
+      throw invalidWallet();
+    }
+    if (
+      typeof createdAt !== 'string' ||
+      Number.isNaN(Date.parse(createdAt))
+    ) {
+      throw invalidWallet();
+    }
+    const jobId = optionalWalletString(event, 'jobId');
+    const modelKey = optionalWalletString(event, 'modelKey');
+    return {
+      id,
+      kind,
+      amountUnits: walletUnits(event, 'amountUnits'),
+      ...(jobId === undefined ? {} : { jobId }),
+      ...(modelKey === undefined ? {} : { modelKey }),
+      createdAt,
+    };
+  });
+
+  return {
+    currency: 'credits',
+    spendable: false,
+    beta: true,
+    balanceUnits: walletUnits(record, 'balanceUnits'),
+    todayEarnedUnits: walletUnits(record, 'todayEarnedUnits'),
+    lifetimeEarnedUnits: walletUnits(record, 'lifetimeEarnedUnits'),
+    recent,
+  };
+}
+
+/**
  * Loads the device Ed25519 keypair, generating it on first run. Only the public
  * key is sent to the control plane; the private key stays on this device for
  * the later challenge-signing milestone.
@@ -577,6 +673,20 @@ export class WorkerClient {
         ...(estimatedVramMb === undefined ? {} : { estimatedVramMb }),
       };
     });
+  }
+
+  /**
+   * Reads this worker's contributor wallet (`GET /v1/worker/wallet`). The
+   * route is read-only and never creates an account; the returned snapshot is
+   * strictly validated so the sidecar never republishes garbage.
+   */
+  async getWallet(limit = 20): Promise<WalletSnapshot> {
+    const result = await this.request<unknown>(
+      `/v1/worker/wallet?limit=${limit}`,
+      { method: 'GET' },
+      { authenticated: true, allowRefresh: true },
+    );
+    return parseWalletSnapshot(result);
   }
 
   /**

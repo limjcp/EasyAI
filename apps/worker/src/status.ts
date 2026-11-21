@@ -32,6 +32,31 @@ const BEARER_PATTERN = /^Bearer\s+(\S+)$/i;
  */
 export type SidecarState = 'IDLE' | 'RESERVED' | 'LOADING' | 'EXECUTING';
 
+/** One credit-ledger entry in the contributor wallet view. */
+export type WalletEvent = {
+  id: string;
+  kind: 'job_reward' | 'uptime_bonus';
+  amountUnits: number;
+  jobId?: string;
+  modelKey?: string;
+  createdAt: string;
+};
+
+/**
+ * Read-only contributor wallet snapshot (`GET /v1/worker/wallet`).
+ * Internal credits only: non-spendable and beta by definition; there is no
+ * transfer, spend, or cash-out path and none is ever added here.
+ */
+export type WalletSnapshot = {
+  currency: 'credits';
+  spendable: false;
+  beta: true;
+  balanceUnits: number;
+  todayEarnedUnits: number;
+  lifetimeEarnedUnits: number;
+  recent: WalletEvent[];
+};
+
 /** Latest snapshot served on `GET /status`. Optional fields are omitted. */
 export interface SidecarStatus {
   state: SidecarState;
@@ -40,6 +65,7 @@ export interface SidecarStatus {
   jobsCompleted: number;
   tokensProduced: number;
   uptimeMs: number;
+  wallet?: WalletSnapshot;
 }
 
 /** Handle returned by `startStatusServer`. */
@@ -103,6 +129,7 @@ function snapshot(status: SidecarStatus): SidecarStatus {
     jobsCompleted: status.jobsCompleted,
     tokensProduced: status.tokensProduced,
     uptimeMs: status.uptimeMs,
+    ...(status.wallet === undefined ? {} : { wallet: status.wallet }),
   };
 }
 

@@ -21,6 +21,7 @@ import {
   type HardwareSample,
 } from '../src/client.js';
 import { loadConfig, type WorkerConfig } from '../src/config.js';
+import { type WalletSnapshot } from '../src/status.js';
 import {
   runWorker,
   sampleCapabilities,
@@ -199,6 +200,19 @@ class StubClient implements WorkerLoopClient {
     this.onCall?.('complete');
     this.onComplete?.();
     return { ok: true };
+  }
+
+  /** Wallet sync is informational; not part of the protocol call sequence. */
+  async getWallet(_limit = 20): Promise<WalletSnapshot> {
+    return {
+      currency: 'credits',
+      spendable: false,
+      beta: true,
+      balanceUnits: 0,
+      todayEarnedUnits: 0,
+      lifetimeEarnedUnits: 0,
+      recent: [],
+    };
   }
 }
 
