@@ -139,7 +139,7 @@ const currentLimits = [
 ];
 
 const curlExample = String.raw`curl https://<your-domain>/v1/chat/completions \
-  -H "Authorization: Bearer $EASYAI_API_KEY" \
+  -H "Authorization: Bearer $KONX_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "lfm3",
@@ -154,7 +154,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="https://<your-domain>/v1",
-    api_key=os.environ["EASYAI_API_KEY"],
+    api_key=os.environ["KONX_API_KEY"],
 )
 
 stream = client.chat.completions.create(
@@ -173,7 +173,7 @@ const codeTabs = [
 
 <BaseLayout
   title="How a request moves"
-  description="Follow an EasyAI request from the gateway to a worker PC, and see what it takes to contribute spare capacity to the network."
+  description="Follow a KONX request from the gateway to a worker PC, and see what it takes to contribute spare capacity to the network."
   canonicalPath="/how-it-works"
 >
   <section class="intro" aria-labelledby="how-title">

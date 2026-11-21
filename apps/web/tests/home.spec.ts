@@ -39,7 +39,7 @@ test('home publishes Organization and WebSite structured data', async ({ page })
     'Organization',
     'WebSite',
   ]);
-  expect(nodes.every((node) => node.name === 'EasyAI')).toBe(true);
+  expect(nodes.every((node) => node.name === 'KONX')).toBe(true);
   const origin = new URL(page.url()).origin;
   expect(
     nodes.every(

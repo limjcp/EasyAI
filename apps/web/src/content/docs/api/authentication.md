@@ -13,7 +13,7 @@ or self-service key-creation endpoint.
 
 ```bash
 curl https://<your-domain>/v1/models \
-  -H "Authorization: Bearer $EASYAI_API_KEY"
+  -H "Authorization: Bearer $KONX_API_KEY"
 ```
 
 The header format is `Authorization: Bearer <key>`. The server accepts the

@@ -10,7 +10,7 @@ const headings: MarkdownHeading[] = [
 ];
 
 const curlExample = String.raw`curl https://<your-domain>/v1/chat/completions \
-  -H "Authorization: Bearer $EASYAI_API_KEY" \
+  -H "Authorization: Bearer $KONX_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "lfm3",
@@ -24,7 +24,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="https://<your-domain>/v1",
-    api_key=os.environ["EASYAI_API_KEY"],
+    api_key=os.environ["KONX_API_KEY"],
 )
 
 completion = client.chat.completions.create(
@@ -37,7 +37,7 @@ print(completion.choices[0].message.content)`;
 const javascriptExample = `const response = await fetch("https://<your-domain>/v1/chat/completions", {
   method: "POST",
   headers: {
-    Authorization: \`Bearer \${process.env.EASYAI_API_KEY}\`,
+    Authorization: \`Bearer \${process.env.KONX_API_KEY}\`,
     "Content-Type": "application/json",
   },
   body: JSON.stringify({
@@ -63,7 +63,7 @@ const codeTabs = [
 
 <DocsLayout
   title="Documentation"
-  description="Guides for the EasyAI API and the Windows worker app. API access is invite-only; worker contribution is open during the public beta."
+  description="Guides for the KONX API and the Windows worker app. API access is invite-only; worker contribution is open during the public beta."
   headings={headings}
   currentPath="/docs"
   group="Overview"
@@ -94,7 +94,7 @@ const codeTabs = [
 
   <h2 id="first-request">First request</h2>
   <p>
-    Set <code>EASYAI_API_KEY</code> in your environment, then send a chat
+    Set <code>KONX_API_KEY</code> in your environment, then send a chat
     completion. The examples use <code>https://&lt;your-domain&gt;</code> as the
     gateway origin; use the origin shown with your API key.
   </p>

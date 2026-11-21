@@ -12,7 +12,7 @@ API key.
 
 ```bash
 curl https://<your-domain>/v1/models \
-  -H "Authorization: Bearer $EASYAI_API_KEY"
+  -H "Authorization: Bearer $KONX_API_KEY"
 ```
 
 ## Response

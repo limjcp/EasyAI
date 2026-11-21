@@ -1,6 +1,6 @@
 ---
 title: Install the worker
-description: Download the EasyAI Worker for Windows or macOS, get a one-time enrollment token, and join the public beta.
+description: Download the KONX Worker for Windows or macOS, get a one-time enrollment token, and join the public beta.
 order: 1
 group: Worker
 ---
@@ -29,21 +29,21 @@ The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not calla
 ## Download
 
 1. Open the [download page](/download).
-2. Windows: download `EasyAI-Worker-Setup.exe` and its `.sha256` file.
-   macOS: download `EasyAI-Worker-0.1.0-arm64.dmg` for Apple Silicon or
-   `EasyAI-Worker-0.1.0-x64.dmg` for Intel, plus its `.sha256` file.
+2. Windows: download `KONX-Worker-Setup.exe` and its `.sha256` file.
+   macOS: download `KONX-Worker-0.1.0-arm64.dmg` for Apple Silicon or
+   `KONX-Worker-0.1.0-x64.dmg` for Intel, plus its `.sha256` file.
 3. Compare the file hash with the published value.
 
    Windows PowerShell:
 
    ```powershell
-   Get-FileHash .\EasyAI-Worker-Setup.exe -Algorithm SHA256
+   Get-FileHash .\KONX-Worker-Setup.exe -Algorithm SHA256
    ```
 
    macOS:
 
    ```bash
-   shasum -a 256 ~/Downloads/EasyAI-Worker-0.1.0-arm64.dmg
+   shasum -a 256 ~/Downloads/KONX-Worker-0.1.0-arm64.dmg
    ```
 
 The Windows installer is not code-signed. Windows SmartScreen may show "Windows protected your
@@ -54,9 +54,9 @@ PC". After verifying the file came from the project and the checksum matches, ch
 
 ### Windows
 
-1. Run `EasyAI-Worker-Setup.exe`.
+1. Run `KONX-Worker-Setup.exe`.
 2. Follow the wizard. The installer is per-user and installs under
-   `%LOCALAPPDATA%\EasyAI Worker`; it does not require administrator rights or a UAC prompt.
+   `%LOCALAPPDATA%\KONX Worker`; it does not require administrator rights or a UAC prompt.
 3. The current installer does not register the app at Windows sign-in. Autostart is stored as
    a preference for a future signed installer.
 
@@ -65,7 +65,7 @@ PC". After verifying the file came from the project and the checksum matches, ch
 Both DMGs are signed with a Developer ID Application certificate and notarized by Apple.
 
 1. Open the downloaded DMG.
-2. Drag **EasyAI Worker** to the Applications folder.
+2. Drag **KONX Worker** to the Applications folder.
 3. Launch it from Applications. Gatekeeper should allow it without a right-click override.
 
 ## Set up Ollama and LFM3
@@ -107,8 +107,8 @@ for self-tests.
 
 ## Where data lives
 
-The app keeps local state under `%APPDATA%\EasyAI` on Windows and
-`~/Library/Application Support/EasyAI` on macOS:
+The app keeps local state under `%APPDATA%\KONX` on Windows and
+`~/Library/Application Support/KONX` on macOS:
 
 | Path | Contents |
 | --- | --- |

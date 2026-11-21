@@ -14,7 +14,7 @@ test('every docs page has the invite-only callout', async ({ page }) => {
 
 test('quickstart uses a key placeholder, not a fake key', async ({ page }) => {
   await page.goto('/docs/quickstart');
-  await expect(page.getByText('$EASYAI_API_KEY').first()).toBeVisible();
+  await expect(page.getByText('$KONX_API_KEY').first()).toBeVisible();
   await expect(page.locator('body')).not.toContainText('oc_sk_');
 });
 

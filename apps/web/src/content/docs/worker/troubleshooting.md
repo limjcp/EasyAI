@@ -72,7 +72,7 @@ workers running `ggml-rpc-server`.
 - **Diagnostics:** export the redacted `{ profile, logTail, policy }` bundle
   from the app. It strips enrollment tokens, bearer credentials, the device
   private key, and PEM material. Raw sidecar logs are under
-  `%APPDATA%\EasyAI\logs`.
+  `%APPDATA%\KONX\logs`.
 
 ## Pause and revoke
 

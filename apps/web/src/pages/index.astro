@@ -45,7 +45,7 @@ const statCells: Array<{
 ];
 
 const curlExample = String.raw`curl https://<your-domain>/v1/chat/completions \
-  -H "Authorization: Bearer $EASYAI_API_KEY" \
+  -H "Authorization: Bearer $KONX_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "lfm3",
@@ -60,7 +60,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="https://<your-domain>/v1",
-    api_key=os.environ["EASYAI_API_KEY"],
+    api_key=os.environ["KONX_API_KEY"],
 )
 
 stream = client.chat.completions.create(
@@ -114,13 +114,13 @@ const structuredDataJson = JSON.stringify({
     {
       '@type': 'Organization',
       '@id': `${siteUrl}/#organization`,
-      name: 'EasyAI',
+      name: 'KONX',
       url: `${siteUrl}/`,
     },
     {
       '@type': 'WebSite',
       '@id': `${siteUrl}/#website`,
-      name: 'EasyAI',
+      name: 'KONX',
       url: `${siteUrl}/`,
     },
   ],
@@ -129,7 +129,7 @@ const structuredDataJson = JSON.stringify({
 
 <BaseLayout
   title="Contributed inference network"
-  description="EasyAI routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs. Contributors set the limits; the scheduler does the rest."
+  description="KONX routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs. Contributors set the limits; the scheduler does the rest."
   canonicalPath="/"
 >
   <div data-status-root>
@@ -139,7 +139,7 @@ const structuredDataJson = JSON.stringify({
           <p class="eyebrow">Contributed inference network</p>
           <h1 id="hero-title">One API. A network of ordinary computers.</h1>
           <p class="lede">
-            EasyAI routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs.
+            KONX routes OpenAI-compatible chat requests to spare GPUs on ordinary PCs.
             Contributors set the limits; the scheduler does the rest.
           </p>
           <div class="hero__actions">
@@ -329,7 +329,7 @@ const structuredDataJson = JSON.stringify({
         <article class="trust__item">
           <h3>No prompt logging by default.</h3>
           <p>
-            EasyAI does not log prompt text by default. The assigned worker sees the prompt
+            KONX does not log prompt text by default. The assigned worker sees the prompt
             and intermediate inference data to run the job.
           </p>
         </article>
