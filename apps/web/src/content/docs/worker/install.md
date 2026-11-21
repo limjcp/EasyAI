@@ -44,7 +44,10 @@ The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not calla
    macOS:
 
    ```bash
+   # Apple Silicon
    shasum -a 256 ~/Downloads/KONX-Worker-0.1.0-arm64.dmg
+   # Intel
+   shasum -a 256 ~/Downloads/KONX-Worker-0.1.0-x64.dmg
    ```
 
 The Windows installer is not code-signed. Windows SmartScreen may show "Windows protected your

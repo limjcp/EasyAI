@@ -141,11 +141,11 @@ exported without the private key.
 
 - **Minimum macOS:** 11.0 (Big Sur). Set in
   `apps/worker-ui/src-tauri/tauri.macos.conf.json`.
-- **App data:** `~/Library/Application Support/EasyAI` (policy, device
+- **App data:** `~/Library/Application Support/KONX` (policy, device
   credentials, model cache, logs), resolved from `HOME` by the Rust core.
 - **Targets:** `app` and `dmg`. The DMG installs into `/Applications`; the
   default Tauri DMG layout is used.
-- **Sidecar path inside the bundle:** `EasyAI Worker.app/Contents/MacOS/easyai-worker`.
+- **Sidecar path inside the bundle:** `KONX Worker.app/Contents/MacOS/easyai-worker`.
   Tauri strips the target triple from the `externalBin` name.
 - **Sidecar build:** `pnpm --filter @easyai/worker-ui bundle:sidecar` emits
   `easyai-worker-aarch64-apple-darwin` or `easyai-worker-x86_64-apple-darwin`
@@ -179,7 +179,7 @@ exported without the private key.
   `APPLE_PASSWORD`, and `APPLE_TEAM_ID` are present.
 - **Signed-sidecar smoke:** after signing/notarization and before artifact
   upload, the workflow runs
-  `EasyAI Worker.app/Contents/MacOS/easyai-worker` with a temporary `HOME`, a
+  `KONX Worker.app/Contents/MacOS/easyai-worker` with a temporary `HOME`, a
   temporary `DEVICE_KEY_PATH`, and no `ENROLL_TOKEN`. It requires a nonzero
   exit and `ENROLL_TOKEN is required for the first run` in the output. This
   catches a JIT abort that the pre-sign sidecar smoke test cannot.
@@ -237,19 +237,40 @@ sha256sum /srv/easyai/web/downloads/KONX-Worker-Setup.exe \
   | sudo tee /srv/easyai/web/downloads/KONX-Worker-Setup.exe.sha256 >/dev/null
 ```
 
+### Publish the macOS DMGs
+
+Build both DMGs on macOS or download them from the release workflow, then copy
+them to the deploy host. Do **not** commit the DMGs; the hosted files are server
+state.
+
+```bash
+# Run on the deploy host. Copy the built DMGs there first.
+sudo mkdir -p /srv/easyai/web/downloads
+sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
+sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
+
+for file in KONX-Worker-0.1.0-arm64.dmg KONX-Worker-0.1.0-x64.dmg; do
+  sha256sum "/srv/easyai/web/downloads/$file" \
+    | awk '{ print $1 }' \
+    | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
+done
+```
+
 `/srv/easyai/web/downloads/` is not part of `apps/web/dist/`, so every site
 deploy must exclude it from `rsync` (`--exclude=/downloads`; see
-[`docs/runbooks/public-site.md`](public-site.md)). After copying the installer,
-run the remote deploy gate from the repository root:
+[`docs/runbooks/public-site.md`](public-site.md)). After publishing the three
+artifacts, run the remote deploy gate from the repository root:
 
 ```bash
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-The gate streams the served installer, hashes the served bytes, and fails
-unless the digest matches the checksum in the served `.sha256`. Publish the
-installer and its checksum together and re-run the gate after every
-replacement.
+The gate streams each served artifact (the installer and both DMGs), hashes the
+served bytes, and fails unless each digest matches the checksum in the served
+`.sha256`. Publish each artifact and its checksum together and re-run the gate
+after every replacement.
 
 ## Troubleshooting
 

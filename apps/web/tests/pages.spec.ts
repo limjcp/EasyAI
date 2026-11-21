@@ -40,7 +40,8 @@ test('how it works shows both flows and honest limits', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /how a request moves/i })).toBeVisible();
   await expect(page.getByRole('tab', { name: /contribute capacity/i })).toBeVisible();
   await expect(page.getByText('What the network can’t do yet')).toBeVisible();
-  await expect(page.getByText(/Windows only/i)).toBeVisible();
+  await expect(page.getByText('Windows and macOS')).toBeVisible();
+  await expect(page.getByText(/macOS DMGs are signed and notarized/i).first()).toBeVisible();
 });
 
 test('models marks planned models as planned', async ({ page }) => {

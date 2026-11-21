@@ -9,14 +9,15 @@ deployment as temporary and do not present it as long-lived support.
 ## Scope
 
 - The website slice owns the Astro build, the Caddy site snippet, the artifact
-  copy, the hosted Windows installer under `/downloads`, and a local
-  Caddy/static smoke test.
+  copy, the hosted Windows installer and both macOS DMGs under `/downloads`, and
+  a local Caddy/static smoke test.
 - The current deployment serves the public site, proxies `/v1` and `/health` to
-  the live API, publishes `KONX-Worker-Setup.exe` with its SHA-256, and
-  exposes `POST /v1/worker/enroll-token` for the `/download` page. Worker
-  contribution is public during the beta; the inference API is invite-only.
+  the live API, publishes `KONX-Worker-Setup.exe` and the two
+  `KONX-Worker-0.1.0-*.dmg` files with their SHA-256 values, and exposes
+  `POST /v1/worker/enroll-token` for the `/download` page. Worker contribution
+  is public during the beta; the inference API is invite-only.
 - `/srv/easyai/web/downloads/` is server state, not build output. Exclude it
-  from every `rsync --delete` and never commit the installer binary.
+  from every `rsync --delete` and never commit the binaries.
 
 ## Build
 
@@ -127,23 +128,25 @@ site:
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-This is the deploy gate for the hosted installer and checksum as well as the
-public routes, the unauthenticated chat 401, security headers, and cache
-behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset, so a deploy
-cannot pass on the local artifact check alone; without the flag the script is
-local-only.
+This is the deploy gate for the hosted installer, both DMGs, and their checksums
+as well as the public routes, the unauthenticated chat 401, security headers,
+and cache behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset, so
+a deploy cannot pass on the local artifact check alone; without the flag the
+script is local-only.
 
-The installer check requires a 200 with a non-empty body and accepts the common
-binary content types: `application/octet-stream`,
+The download checks require a 200 with a non-empty body. The installer accepts
+the common binary content types: `application/octet-stream`,
 `application/x-msdownload`, `application/x-msdos-program`, and
-`application/vnd.microsoft.portable-executable`. An empty or missing
-`Content-Type` still fails. The gate also hashes the served installer bytes and
-compares the digest with the first 64-hex value in the served `.sha256`, so a
-stale checksum fails. `Caddyfile.site` pins `/downloads/*.exe` to
-`application/octet-stream` and `/downloads/*.sha256` to `text/plain` so neither
-file depends on the host's MIME database and the checksum displays instead of
-downloading.
+`application/vnd.microsoft.portable-executable`. Both DMGs accept
+`application/x-apple-diskimage` or `application/octet-stream`. An empty or
+missing `Content-Type` still fails. The gate also hashes each served artifact
+and compares the digest with the first 64-hex value in the served `.sha256`, so
+a stale checksum fails. `Caddyfile.site` pins `/downloads/*.exe` to
+`application/octet-stream`, `/downloads/*.dmg` to
+`application/x-apple-diskimage`, and `/downloads/*.sha256` to `text/plain` so
+neither the binaries nor the checksums depend on the host's MIME database and
+the checksum displays instead of downloading.
 
 For local Caddy, keep using `SITE_BASE_URL=http://localhost:8080` without
-`--require-remote`. After any deploy, rollback, or installer publish, run the
+`--require-remote`. After any deploy, rollback, or artifact publish, run the
 remote gate above.

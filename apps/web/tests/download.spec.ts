@@ -51,6 +51,8 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
     'href',
     '/downloads/KONX-Worker-Setup.exe.sha256',
   );
+  await expect(windows.locator('a[href="/downloads/EasyAI-Worker-Setup.exe"]')).toHaveCount(0);
+  await expect(page.locator('a[href*="EasyAI-Worker"]')).toHaveCount(0);
   await expect(windows.getByText(/Unsigned build — SmartScreen will warn/i)).toBeVisible();
 
   const mac = page.locator('#macos');

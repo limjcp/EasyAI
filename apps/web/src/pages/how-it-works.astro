@@ -9,7 +9,7 @@ const contributeSteps = [
   {
     title: 'Download',
     detail:
-      'Download the Windows app from the download page. The installer is unsigned, so verify its SHA-256 before running it.',
+      'Download the worker app for Windows or macOS from the download page. The Windows installer is unsigned, so verify its SHA-256 before running it. The macOS DMGs are signed and notarized.',
   },
   {
     title: 'Get a token',
@@ -19,7 +19,7 @@ const contributeSteps = [
   {
     title: 'Install',
     detail:
-      'Install the Windows worker app, paste the token, and confirm the model and backend it will serve.',
+      'Install the worker app, paste the token, and confirm the model and backend it will serve.',
   },
   {
     title: 'Set limits',
@@ -108,9 +108,9 @@ const dropTimeline = [
 
 const currentLimits = [
   {
-    title: 'Windows only',
+    title: 'Windows and macOS',
     detail:
-      'The worker app runs on Windows 10/11 64-bit. A macOS build is in progress; Linux workers are not supported.',
+      'The worker app runs on Windows 10/11 64-bit and macOS 11 Big Sur or later. The macOS DMGs are signed and notarized; Linux workers are not supported.',
   },
   {
     title: 'LFM3 only',
@@ -198,7 +198,7 @@ const codeTabs = [
         <SectionLabel label="Access" />
         <p>
           API access is invite-only and reviewed manually. Worker contribution is open: download
-          the Windows app and get a one-time token on the download page.
+          the worker app for Windows or macOS and get a one-time token on the download page.
         </p>
         <a class="button button--primary" href="/download">Download the worker</a>
         <a class="button button--secondary" href="/contribute#invite">Request API access</a>

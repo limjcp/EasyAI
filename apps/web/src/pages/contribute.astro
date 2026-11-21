@@ -54,12 +54,12 @@ const faqs = [
   {
     question: 'Does the browser check certify my PC?',
     answer:
-      'No. It estimates a tier from browser signals. Exact VRAM and model load are checked by the Windows app after install, and that check can revise the tier.',
+      'No. It estimates a tier from browser signals. Exact VRAM and model load are checked by the native app after install, and that check can revise the tier.',
   },
   {
     question: 'Do I need an invite to contribute?',
     answer:
-      'No. Worker contribution is open during the public beta. Download the Windows app and get a one-time enrollment token on the download page. The token is single-use and expires in 30 minutes. API access is separate and invite-only.',
+      'No. Worker contribution is open during the public beta. Download the worker app and get a one-time enrollment token on the download page. The token is single-use and expires in 30 minutes. API access is separate and invite-only.',
   },
 ];
 ---
@@ -80,7 +80,7 @@ const faqs = [
         </p>
 
         <ul class="hero__points">
-          <li>Windows 10/11 64-bit today. A macOS build is in progress; Linux is not supported.</li>
+          <li>Windows 10/11 64-bit and macOS 11 Big Sur or later. macOS DMGs are signed and notarized; Linux is not supported.</li>
           <li>8 GB RAM minimum; a 4 GB GPU helps, and a 4-core CPU can still contribute.</li>
           <li>
             You choose whether the worker runs, the idle-only wait, and active hours. The app
@@ -133,7 +133,7 @@ const faqs = [
         <aside class="requirements__aside" aria-label="Before you install">
           <p class="requirements__aside-title">Before you install</p>
           <p>
-            The download page names the model the worker will serve. The Windows app confirms the
+            The download page names the model the worker will serve. The app confirms the
             GPU, memory, and model load before the worker can accept jobs.
           </p>
           <a class="button button--secondary" href="#qualify">Run the local check</a>
@@ -148,9 +148,9 @@ const faqs = [
         <SectionLabel label="Download" />
         <h2 id="invite-title">Download, then enroll.</h2>
         <p class="lede">
-          The Windows worker and a one-time enrollment token are available on the download page.
-          The app confirms the hardware and model before it accepts jobs. API access stays
-          invite-only and is reviewed separately.
+          The worker app for Windows and macOS and a one-time enrollment token are available on
+          the download page. The app confirms the hardware and model before it accepts jobs. API
+          access stays invite-only and is reviewed separately.
         </p>
         <p class="invite__links">
           <a class="button button--primary" href="/download">Download the worker</a>
@@ -165,11 +165,12 @@ const faqs = [
       <div class="invite__panel">
         <p class="invite__panel-title">What you need</p>
         <ul>
-          <li>The Windows installer and its SHA-256 checksum.</li>
+          <li>The Windows installer or macOS DMG, and its SHA-256 checksum.</li>
           <li>A one-time enrollment token, shown once and valid for 30 minutes.</li>
           <li>
-            Ollama and LFM3. The app downloads both automatically (about 3 GB); the canned runner is
-            available for a self-test.
+            Ollama and LFM3. On Windows, the app downloads both automatically (about 3 GB); on
+            macOS, install Ollama and pull LFM3 yourself. The canned runner is available for a
+            self-test.
           </li>
           <li>The limits the worker must respect on the machine.</li>
         </ul>
