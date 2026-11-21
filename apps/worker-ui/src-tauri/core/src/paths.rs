@@ -157,11 +157,24 @@ const MIGRATED_SESSION_FILES: [&str; 3] = [
 ///
 /// Only the three session files are considered, and only when the target file
 /// is missing and the legacy file exists, so a KONX installation is never
-/// overwritten. Returns the copied filenames. The legacy folder is a read-only
-/// source: nothing there is deleted or modified.
+/// overwritten. The copy is all-or-nothing for files this call created: if any
+/// copy fails, the files written so far (plus any partial file from the failed
+/// copy) are removed, and the target directory is removed only when this call
+/// created it and it is empty. A pre-existing KONX file or directory is never
+/// deleted. The legacy folder is a read-only source: nothing there is deleted
+/// or modified. Returns the copied filenames on success.
 pub fn migrate_legacy_session(legacy: &Path, target: &Path) -> io::Result<Vec<&'static str>> {
-    fs::create_dir_all(target)?;
+    let target_existed = target.exists();
+    if let Err(error) = fs::create_dir_all(target) {
+        // `remove_dir` is a no-op unless the directory exists and is empty.
+        if !target_existed {
+            let _ = fs::remove_dir(target);
+        }
+        return Err(error);
+    }
+
     let mut copied = Vec::new();
+    let mut failure: Option<(PathBuf, PathBuf, io::Error)> = None;
     for name in MIGRATED_SESSION_FILES {
         let source = legacy.join(name);
         let destination = target.join(name);
@@ -170,17 +183,38 @@ pub fn migrate_legacy_session(legacy: &Path, target: &Path) -> io::Result<Vec<&'
         if destination.exists() || !source.exists() {
             continue;
         }
-        fs::copy(&source, &destination).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!(
-                    "cannot copy {} to {}: {error}",
-                    source.display(),
-                    destination.display()
-                ),
-            )
-        })?;
-        copied.push(name);
+        match fs::copy(&source, &destination) {
+            Ok(_) => copied.push(name),
+            Err(error) => {
+                // `fs::copy` can create a partial destination before failing.
+                // It did not exist before this copy, so this call owns it.
+                if destination.exists() {
+                    let _ = fs::remove_file(&destination);
+                }
+                failure = Some((source, destination, error));
+                break;
+            }
+        }
+    }
+
+    if let Some((source, destination, error)) = failure {
+        for name in copied {
+            // Only files this call created are in `copied`.
+            let _ = fs::remove_file(target.join(name));
+        }
+        if !target_existed {
+            // Removes the directory only when no pre-existing or concurrent
+            // content is left behind (`remove_dir` requires an empty dir).
+            let _ = fs::remove_dir(target);
+        }
+        return Err(io::Error::new(
+            error.kind(),
+            format!(
+                "cannot copy {} to {}: {error}",
+                source.display(),
+                destination.display()
+            ),
+        ));
     }
     Ok(copied)
 }
@@ -208,7 +242,10 @@ pub fn resolve_data_dir() -> DataDirResolution {
 /// An existing KONX `device-key.json` or `refresh-token` means the KONX
 /// install is already enrolled and no copy is attempted. Otherwise the legacy
 /// session is copied in. If the copy fails, this launch uses the legacy folder
-/// so the operator's wallet keeps working.
+/// so the operator's wallet keeps working. Fallback mode runs directly on the
+/// EasyAI folder and may write session files there (for example refresh-token
+/// rotation), so EasyAI must not be uninstalled until a later launch migrates
+/// successfully.
 #[must_use]
 pub fn resolve_data_dir_from(target: PathBuf, legacy: PathBuf) -> DataDirResolution {
     if target.join(DEVICE_KEY_FILE_NAME).exists() || target.join(REFRESH_TOKEN_FILE_NAME).exists() {
@@ -590,5 +627,57 @@ mod tests {
             fs::read(device_key_path(&resolution.path)).unwrap(),
             b"konx-device"
         );
+    }
+
+    #[test]
+    fn failed_migration_rolls_back_partial_copy_and_falls_back() {
+        let dir = TestDir::new("migration-rollback");
+        let legacy = dir.0.join("EasyAI");
+        let target = dir.0.join("KONX");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(device_key_path(&legacy), b"device").unwrap();
+        // A directory where the second session file belongs makes the copy
+        // fail after `device-key.json` already reached the target.
+        fs::create_dir_all(refresh_token_path(&legacy)).unwrap();
+        fs::write(policy_path(&legacy), b"policy").unwrap();
+
+        assert!(migrate_legacy_session(&legacy, &target).is_err());
+        // The copied device key must not survive: otherwise the next launch
+        // would treat KONX as initialized and skip the retry.
+        assert!(!device_key_path(&target).exists());
+        assert!(
+            !target.exists(),
+            "the directory created by this call is removed"
+        );
+        // Legacy sources are read-only and stay intact.
+        assert_eq!(fs::read(device_key_path(&legacy)).unwrap(), b"device");
+        assert!(refresh_token_path(&legacy).is_dir());
+        assert_eq!(fs::read(policy_path(&legacy)).unwrap(), b"policy");
+
+        let resolution = resolve_data_dir_from(target.clone(), legacy.clone());
+        assert_eq!(resolution.path, legacy);
+        assert!(resolution.legacy_fallback);
+        assert!(resolution.warning.unwrap().contains("EasyAI"));
+        // The retry failed the same way; no partial KONX session is accepted.
+        assert!(!device_key_path(&target).exists());
+    }
+
+    #[test]
+    fn failed_migration_keeps_preexisting_target_content() {
+        let dir = TestDir::new("migration-rollback-preexisting");
+        let legacy = dir.0.join("EasyAI");
+        let target = dir.0.join("KONX");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(device_key_path(&legacy), b"device").unwrap();
+        fs::create_dir_all(refresh_token_path(&legacy)).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        let existing = target.join("operator-note.txt");
+        fs::write(&existing, b"keep").unwrap();
+
+        assert!(migrate_legacy_session(&legacy, &target).is_err());
+        assert!(!device_key_path(&target).exists());
+        // A pre-existing file and the pre-existing directory survive rollback.
+        assert!(target.is_dir());
+        assert_eq!(fs::read(&existing).unwrap(), b"keep");
     }
 }

@@ -71,14 +71,19 @@ The old EasyAI app is a separate install with its own uninstaller, which keeps
 deleting only `%APPDATA%\EasyAI`. The KONX uninstaller only deletes
 `%APPDATA%\KONX`. On first launch, KONX copies `device-key.json`,
 `refresh-token`, and `policy.json` from EasyAI only when the matching KONX file
-is missing; it never modifies or deletes the EasyAI folder. Safe order:
+is missing. The copy never modifies or deletes the EasyAI folder, and a failed
+copy is rolled back so the next launch retries instead of accepting a partial
+KONX session. Safe order:
 
 1. Close EasyAI Worker.
 2. Launch KONX and confirm your credits/wallet are visible.
 3. Uninstall EasyAI Worker.
 
-If the copy fails, KONX runs from `%APPDATA%\EasyAI` for that launch and keeps
-a warning on screen. Do not uninstall EasyAI until the copy succeeds.
+If the copy fails, KONX keeps a warning on screen and runs from
+`%APPDATA%\EasyAI` for that launch. In fallback mode KONX is using the EasyAI
+directory and may write session files there (for example refresh-token
+rotation). Do not uninstall EasyAI until a later KONX launch copies the wallet
+successfully and the warning is gone.
 
 This machine has a per-user GNU Rust toolchain, not MSVC (VS Build Tools needs
 admin). The release build therefore emits the known MinGW
