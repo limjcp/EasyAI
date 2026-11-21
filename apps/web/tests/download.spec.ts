@@ -37,6 +37,10 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   await expect(beta).toContainText(/temporary public beta/i);
   await expect(beta).toContainText(/Unsigned — SmartScreen will warn/i);
 
+  await expect(
+    page.getByText('Windows 10/11 x64 · macOS 11 Big Sur+', { exact: true }),
+  ).toBeVisible();
+
   const windows = page.locator('#windows');
   await expect(windows.getByRole('heading', { name: 'Windows 10/11 x64' })).toBeVisible();
   await expect(windows).toContainText('Public beta');

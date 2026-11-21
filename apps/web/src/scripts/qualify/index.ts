@@ -292,7 +292,7 @@ function phoneView(hardware: HardwareEstimate): ResultView {
     tierLabel: 'Phone or tablet',
     tone: 'muted',
     model: 'None today',
-    modelNote: 'The worker app runs on Windows 10/11 64-bit.',
+    modelNote: 'The worker app runs on Windows 10/11 x64 and macOS 11 Big Sur+.',
     showEstimate: false,
     lowConfidence: false,
     meter: null,

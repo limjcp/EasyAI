@@ -53,6 +53,7 @@ test('availability copy names the worker app, not a Windows-only app', async ({ 
     { path: '/faq', text: /Download the worker app/i },
     { path: '/contribute', text: /worker app confirms it after install/i },
     { path: '/contribute', text: /worker app re-checks the\s+machine/i },
+    { path: '/contribute', text: /Windows 10\/11 x64 · macOS 11 Big Sur\+/ },
     { path: '/privacy', text: /worker app on a contributor’s PC/i },
   ];
 
