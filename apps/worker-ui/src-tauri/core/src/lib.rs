@@ -1,4 +1,4 @@
-//! Headless lifecycle core for the EasyAI Worker desktop app (Task 4).
+//! Headless lifecycle core for the KONX Worker desktop app (Task 4).
 //!
 //! The Tauri shell is intentionally thin: this crate owns data-dir layout,
 //! `policy.json`, the spawn gate, child-process spawn/kill, the

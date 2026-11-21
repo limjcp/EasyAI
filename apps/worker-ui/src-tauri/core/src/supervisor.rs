@@ -495,7 +495,7 @@ impl Supervisor {
         append_log(
             &log,
             &format!(
-                "=== EasyAI sidecar launch {attempt} pid={pid} program={} ===\n",
+                "=== KONX sidecar launch {attempt} pid={pid} program={} ===\n",
                 self.config.program.display()
             ),
         );

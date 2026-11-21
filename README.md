@@ -238,8 +238,11 @@ the app first.
 
 **Where data lives.** `%APPDATA%\KONX` (on first launch the KONX app copies
 `device-key.json`, `refresh-token`, and `policy.json` from a legacy
-`%APPDATA%\EasyAI` install when the matching KONX file is missing; the legacy
-folder is never modified or deleted):
+`%APPDATA%\EasyAI` install when the matching KONX file is missing; the copy
+operation itself never modifies or deletes the legacy folder). If the copy
+fails, the app runs from `%APPDATA%\EasyAI` for that launch and may write or
+rotate `refresh-token` there until a later launch copies the session
+successfully:
 
 | Path | Contents |
 | --- | --- |
