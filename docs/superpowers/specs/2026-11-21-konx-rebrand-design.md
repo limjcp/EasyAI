@@ -1,6 +1,8 @@
 # KONX Rebrand Design
 
-Status: **Proposed for approval — 2026-11-21** (builder check complete)
+Status: **Approved — 2026-11-21** (builder check complete; user approved)
+
+Approval: the user approved this design on 2026-11-21, including the one-time wallet copy, the KONX credits label, keeping the current domain, and regenerating the app icons.
 
 ## 1. Intent
 
