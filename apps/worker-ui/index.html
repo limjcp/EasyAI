@@ -375,6 +375,7 @@
         class="panel"
         role="tabpanel"
         aria-labelledby="tab-credits"
+        tabindex="0"
         hidden
       >
         <div class="credits-header">
@@ -403,7 +404,13 @@
           class="credits-list"
           aria-label="Recent credit activity"
         ></ul>
-        <p id="credits-empty" class="hint credits-empty"></p>
+        <p
+          id="credits-empty"
+          class="hint credits-empty"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        ></p>
         <p id="credits-error" class="error" role="alert" hidden></p>
 
         <p class="hint credits-note">

@@ -57,15 +57,37 @@ describe('buildCreditsView', () => {
     expect(view.empty).toBe(false);
   });
 
-  it('shows the stopped and empty states', () => {
+  it('shows the stopped state when the supervisor has no status snapshot', () => {
     const stopped = buildCreditsView({ status: null, control: null, error: null });
     expect(stopped.stopped).toBe(true);
+    expect(stopped.loading).toBe(false);
+    expect(stopped.empty).toBe(false);
+    expect(stopped.noRecentActivity).toBe(false);
     expect(stopped.balance).toBe('—');
+    expect(stopped.today).toBe('—');
+    expect(stopped.lifetime).toBe('—');
+    expect(stopped.recent).toEqual([]);
   });
 
-  it('marks a running worker without a wallet as loading, not empty', () => {
+  it.each(['DOWN', 'PAUSED', 'ERROR'])(
+    'treats a %s status with no wallet as stopped, not loading',
+    (state) => {
+      const view = buildCreditsView({
+        status: status({ state }),
+        control: null,
+        error: null,
+      });
+
+      expect(view.stopped).toBe(true);
+      expect(view.loading).toBe(false);
+      expect(view.empty).toBe(false);
+      expect(view.balance).toBe('—');
+    },
+  );
+
+  it('marks a live worker without a wallet as loading, not empty', () => {
     const view = buildCreditsView({
-      status: status(),
+      status: status({ state: 'IDLE' }),
       control: null,
       error: null,
     });
@@ -86,16 +108,37 @@ describe('buildCreditsView', () => {
     expect(view.stopped).toBe(false);
     expect(view.loading).toBe(false);
     expect(view.empty).toBe(true);
+    expect(view.noRecentActivity).toBe(false);
     expect(view.balance).toBe('0');
     expect(view.recent).toEqual([]);
   });
 
+  it('does not call a positive balance with no visible history empty', () => {
+    const view = buildCreditsView({
+      status: status({
+        wallet: wallet({
+          balanceUnits: 5,
+          lifetimeEarnedUnits: 5,
+        }),
+      }),
+      control: null,
+      error: null,
+    });
+
+    expect(view.balance).toBe('5');
+    expect(view.recent).toEqual([]);
+    expect(view.empty).toBe(false);
+    expect(view.noRecentActivity).toBe(true);
+  });
+
   it('keeps at most ten events, newest first, and labels uptime bonuses', () => {
+    // Deliberately oldest-first so the newest-first assertion would fail if the
+    // view model stopped sorting.
     const recent = Array.from({ length: 12 }, (_, index) => ({
       id: `t${String(index)}`,
       kind: 'uptime_bonus' as const,
       amountUnits: index + 1,
-      createdAt: `2026-11-21T${String(23 - index).padStart(2, '0')}:00:00.000Z`,
+      createdAt: `2026-11-21T${String(index).padStart(2, '0')}:00:00.000Z`,
     }));
 
     const view = buildCreditsView({
@@ -105,10 +148,23 @@ describe('buildCreditsView', () => {
     });
 
     expect(view.recent).toHaveLength(10);
-    expect(view.recent[0]?.id).toBe('t0');
-    expect(view.recent[0]?.label).toBe('Availability bonus');
-    expect(view.recent[0]?.amount).toBe('+1');
-    expect(view.recent.at(-1)?.id).toBe('t9');
+    expect(view.recent.map((event) => event.id)).toEqual([
+      't11',
+      't10',
+      't9',
+      't8',
+      't7',
+      't6',
+      't5',
+      't4',
+      't3',
+      't2',
+    ]);
+    expect(view.recent[0]).toMatchObject({
+      label: 'Availability bonus',
+      amount: '+12',
+    });
+    expect(view.recent.at(-1)?.id).toBe('t2');
   });
 
   it('passes the status read error through for the screen', () => {

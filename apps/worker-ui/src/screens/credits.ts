@@ -14,8 +14,16 @@ import { element } from '../dom';
 const MISSING = '—';
 const MAX_RECENT = 10;
 const EMPTY_HINT = 'No credits yet. Keep the worker running and complete a job.';
+const NO_RECENT_HINT = 'No recent activity.';
 const STOPPED_HINT = 'Start the worker to sync your balance.';
 const LOADING_HINT = 'Waiting for the first wallet sync…';
+
+/**
+ * The Tauri shell never returns a null status; it reports these states with
+ * `wallet: None`. Treating them as stopped keeps the Credits panel from
+ * waiting for a wallet that cannot arrive until the worker runs again.
+ */
+const STOPPED_STATES = new Set(['DOWN', 'PAUSED', 'ERROR']);
 
 export interface CreditsEventView {
   id: string;
@@ -29,7 +37,10 @@ export interface CreditsView {
   today: string;
   lifetime: string;
   recent: CreditsEventView[];
+  /** The wallet has never earned anything. */
   empty: boolean;
+  /** A positive balance exists, but the visible history is empty. */
+  noRecentActivity: boolean;
   stopped: boolean;
   /** A live worker that has not reported a wallet snapshot yet. */
   loading: boolean;
@@ -93,7 +104,23 @@ function recentEvents(events: WalletEvent[]): CreditsEventView[] {
 }
 
 export function buildCreditsView(snapshot: StatusSnapshot): CreditsView {
-  const wallet = snapshot.status?.wallet;
+  const status = snapshot.status;
+  const stopped = status === null || STOPPED_STATES.has(status.state);
+  if (stopped) {
+    return {
+      balance: MISSING,
+      today: MISSING,
+      lifetime: MISSING,
+      recent: [],
+      empty: false,
+      noRecentActivity: false,
+      stopped: true,
+      loading: false,
+      error: snapshot.error,
+    };
+  }
+
+  const wallet = status.wallet;
   if (wallet === undefined) {
     return {
       balance: MISSING,
@@ -101,19 +128,22 @@ export function buildCreditsView(snapshot: StatusSnapshot): CreditsView {
       lifetime: MISSING,
       recent: [],
       empty: false,
-      stopped: snapshot.status === null,
-      loading: snapshot.status !== null,
+      noRecentActivity: false,
+      stopped: false,
+      loading: true,
       error: snapshot.error,
     };
   }
 
   const recent = recentEvents(wallet.recent);
+  const noActivity = recent.length === 0;
   return {
     balance: formatUnits(wallet.balanceUnits),
     today: formatUnits(wallet.todayEarnedUnits),
     lifetime: formatUnits(wallet.lifetimeEarnedUnits),
     recent,
-    empty: recent.length === 0,
+    empty: noActivity && wallet.balanceUnits === 0,
+    noRecentActivity: noActivity && wallet.balanceUnits > 0,
     stopped: false,
     loading: false,
     error: snapshot.error,
@@ -164,6 +194,9 @@ export function mountCredits(controller: Controller): void {
       emptyLine.hidden = false;
     } else if (view.empty) {
       emptyLine.textContent = EMPTY_HINT;
+      emptyLine.hidden = false;
+    } else if (view.noRecentActivity) {
+      emptyLine.textContent = NO_RECENT_HINT;
       emptyLine.hidden = false;
     } else {
       emptyLine.textContent = '';
