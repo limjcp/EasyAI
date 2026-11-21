@@ -61,6 +61,10 @@ the installer, both DMGs, and their checksums. If files are missing, restore
 them from the previous artifact or publish a fresh build:
 
 ```bash
+# CI DMG artifacts use Tauri's names. Rename them before publishing.
+mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
+mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
+
 sudo mkdir -p /srv/easyai/web/downloads
 sudo install -m 0644 KONX-Worker-Setup.exe \
   /srv/easyai/web/downloads/KONX-Worker-Setup.exe
@@ -69,6 +73,7 @@ sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
 sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
   /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
 
+# Regenerate every checksum after the DMG rename and copy.
 for file in KONX-Worker-Setup.exe \
   KONX-Worker-0.1.0-arm64.dmg \
   KONX-Worker-0.1.0-x64.dmg; do

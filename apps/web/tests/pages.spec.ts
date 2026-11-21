@@ -44,6 +44,26 @@ test('how it works shows both flows and honest limits', async ({ page }) => {
   await expect(page.getByText(/macOS DMGs are signed and notarized/i).first()).toBeVisible();
 });
 
+test('availability copy names the worker app, not a Windows-only app', async ({ page }) => {
+  const routes: Array<{ path: string; text: RegExp }> = [
+    { path: '/', text: /worker app runs on Windows or macOS/i },
+    { path: '/', text: /Get the worker app/i },
+    { path: '/status', text: /Download the worker app/i },
+    { path: '/models', text: /download the worker app/i },
+    { path: '/faq', text: /Download the worker app/i },
+    { path: '/contribute', text: /worker app confirms it after install/i },
+    { path: '/contribute', text: /worker app re-checks the\s+machine/i },
+    { path: '/privacy', text: /worker app on a contributor’s PC/i },
+  ];
+
+  for (const route of routes) {
+    await page.goto(route.path);
+    const text = (await page.locator('body').textContent()) ?? '';
+    expect(text, route.path).toMatch(route.text);
+    expect(text, route.path).not.toMatch(/\bWindows app\b/);
+  }
+});
+
 test('models marks planned models as planned', async ({ page }) => {
   await mockStatus(page, baseStatus());
   await page.goto('/models');

@@ -14,6 +14,25 @@ The public beta is temporary. The control plane is deleted on **30 November 2026
 (1 December 2026, 04:59 UTC)**. After that date, workers stop connecting and the download page can
 no longer issue enrollment tokens.
 
+## Upgrading from EasyAI Worker
+
+If you already contributed with EasyAI Worker, your wallet is under
+`%APPDATA%\EasyAI` on Windows (`~/Library/Application Support/EasyAI` on macOS). KONX copies
+those session files on first launch. Keep the old app installed until that copy succeeds:
+
+1. Install KONX while EasyAI Worker is still installed. Do not uninstall EasyAI first, and do
+   not delete `%APPDATA%\EasyAI` manually.
+2. Close EasyAI Worker, then open KONX once.
+3. Confirm the KONX Credits tab shows the same balance and worker. If it does not, stop and
+   retry before removing anything.
+4. Only then uninstall EasyAI Worker.
+
+On macOS, install the KONX DMG while the old EasyAI app is still installed, open KONX once,
+confirm the balance in the KONX Credits tab, then remove the old EasyAI app.
+
+The old EasyAI uninstaller removes its local wallet data. If it runs before KONX copies the
+wallet, the balance can be lost.
+
 ## Requirements
 
 - Windows 10 or 11, 64-bit, or macOS 11 Big Sur or later.

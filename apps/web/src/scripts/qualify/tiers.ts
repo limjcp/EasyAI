@@ -95,7 +95,7 @@ export const TIER_META: Record<Tier, TierMeta> = {
     label: 'Phone or tablet',
     model: 'None today',
     modelStatus: 'none',
-    summary: 'The worker app is Windows-only.',
+    summary: 'Phones cannot run the worker app.',
     today: 'There is no mobile app and no phone contribution path today.',
     meter: 0,
     tone: 'muted',

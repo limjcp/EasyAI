@@ -231,13 +231,13 @@ function tierView(
   let note: string;
   if (entered) {
     note =
-      'Based on the specs you entered. This is a low-confidence estimate; the Windows app re-checks the machine and can revise the tier.';
+      'Based on the specs you entered. This is a low-confidence estimate; the worker app re-checks the machine and can revise the tier.';
   } else if (lowConfidence) {
     note =
-      'Estimated from browser signals with low confidence. The Windows app re-checks the machine and can revise the tier.';
+      'Estimated from browser signals with low confidence. The worker app re-checks the machine and can revise the tier.';
   } else {
     note =
-      'Estimated from browser signals. The Windows app re-checks the machine and can revise the tier.';
+      'Estimated from browser signals. The worker app re-checks the machine and can revise the tier.';
   }
 
   return {

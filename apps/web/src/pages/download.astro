@@ -234,6 +234,43 @@ const faqs = [
     </div>
   </section>
 
+  <section class="section upgrade" id="upgrade" aria-labelledby="upgrade-title">
+    <div class="container">
+      <div class="upgrade__card">
+        <p class="upgrade__label">Already contributing?</p>
+        <h2 id="upgrade-title">Upgrading from EasyAI Worker</h2>
+        <p class="upgrade__lede">
+          Your existing wallet lives under <code>%APPDATA%\EasyAI</code> on Windows (macOS:
+          <code>~/Library/Application Support/EasyAI</code>). KONX copies it on first launch.
+          Keep the old app installed until that copy succeeds.
+        </p>
+
+        <ol class="upgrade__steps">
+          <li>
+            <strong>Install KONX while EasyAI Worker is still installed.</strong> Do not uninstall
+            EasyAI first, and do not delete <code>%APPDATA%\EasyAI</code> manually.
+          </li>
+          <li><strong>Close EasyAI Worker</strong>, then open KONX once.</li>
+          <li>
+            <strong>Confirm the KONX Credits tab shows the same balance and worker.</strong> If it
+            does not, stop and retry before removing anything.
+          </li>
+          <li><strong>Only then uninstall EasyAI Worker.</strong></li>
+        </ol>
+
+        <p class="upgrade__mac">
+          <strong>macOS:</strong> install the KONX DMG while the old EasyAI app is still installed,
+          open KONX once, confirm the balance in the KONX Credits tab, then remove the old EasyAI
+          app.
+        </p>
+        <p class="upgrade__warning">
+          The old EasyAI uninstaller removes its local wallet data. If it runs before KONX copies
+          the wallet, the balance can be lost.
+        </p>
+      </div>
+    </div>
+  </section>
+
   <section class="section join" id="join" aria-labelledby="join-title">
     <div class="container join__grid">
       <div class="join__copy">
@@ -763,6 +800,82 @@ const faqs = [
     color: var(--muted);
     font-size: var(--text-sm);
     line-height: var(--leading-sm);
+  }
+
+  /* Upgrade from EasyAI */
+  .upgrade {
+    border-bottom: var(--border-width) solid var(--line);
+  }
+
+  .upgrade__card {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border: var(--border-width) solid var(--warn-line);
+    border-left: var(--rail-width) solid var(--warn-line);
+    border-radius: var(--radius-card);
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+  }
+
+  .upgrade__label {
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    font-weight: 500;
+    line-height: var(--leading-label);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .upgrade h2 {
+    max-width: 24ch;
+  }
+
+  .upgrade__lede,
+  .upgrade__mac,
+  .upgrade__warning {
+    max-width: 72ch;
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .upgrade__steps {
+    display: grid;
+    gap: var(--space-3);
+    max-width: 72ch;
+    margin: 0;
+    padding-left: 1.25rem;
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .upgrade__steps strong,
+  .upgrade__mac strong,
+  .upgrade__warning strong {
+    font-weight: 600;
+  }
+
+  .upgrade__card code {
+    padding: 0.1em 0.3em;
+    border-radius: var(--radius-tag);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  .upgrade__mac {
+    padding-top: var(--space-3);
+    border-top: var(--border-width) solid currentColor;
+    border-top-color: color-mix(in srgb, currentColor 30%, transparent);
+  }
+
+  .upgrade__warning {
+    padding: var(--space-3) var(--space-4);
+    border-left: var(--rail-width) solid currentColor;
+    background: var(--surface);
+    font-weight: 600;
   }
 
   /* How to join */

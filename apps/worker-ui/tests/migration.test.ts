@@ -24,6 +24,21 @@ describe('migrationNotice', () => {
     expect(notice).toContain('do not uninstall EasyAI Worker');
   });
 
+  it('surfaces the resolver warning with the legacy path and retry text', () => {
+    const warning =
+      'KONX could not copy the EasyAI wallet from C:\\Users\\vol\\AppData\\Roaming\\EasyAI (access denied). The existing wallet in the EasyAI folder is still in use, so do not uninstall EasyAI Worker until the copy succeeds. Close EasyAI Worker and restart KONX to retry.';
+    const notice = migrationNotice(status({ legacyFallback: true, warning }));
+
+    expect(notice).toContain('C:\\Users\\vol\\AppData\\Roaming\\EasyAI');
+    expect(notice).toContain('Close EasyAI Worker and restart KONX to retry');
+  });
+
+  it('adds the retry instruction when the resolver warning is empty', () => {
+    const notice = migrationNotice(status({ legacyFallback: true, warning: null }));
+
+    expect(notice).toContain('Close EasyAI Worker and restart KONX to retry');
+  });
+
   it('is null after a successful migration', () => {
     expect(migrationNotice(status({ legacyFallback: false }))).toBeNull();
   });

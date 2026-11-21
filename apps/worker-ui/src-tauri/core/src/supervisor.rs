@@ -60,7 +60,8 @@ pub struct SupervisorOptions {
     pub cwd: Option<PathBuf>,
     /// Operator environment (`policyToEnv` output) minus core-owned keys.
     pub env: BTreeMap<String, String>,
-    /// `%APPDATA%/EasyAI`; forced into `DEVICE_KEY_PATH`.
+    /// Resolved data dir (`%APPDATA%/KONX`, or `%APPDATA%/EasyAI` while a
+    /// legacy-fallback launch is active); forced into `DEVICE_KEY_PATH`.
     pub data_dir: PathBuf,
     /// Policy used for the spawn gate. `None` = no policy file yet (enroll).
     pub policy: Option<Policy>,

@@ -90,6 +90,28 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   await expect(page.getByText(/macOS: install Ollama/i)).toBeVisible();
 });
 
+test('download page warns EasyAI users to migrate before uninstalling', async ({ page }) => {
+  await page.goto('/download');
+
+  const upgrade = page.locator('#upgrade');
+  await expect(
+    upgrade.getByRole('heading', { name: 'Upgrading from EasyAI Worker' }),
+  ).toBeVisible();
+  await expect(upgrade).toContainText(
+    /Install KONX while EasyAI Worker is still installed/i,
+  );
+  await expect(upgrade).toContainText(/do not delete %APPDATA%\\EasyAI manually/i);
+  await expect(upgrade).toContainText(/Close EasyAI Worker/i);
+  await expect(upgrade).toContainText(
+    /KONX Credits tab shows the same balance and worker/i,
+  );
+  await expect(upgrade).toContainText(/Only then uninstall EasyAI Worker/i);
+  await expect(upgrade).toContainText(/macOS: install the KONX DMG/i);
+  await expect(upgrade).toContainText(
+    /old EasyAI uninstaller removes its local wallet data/i,
+  );
+});
+
 test('a token request shows the token, expiry, and announces copied', async ({
   page,
   context,

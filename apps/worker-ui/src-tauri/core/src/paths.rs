@@ -31,7 +31,9 @@ use std::path::{Path, PathBuf};
 
 /// Directory name under `%APPDATA%`.
 pub const DATA_DIR_NAME: &str = "KONX";
-/// Pre-rebrand directory name. Only ever read, never modified.
+/// Pre-rebrand directory name. Migration normally only reads it; legacy
+/// fallback mode runs there and may write session files (for example
+/// `refresh-token` rotation).
 pub const LEGACY_DATA_DIR_NAME: &str = "EasyAI";
 pub const POLICY_FILE_NAME: &str = "policy.json";
 pub const DEVICE_KEY_FILE_NAME: &str = "device-key.json";
@@ -54,7 +56,9 @@ pub fn data_dir_from(read: impl FnMut(&str) -> Option<OsString>) -> PathBuf {
 }
 
 /// `%APPDATA%/EasyAI` (or the macOS equivalent): the pre-rebrand wallet
-/// location. Read-only migration source.
+/// location. Migration only reads it, but legacy fallback mode uses this
+/// folder directly and may write session files (for example `refresh-token`
+/// rotation) until a later launch copies the session to KONX.
 #[must_use]
 pub fn legacy_data_dir() -> PathBuf {
     legacy_data_dir_from(|name| env::var_os(name))

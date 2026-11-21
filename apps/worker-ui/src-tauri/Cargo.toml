@@ -2,7 +2,7 @@
 name = "easyai-worker-ui"
 version = "0.1.0"
 description = "KONX Worker desktop shell"
-authors = ["EasyAI"]
+authors = ["KONX"]
 edition = "2021"
 publish = false
 

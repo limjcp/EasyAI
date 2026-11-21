@@ -232,6 +232,24 @@ exported without the private key.
   download page must keep the SmartScreen warning.
 - The Windows job has no Apple secrets and does not need a macOS runner.
 
+### Verify installer metadata before publishing
+
+Install the freshly built NSIS package silently on a Windows machine and check
+that both the uninstall registry entry and the installed executable identify
+**KONX** as the publisher/company, not `easyai`:
+
+```powershell
+# Silent per-user install, then read the metadata.
+Start-Process .\KONX-Worker-Setup.exe -ArgumentList '/S' -Wait
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+  Where-Object { $_.DisplayName -eq 'KONX Worker' }).Publisher
+(Get-Item "$env:LOCALAPPDATA\KONX Worker\easyai-worker-ui.exe").VersionInfo.CompanyName
+```
+
+Both values must be `KONX`. `bundle.publisher` in `tauri.conf.json` drives them;
+the bundle identifier stays `com.easyai.worker`. If either value says `easyai`,
+stop and rebuild before publishing.
+
 ### Publish the Windows installer
 
 Build the installer on Windows with
@@ -253,17 +271,22 @@ sha256sum /srv/easyai/web/downloads/KONX-Worker-Setup.exe \
 ### Publish the macOS DMGs
 
 Build both DMGs on macOS or download them from the release workflow, then copy
-them to the deploy host. Do **not** commit the DMGs; the hosted files are server
-state.
+them to the deploy host. The CI artifacts keep Tauri's names, which contain
+spaces; rename them to the documented download names first. Do **not** commit
+the DMGs; the hosted files are server state.
 
 ```bash
 # Run on the deploy host. Copy the built DMGs there first.
+mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
+mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
+
 sudo mkdir -p /srv/easyai/web/downloads
 sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
   /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
 sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
   /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
 
+# Regenerate the published checksums from the renamed files, after the rename.
 for file in KONX-Worker-0.1.0-arm64.dmg KONX-Worker-0.1.0-x64.dmg; do
   sha256sum "/srv/easyai/web/downloads/$file" \
     | awk '{ print $1 }' \

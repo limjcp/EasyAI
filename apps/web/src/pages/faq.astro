@@ -27,7 +27,7 @@ const categories: FaqCategory[] = [
         id: 'do-i-need-a-gpu',
         question: 'Do I need a GPU?',
         answer:
-          'No. LFM3-1.7B can run on a CPU with 8 GB of RAM and 4 or more cores. A GPU with at least 4 GB of VRAM usually produces output sooner. The browser check estimates a tier; the Windows app measures the machine before it can accept jobs.',
+          'No. LFM3-1.7B can run on a CPU with 8 GB of RAM and 4 or more cores. A GPU with at least 4 GB of VRAM usually produces output sooner. The browser check estimates a tier; the worker app measures the machine before it can accept jobs.',
         links: [{ href: '/contribute#requirements', label: 'See the requirements' }],
       },
       {
@@ -66,14 +66,14 @@ const categories: FaqCategory[] = [
         id: 'do-i-need-an-invite-to-contribute',
         question: 'Do I need an invite to contribute?',
         answer:
-          'No. Worker contribution is open during the public beta. Download the Windows app and get a one-time enrollment token on the download page. The token is single-use and expires in 30 minutes. API access is separate and invite-only.',
+          'No. Worker contribution is open during the public beta. Download the worker app and get a one-time enrollment token on the download page. The token is single-use and expires in 30 minutes. API access is separate and invite-only.',
         links: [{ href: '/download', label: 'Download the worker' }],
       },
       {
         id: 'how-do-i-uninstall',
         question: 'How do I uninstall?',
         answer:
-          'Uninstall the app from Windows Settings → Apps. Uninstalling removes local data from that PC but does not remove the worker from the network. Choose Revoke in the app while it is running to remove the worker; if the app cannot reach the server, pause it and retry revoke later.',
+          'Uninstall the app from Windows Settings → Apps, or drag the KONX Worker app to the Trash on macOS. Uninstalling removes local data from that PC but does not remove the worker from the network. Choose Revoke in the app while it is running to remove the worker; if the app cannot reach the server, pause it and retry revoke later. Upgrading from EasyAI Worker? The old EasyAI uninstaller removes the legacy wallet data in %APPDATA%\\EasyAI, so open KONX first: install KONX while EasyAI is still installed, open KONX once, confirm the KONX Credits tab shows the same balance and worker, and only then uninstall EasyAI.',
         links: [{ href: '/docs/worker/limits', label: 'Pause, resume, and revoke' }],
       },
     ],
@@ -159,13 +159,13 @@ const categories: FaqCategory[] = [
         id: 'do-i-earn-credits',
         question: 'Do I earn credits?',
         answer:
-          'Credits are not live in this release. We won’t publish rates until they are.',
+          'Credit rates and payouts are not live in this release. The worker app shows KONX credits for contribution; they are internal, non-spendable units, not $KONX, and cannot be transferred or cashed out. We won’t publish rates until they are live.',
       },
       {
         id: 'are-credits-live',
         question: 'Are credits live?',
         answer:
-          'No user-facing credit balance or payout is live in this release. The gateway still accounts for usage internally, but there are no published rates, no contributor payout balance, and no public balance page.',
+          'KONX credits are visible in the worker app’s KONX Credits tab, but they are internal accounting units: they cannot be spent, transferred, or cashed out, and they are not $KONX or any cryptocurrency. There are no published rates, no payout balance, and no public balance page.',
       },
       {
         id: 'how-much-does-electricity-cost',
@@ -245,7 +245,7 @@ const approvedAnswers = [
   {
     question: 'Do I earn credits?',
     answer:
-      'Credits are not live in this release. We won’t publish rates until they are.',
+      'Credit rates and payouts are not live in this release. The worker app shows KONX credits for contribution; they are internal, non-spendable units, not $KONX, and cannot be transferred or cashed out. We won’t publish rates until they are live.',
   },
   {
     question: 'Can workers see my data?',
