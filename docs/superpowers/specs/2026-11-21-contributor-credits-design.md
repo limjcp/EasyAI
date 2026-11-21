@@ -171,7 +171,7 @@ async function loadWorkerWallet(
 ### Account creation
 
 - Add `ensureWorkerCreditAccount` to the worker registration transaction after the worker row is inserted.
-- For workers registered before this release, create the account lazily on the first wallet read, heartbeat bonus, or job reward.
+- For workers registered before this release, create the account lazily when the first heartbeat bonus or job reward is recorded. A wallet GET must not create the account; it returns zeros if the wallet does not exist yet.
 - Never use the user `GRANT` path for worker accounts; worker balances start at 0.
 
 ### Job completion hook
