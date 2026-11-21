@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { DataDirStatus } from './migration';
 import type { Policy } from './policy';
 
 /**
@@ -133,6 +134,13 @@ export function toEnvRecord(
 export const api = {
   dataDir(): Promise<string> {
     return invoke<string>('dataDir');
+  },
+  /**
+   * Resolved data directory plus the legacy EasyAI fallback state. A failure
+   * here must not fail boot; callers keep the `dataDir()` path.
+   */
+  dataDirStatus(): Promise<DataDirStatus> {
+    return invoke<DataDirStatus>('dataDirStatus');
   },
   loadPolicy(): Promise<Policy | null> {
     return invoke<Policy | null>('loadPolicy');

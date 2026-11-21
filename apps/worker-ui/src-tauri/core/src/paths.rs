@@ -1,7 +1,7 @@
-//! App data layout (native worker app, Task 4).
+//! App data layout (native worker app, Task 4; KONX wallet migration, Task 5).
 //!
-//! Everything the desktop app persists lives under a single `EasyAI` folder:
-//! `%APPDATA%/EasyAI` on Windows and `~/Library/Application Support/EasyAI` on
+//! Everything the desktop app persists lives under a single `KONX` folder:
+//! `%APPDATA%/KONX` on Windows and `~/Library/Application Support/KONX` on
 //! macOS.
 //!
 //! ```text
@@ -11,6 +11,11 @@
 //!   model-cache/         content-addressed GGUF cache (Task 2)
 //!   logs/                per-launch sidecar stdout/stderr captures
 //! ```
+//!
+//! Installs that predate the rebrand kept the same files under `EasyAI`. On
+//! first launch [`resolve_data_dir`] copies the three session files into the
+//! KONX folder — never the other way around — and falls back to the legacy
+//! folder for that launch if the copy fails.
 //!
 //! `APPDATA` is read from the environment (not hard-coded to `C:/Users/...`)
 //! so tests and non-standard profiles work; `USERPROFILE` is the documented
@@ -25,7 +30,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Directory name under `%APPDATA%`.
-pub const DATA_DIR_NAME: &str = "EasyAI";
+pub const DATA_DIR_NAME: &str = "KONX";
+/// Pre-rebrand directory name. Only ever read, never modified.
+pub const LEGACY_DATA_DIR_NAME: &str = "EasyAI";
 pub const POLICY_FILE_NAME: &str = "policy.json";
 pub const DEVICE_KEY_FILE_NAME: &str = "device-key.json";
 /// Rotating device session written by the sidecar (`apps/worker/src/session.ts`).
@@ -33,8 +40,8 @@ pub const REFRESH_TOKEN_FILE_NAME: &str = "refresh-token";
 pub const MODEL_CACHE_DIR_NAME: &str = "model-cache";
 pub const LOGS_DIR_NAME: &str = "logs";
 
-/// `%APPDATA%/EasyAI` on Windows, `~/Library/Application Support/EasyAI` on
-/// macOS; the Windows fallback is `%USERPROFILE%/AppData/Roaming/EasyAI`.
+/// `%APPDATA%/KONX` on Windows, `~/Library/Application Support/KONX` on
+/// macOS; the Windows fallback is `%USERPROFILE%/AppData/Roaming/KONX`.
 #[must_use]
 pub fn data_dir() -> PathBuf {
     data_dir_from(|name| env::var_os(name))
@@ -42,24 +49,41 @@ pub fn data_dir() -> PathBuf {
 
 /// Testable form of [`data_dir`] with an injected environment reader.
 #[must_use]
-pub fn data_dir_from(mut read: impl FnMut(&str) -> Option<OsString>) -> PathBuf {
+pub fn data_dir_from(read: impl FnMut(&str) -> Option<OsString>) -> PathBuf {
+    app_dir_from(read, DATA_DIR_NAME)
+}
+
+/// `%APPDATA%/EasyAI` (or the macOS equivalent): the pre-rebrand wallet
+/// location. Read-only migration source.
+#[must_use]
+pub fn legacy_data_dir() -> PathBuf {
+    legacy_data_dir_from(|name| env::var_os(name))
+}
+
+/// Testable form of [`legacy_data_dir`] with an injected environment reader.
+#[must_use]
+pub fn legacy_data_dir_from(read: impl FnMut(&str) -> Option<OsString>) -> PathBuf {
+    app_dir_from(read, LEGACY_DATA_DIR_NAME)
+}
+
+fn app_dir_from(mut read: impl FnMut(&str) -> Option<OsString>, name: &str) -> PathBuf {
     #[cfg(target_os = "macos")]
     if let Some(home) = read("HOME").filter(|value| !value.is_empty()) {
         return PathBuf::from(home)
             .join("Library")
             .join("Application Support")
-            .join(DATA_DIR_NAME);
+            .join(name);
     }
     if let Some(app_data) = read("APPDATA").filter(|value| !value.is_empty()) {
-        return PathBuf::from(app_data).join(DATA_DIR_NAME);
+        return PathBuf::from(app_data).join(name);
     }
     if let Some(profile) = read("USERPROFILE").filter(|value| !value.is_empty()) {
         return PathBuf::from(profile)
             .join("AppData")
             .join("Roaming")
-            .join(DATA_DIR_NAME);
+            .join(name);
     }
-    PathBuf::from(DATA_DIR_NAME)
+    PathBuf::from(name)
 }
 
 #[must_use]
@@ -120,6 +144,95 @@ pub fn ensure_layout(data_dir: &Path) -> io::Result<()> {
     fs::create_dir_all(model_cache_dir(data_dir))?;
     fs::create_dir_all(logs_dir(data_dir))?;
     Ok(())
+}
+
+/// Session files copied from the legacy EasyAI folder on first KONX launch.
+const MIGRATED_SESSION_FILES: [&str; 3] = [
+    DEVICE_KEY_FILE_NAME,
+    REFRESH_TOKEN_FILE_NAME,
+    POLICY_FILE_NAME,
+];
+
+/// Copies a missing KONX session from the legacy EasyAI data directory.
+///
+/// Only the three session files are considered, and only when the target file
+/// is missing and the legacy file exists, so a KONX installation is never
+/// overwritten. Returns the copied filenames. The legacy folder is a read-only
+/// source: nothing there is deleted or modified.
+pub fn migrate_legacy_session(legacy: &Path, target: &Path) -> io::Result<Vec<&'static str>> {
+    fs::create_dir_all(target)?;
+    let mut copied = Vec::new();
+    for name in MIGRATED_SESSION_FILES {
+        let source = legacy.join(name);
+        let destination = target.join(name);
+        // `exists` covers both files and unexpected directories: never touch a
+        // path that already exists on the KONX side.
+        if destination.exists() || !source.exists() {
+            continue;
+        }
+        fs::copy(&source, &destination).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "cannot copy {} to {}: {error}",
+                    source.display(),
+                    destination.display()
+                ),
+            )
+        })?;
+        copied.push(name);
+    }
+    Ok(copied)
+}
+
+/// Result of picking the data directory for this launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataDirResolution {
+    /// Directory every command and the sidecar must use for this launch.
+    pub path: PathBuf,
+    /// `true` when the KONX folder was unusable and the legacy folder is
+    /// serving the session instead.
+    pub legacy_fallback: bool,
+    /// Safety-critical operator message; shown until the copy can succeed.
+    pub warning: Option<String>,
+}
+
+/// Resolves the KONX data directory, migrating an EasyAI session if needed.
+#[must_use]
+pub fn resolve_data_dir() -> DataDirResolution {
+    resolve_data_dir_from(data_dir(), legacy_data_dir())
+}
+
+/// Testable form of [`resolve_data_dir`].
+///
+/// An existing KONX `device-key.json` or `refresh-token` means the KONX
+/// install is already enrolled and no copy is attempted. Otherwise the legacy
+/// session is copied in. If the copy fails, this launch uses the legacy folder
+/// so the operator's wallet keeps working.
+#[must_use]
+pub fn resolve_data_dir_from(target: PathBuf, legacy: PathBuf) -> DataDirResolution {
+    if target.join(DEVICE_KEY_FILE_NAME).exists() || target.join(REFRESH_TOKEN_FILE_NAME).exists() {
+        return DataDirResolution {
+            path: target,
+            legacy_fallback: false,
+            warning: None,
+        };
+    }
+    match migrate_legacy_session(&legacy, &target) {
+        Ok(_) => DataDirResolution {
+            path: target,
+            legacy_fallback: false,
+            warning: None,
+        },
+        Err(error) => DataDirResolution {
+            path: legacy.clone(),
+            legacy_fallback: true,
+            warning: Some(format!(
+                "KONX could not copy the EasyAI wallet from {} ({error}). The existing wallet in the EasyAI folder is still in use, so do not uninstall EasyAI Worker until the copy succeeds. Close EasyAI Worker and restart KONX to retry.",
+                legacy.display()
+            )),
+        },
+    }
 }
 
 /// Reads `policy.json`. `Ok(None)` means the file does not exist yet (first
@@ -253,7 +366,7 @@ mod tests {
         });
         assert_eq!(
             from_appdata,
-            PathBuf::from(r"C:\Users\vol\AppData\Roaming").join("EasyAI")
+            PathBuf::from(r"C:\Users\vol\AppData\Roaming").join("KONX")
         );
 
         let from_profile = data_dir_from(|name| match name {
@@ -265,7 +378,16 @@ mod tests {
             PathBuf::from(r"C:\Users\vol")
                 .join("AppData")
                 .join("Roaming")
-                .join("EasyAI")
+                .join("KONX")
+        );
+
+        let legacy = legacy_data_dir_from(|name| match name {
+            "APPDATA" => Some(OsString::from(r"C:\Users\vol\AppData\Roaming")),
+            _ => None,
+        });
+        assert_eq!(
+            legacy,
+            PathBuf::from(r"C:\Users\vol\AppData\Roaming").join("EasyAI")
         );
     }
 
@@ -283,14 +405,14 @@ mod tests {
             PathBuf::from("/Users/vol")
                 .join("Library")
                 .join("Application Support")
-                .join("EasyAI")
+                .join("KONX")
         );
     }
 
     #[test]
     fn layout_creates_documented_entries() {
         let dir = TestDir::new("layout");
-        let data = dir.0.join("EasyAI");
+        let data = dir.0.join("KONX");
         ensure_layout(&data).expect("layout");
         assert!(data.is_dir());
         assert!(model_cache_dir(&data).is_dir());
@@ -306,7 +428,7 @@ mod tests {
     #[test]
     fn policy_round_trip_and_missing_file() {
         let dir = TestDir::new("policy");
-        let data = dir.0.join("EasyAI");
+        let data = dir.0.join("KONX");
         assert_eq!(read_policy(&data).unwrap(), None);
 
         let policy = Policy {
@@ -323,7 +445,7 @@ mod tests {
     #[test]
     fn log_tail_reads_only_the_end_of_a_log_inside_the_logs_folder() {
         let dir = TestDir::new("log-tail");
-        let data = dir.0.join("EasyAI");
+        let data = dir.0.join("KONX");
         ensure_layout(&data).expect("layout");
         let log = log_path(&data, 1);
         fs::write(&log, format!("HEAD-MARKER\n{}", "x".repeat(4096))).expect("write log");
@@ -343,7 +465,7 @@ mod tests {
     #[test]
     fn log_tail_refuses_files_outside_the_logs_folder() {
         let dir = TestDir::new("log-tail-guard");
-        let data = dir.0.join("EasyAI");
+        let data = dir.0.join("KONX");
         ensure_layout(&data).expect("layout");
         let policy = policy_path(&data);
         fs::write(&policy, "{}").expect("write policy");
@@ -360,7 +482,7 @@ mod tests {
     #[test]
     fn wipe_credentials_removes_only_the_device_credentials() {
         let dir = TestDir::new("wipe-credentials");
-        let data = dir.0.join("EasyAI");
+        let data = dir.0.join("KONX");
         ensure_layout(&data).expect("layout");
         fs::create_dir_all(model_cache_dir(&data).join("sha256")).expect("cache dir");
         fs::write(refresh_token_path(&data), "refresh-token\n").expect("refresh token");
@@ -387,7 +509,7 @@ mod tests {
     #[test]
     fn write_policy_rejects_invalid_active_hours_and_leaves_old_file() {
         let dir = TestDir::new("policy-invalid");
-        let data = dir.0.join("EasyAI");
+        let data = dir.0.join("KONX");
         let good = Policy {
             enabled: true,
             ..Policy::default()
@@ -405,5 +527,68 @@ mod tests {
         };
         assert!(write_policy(&data, &bad).is_err());
         assert_eq!(read_policy(&data).unwrap(), Some(good));
+    }
+
+    #[test]
+    fn data_dir_is_konx_and_legacy_is_easyai() {
+        assert_eq!(DATA_DIR_NAME, "KONX");
+        assert_eq!(LEGACY_DATA_DIR_NAME, "EasyAI");
+    }
+
+    #[test]
+    fn migration_copies_session_files_and_never_overwrites() {
+        let dir = TestDir::new("migration");
+        let legacy = dir.0.join("EasyAI");
+        let target = dir.0.join("KONX");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(device_key_path(&legacy), b"device").unwrap();
+        fs::write(refresh_token_path(&legacy), b"refresh").unwrap();
+        fs::write(policy_path(&legacy), b"policy").unwrap();
+
+        let copied = migrate_legacy_session(&legacy, &target).unwrap();
+        assert_eq!(copied.len(), 3);
+        assert_eq!(fs::read(device_key_path(&target)).unwrap(), b"device");
+        assert_eq!(fs::read(refresh_token_path(&target)).unwrap(), b"refresh");
+        assert_eq!(fs::read(policy_path(&target)).unwrap(), b"policy");
+
+        fs::write(device_key_path(&legacy), b"new-device").unwrap();
+        let copied_again = migrate_legacy_session(&legacy, &target).unwrap();
+        assert!(copied_again.is_empty());
+        assert_eq!(fs::read(device_key_path(&target)).unwrap(), b"device");
+        assert_eq!(fs::read(device_key_path(&legacy)).unwrap(), b"new-device");
+    }
+
+    #[test]
+    fn migration_failure_resolves_to_legacy_with_warning() {
+        let dir = TestDir::new("migration-fallback");
+        let legacy = dir.0.join("EasyAI");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(device_key_path(&legacy), b"device").unwrap();
+        let blocked_target = dir.0.join("KONX");
+        fs::write(&blocked_target, b"not-a-directory").unwrap();
+
+        let resolution = resolve_data_dir_from(blocked_target, legacy.clone());
+        assert_eq!(resolution.path, legacy);
+        assert!(resolution.legacy_fallback);
+        assert!(resolution.warning.unwrap().contains("EasyAI"));
+    }
+
+    #[test]
+    fn existing_konx_session_wins_without_copying() {
+        let dir = TestDir::new("existing-konx");
+        let legacy = dir.0.join("EasyAI");
+        let target = dir.0.join("KONX");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(device_key_path(&legacy), b"legacy-device").unwrap();
+        fs::write(device_key_path(&target), b"konx-device").unwrap();
+
+        let resolution = resolve_data_dir_from(target.clone(), legacy);
+        assert_eq!(resolution.path, target);
+        assert!(!resolution.legacy_fallback);
+        assert_eq!(
+            fs::read(device_key_path(&resolution.path)).unwrap(),
+            b"konx-device"
+        );
     }
 }

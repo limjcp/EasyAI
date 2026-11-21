@@ -10,9 +10,9 @@
 //! policy/data-dir helpers the screens need.
 
 use easyai_worker_core::{
-    data_dir, ensure_layout, read_log_tail, read_policy, write_policy, ControlStatus, Policy,
-    PolicyError, RevokeError, SetupManager, SetupStatus, SpawnError, StatusView, Supervisor,
-    SupervisorOptions,
+    ensure_layout, read_log_tail, read_policy, resolve_data_dir, write_policy, ControlStatus,
+    DataDirResolution, Policy, PolicyError, RevokeError, SetupManager, SetupStatus, SpawnError,
+    StatusView, Supervisor, SupervisorOptions,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -25,11 +25,28 @@ use tauri::{AppHandle, Manager, State};
 /// Default graceful-stop budget for pause/quit. Mirrors design §5.2.
 const DEFAULT_GRACE_MS: u64 = 5_000;
 
-#[derive(Default)]
 struct AppState {
+    /// KONX data directory, or the legacy EasyAI directory for a fallback
+    /// launch. Every command and the sidecar use exactly this path.
+    data_dir: PathBuf,
+    data_dir_legacy_fallback: bool,
+    data_dir_warning: Option<String>,
     supervisors: Mutex<HashMap<String, Arc<Supervisor>>>,
     last_handle: Mutex<Option<String>>,
     setup: SetupManager,
+}
+
+impl AppState {
+    fn new(resolution: DataDirResolution) -> Self {
+        Self {
+            data_dir: resolution.path,
+            data_dir_legacy_fallback: resolution.legacy_fallback,
+            data_dir_warning: resolution.warning,
+            supervisors: Mutex::new(HashMap::new()),
+            last_handle: Mutex::new(None),
+            setup: SetupManager::default(),
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -90,7 +107,7 @@ fn spawnSidecar(
     state: State<'_, AppState>,
     env: BTreeMap<String, String>,
 ) -> Result<String, CoreError> {
-    let data_dir = data_dir();
+    let data_dir = state.data_dir.clone();
     ensure_layout(&data_dir)
         .map_err(|error| CoreError::new("DATA_DIR", format!("cannot create data dir: {error}")))?;
     let policy = read_policy(&data_dir)?;
@@ -207,20 +224,40 @@ fn coreStatus(
 
 #[allow(non_snake_case)]
 #[tauri::command]
-fn dataDir() -> String {
-    data_dir().display().to_string()
+fn dataDir(state: State<'_, AppState>) -> String {
+    state.data_dir.display().to_string()
+}
+
+/// `dataDirStatus` → resolved data directory plus the safety-critical legacy
+/// fallback notice. The frontend must keep the warning visible until it clears.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DataDirStatus {
+    path: String,
+    legacy_fallback: bool,
+    warning: Option<String>,
 }
 
 #[allow(non_snake_case)]
 #[tauri::command]
-fn loadPolicy() -> Result<Option<Policy>, CoreError> {
-    Ok(read_policy(&data_dir())?)
+fn dataDirStatus(state: State<'_, AppState>) -> DataDirStatus {
+    DataDirStatus {
+        path: state.data_dir.display().to_string(),
+        legacy_fallback: state.data_dir_legacy_fallback,
+        warning: state.data_dir_warning.clone(),
+    }
 }
 
 #[allow(non_snake_case)]
 #[tauri::command]
-fn savePolicy(policy: Policy) -> Result<String, CoreError> {
-    let path = write_policy(&data_dir(), &policy)?;
+fn loadPolicy(state: State<'_, AppState>) -> Result<Option<Policy>, CoreError> {
+    Ok(read_policy(&state.data_dir)?)
+}
+
+#[allow(non_snake_case)]
+#[tauri::command]
+fn savePolicy(state: State<'_, AppState>, policy: Policy) -> Result<String, CoreError> {
+    let path = write_policy(&state.data_dir, &policy)?;
     Ok(path.display().to_string())
 }
 
@@ -258,9 +295,13 @@ fn cancelWorkerSetup(state: State<'_, AppState>) {
 /// is callable from the webview.
 #[allow(non_snake_case)]
 #[tauri::command]
-fn readLogTail(path: String, max_bytes: Option<usize>) -> Result<String, CoreError> {
+fn readLogTail(
+    state: State<'_, AppState>,
+    path: String,
+    max_bytes: Option<usize>,
+) -> Result<String, CoreError> {
     read_log_tail(
-        &data_dir(),
+        &state.data_dir,
         Path::new(&path),
         max_bytes.unwrap_or(64 * 1024),
     )
@@ -406,8 +447,13 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let resolution = resolve_data_dir();
+    if let Some(warning) = &resolution.warning {
+        // The UI shows this too; the log makes headless launches diagnosable.
+        eprintln!("[konx] {warning}");
+    }
     let app = tauri::Builder::default()
-        .manage(AppState::default())
+        .manage(AppState::new(resolution))
         .invoke_handler(tauri::generate_handler![
             spawnSidecar,
             killSidecar,
@@ -417,6 +463,7 @@ pub fn run() {
             revokeWorker,
             coreStatus,
             dataDir,
+            dataDirStatus,
             loadPolicy,
             savePolicy,
             checkWorkerSetup,
@@ -426,7 +473,8 @@ pub fn run() {
             readLogTail
         ])
         .setup(|app| {
-            if let Err(error) = ensure_layout(&data_dir()) {
+            let state = app.state::<AppState>();
+            if let Err(error) = ensure_layout(&state.data_dir) {
                 eprintln!("[easyai] cannot create data dir: {error}");
             }
             build_tray(app)?;

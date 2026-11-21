@@ -63,9 +63,22 @@ installer (Slice E). The build script smoke-runs the packaged executable
 (first-run credential error) and the installer is renamed to
 `EasyAI-Worker-Setup.exe` by `scripts/name-installer.mjs`.
 
-Uninstall removes `%APPDATA%\EasyAI\device-key.json`, `refresh-token`, and
+Uninstall removes `%APPDATA%\KONX\device-key.json`, `refresh-token`, and
 `policy.json`; `src-tauri/windows/hooks.nsh` asks before deleting the model
 cache (silent uninstall keeps it).
+
+The old EasyAI app is a separate install with its own uninstaller, which keeps
+deleting only `%APPDATA%\EasyAI`. The KONX uninstaller only deletes
+`%APPDATA%\KONX`. On first launch, KONX copies `device-key.json`,
+`refresh-token`, and `policy.json` from EasyAI only when the matching KONX file
+is missing; it never modifies or deletes the EasyAI folder. Safe order:
+
+1. Close EasyAI Worker.
+2. Launch KONX and confirm your credits/wallet are visible.
+3. Uninstall EasyAI Worker.
+
+If the copy fails, KONX runs from `%APPDATA%\EasyAI` for that launch and keeps
+a warning on screen. Do not uninstall EasyAI until the copy succeeds.
 
 This machine has a per-user GNU Rust toolchain, not MSVC (VS Build Tools needs
 admin). The release build therefore emits the known MinGW
@@ -128,7 +141,7 @@ apps/worker-ui/
     windows/hooks.nsh              credential removal / cache prompt
     core/                          easyai-worker-core (no Tauri dependency)
       src/policy.rs                frozen policy.json shape + spawn gate
-      src/paths.rs                 %APPDATA%/EasyAI layout
+      src/paths.rs                 %APPDATA%/KONX layout + EasyAI migration
       src/supervisor.rs            spawn/kill/status/backoff state machine
       src/http.rs                  loopback GET /status client
       examples/supervisor_harness.rs  e2e JSON-line supervisor driver
@@ -137,13 +150,17 @@ apps/worker-ui/
 
 ## Core contract (frozen for Task 5)
 
-- Data dir: `%APPDATA%/EasyAI` with `policy.json`, `device-key.json`,
+- Data dir: `%APPDATA%/KONX` with `policy.json`, `device-key.json`,
   `model-cache/`, `logs/`, and `refresh-token` (written by the sidecar after
-  enrollment; owner-only, never an enroll token).
+  enrollment; owner-only, never an enroll token). On first launch the three
+  session files are copied from `%APPDATA%/EasyAI` when missing; if the copy
+  fails the app runs from the legacy folder and `dataDirStatus` reports
+  `legacyFallback: true`.
 - Commands: `spawnSidecar(env) → handle`, `killSidecar(handle, graceMs=5000)`,
   `sidecarStatus(handle)`, plus `pauseSidecar`/`resumeSidecar` (tray),
-  `coreStatus`, `dataDir`, `loadPolicy`, `savePolicy`, and `readLogTail(path,
-  maxBytes)` for the diagnostics bundle (path is restricted to `logs/`).
+  `coreStatus`, `dataDir`, `dataDirStatus`, `loadPolicy`, `savePolicy`, and
+  `readLogTail(path, maxBytes)` for the diagnostics bundle (path is restricted
+  to `logs/`).
 - `policy.json` fields: `enabled`, `backend`, `ollamaModel`, `ollamaHost`,
   `vramBudgetMiB`, `modelStorageQuotaBytes`, `idleOnlyMinutes`, `activeHours?`,
   `autostart`. `activeHours` is

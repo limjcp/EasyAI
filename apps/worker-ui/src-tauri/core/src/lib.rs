@@ -7,7 +7,8 @@
 //! easyai-worker-core` runs headless in CI (no window, no WebView2).
 //!
 //! Frozen public surface for Task 5:
-//! - `data_dir()` → `%APPDATA%/EasyAI`
+//! - `data_dir()` → `%APPDATA%/KONX`
+//! - `resolve_data_dir()` → KONX, copying a legacy EasyAI session on first run
 //! - `Supervisor::spawn`, `kill(grace_ms)`, `status()`
 //! - `policy::Policy` with the frozen camelCase field names
 //! - `StatusView` with uppercase states (`DOWN`, `STARTING`, `PAUSED`,
@@ -24,9 +25,10 @@ pub mod status;
 pub mod supervisor;
 
 pub use paths::{
-    data_dir, data_dir_from, device_key_path, ensure_layout, log_path, logs_dir, model_cache_dir,
-    policy_path, read_log_tail, read_policy, refresh_token_path, wipe_credentials, write_policy,
-    DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
+    data_dir, data_dir_from, device_key_path, ensure_layout, legacy_data_dir, legacy_data_dir_from,
+    log_path, logs_dir, migrate_legacy_session, model_cache_dir, policy_path, read_log_tail,
+    read_policy, refresh_token_path, resolve_data_dir, resolve_data_dir_from, wipe_credentials,
+    write_policy, DataDirResolution, DATA_DIR_NAME, LEGACY_DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
 };
 pub use bootstrap::{SetupManager, SetupStatus};
 pub use policy::{

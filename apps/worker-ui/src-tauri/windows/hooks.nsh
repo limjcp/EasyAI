@@ -1,4 +1,4 @@
-; EasyAI Worker NSIS uninstall hooks (native worker app, Task 6).
+; KONX Worker NSIS uninstall hooks (native worker app, Task 6).
 ;
 ; Product promise documented in README.md:
 ; - device credentials are ALWAYS removed on uninstall (device key + refresh
@@ -7,18 +7,23 @@
 ;   uninstall asks before deleting it. A silent uninstall keeps the cache.
 ;
 ; `$APPDATA` in an NSIS uninstaller is the uninstalling user's Roaming folder,
-; which is where the Tauri core stores `%APPDATA%/EasyAI`.
+; which is where the Tauri core stores `%APPDATA%/KONX`.
+;
+; The legacy EasyAI installer/uninstaller is a separate product with its own
+; compiled hook, so it keeps deleting `$APPDATA%\EasyAI` and can never touch
+; the KONX folder. KONX copies the EasyAI wallet on first launch; the copy has
+; to succeed before the user uninstalls EasyAI.
 
 !macro NSIS_HOOK_PREUNINSTALL
   ; Best effort: a missing file is fine. Never fail the uninstall over data.
-  Delete "$APPDATA\EasyAI\device-key.json"
-  Delete "$APPDATA\EasyAI\refresh-token"
-  Delete "$APPDATA\EasyAI\policy.json"
+  Delete "$APPDATA\KONX\device-key.json"
+  Delete "$APPDATA\KONX\refresh-token"
+  Delete "$APPDATA\KONX\policy.json"
 
   ; Keep the cache unless the operator explicitly says otherwise.
-  IfSilent easyai_keep_cache
-  MessageBox MB_YESNO|MB_ICONQUESTION "Also delete the downloaded EasyAI model cache? Choose No to keep it for a future install." IDNO easyai_keep_cache
-  RMDir /r "$APPDATA\EasyAI\model-cache"
+  IfSilent konx_keep_cache
+  MessageBox MB_YESNO|MB_ICONQUESTION "Also delete the downloaded KONX model cache? Choose No to keep it for a future install." IDNO konx_keep_cache
+  RMDir /r "$APPDATA\KONX\model-cache"
 
-  easyai_keep_cache:
+  konx_keep_cache:
 !macroend

@@ -6,6 +6,7 @@ import {
   type NoticeKind,
 } from './controller';
 import { element, elements } from './dom';
+import { migrationNotice } from './migration';
 import {
   CONTROL_PLANE_DEFAULT,
   normalizeControlPlaneUrl,
@@ -28,18 +29,37 @@ import { stateLabel } from './statusText';
 
 const POLL_INTERVAL_MS = 2_000;
 let noticeTimer: number | undefined;
+let persistentNotice: string | null = null;
 
 function notify(kind: NoticeKind, message: string): void {
   const region = element<HTMLElement>(document, '#notice');
+  window.clearTimeout(noticeTimer);
+  if (persistentNotice !== null) {
+    // The legacy wallet warning is safety-critical and must stay visible until
+    // the copy succeeds. Never let a transient notice hide it.
+    region.textContent = `${persistentNotice} ${message}`;
+    region.dataset.kind = kind === 'error' ? 'error' : 'warning';
+    region.hidden = false;
+    return;
+  }
   region.textContent = message;
   region.dataset.kind = kind;
   region.hidden = false;
-  window.clearTimeout(noticeTimer);
   if (kind !== 'error') {
     noticeTimer = window.setTimeout(() => {
       region.hidden = true;
     }, 8_000);
   }
+}
+
+/** Shows a notice that stays up until the user acts (no auto-hide timer). */
+function showPersistentNotice(kind: NoticeKind, message: string): void {
+  const region = element<HTMLElement>(document, '#notice');
+  window.clearTimeout(noticeTimer);
+  persistentNotice = message;
+  region.textContent = message;
+  region.dataset.kind = kind;
+  region.hidden = false;
 }
 
 function readControlPlaneUrl(): string {
@@ -102,8 +122,25 @@ function setupTabs(initial: string): void {
 
 async function start(): Promise<void> {
   try {
-    const dataDir = await api.dataDir();
+    let dataDir = await api.dataDir();
     element<HTMLElement>(document, '#data-dir').textContent = dataDir;
+
+    // Legacy wallet migration status. A failure here must never block boot:
+    // keep the `dataDir()` path and warn without auto-hiding anything critical.
+    try {
+      const status = await api.dataDirStatus();
+      dataDir = status.path;
+      element<HTMLElement>(document, '#data-dir').textContent = status.path;
+      const notice = migrationNotice(status);
+      if (notice !== null) {
+        showPersistentNotice('warning', notice);
+      }
+    } catch (error) {
+      notify(
+        'warning',
+        `The wallet folder could not be checked: ${errorMessage(error)}`,
+      );
+    }
 
     let savedPolicy: Policy | null = null;
     try {
