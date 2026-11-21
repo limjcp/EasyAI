@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, describe, expect, it } from 'vitest';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { buildApp } from '../src/app.js';
 import { closeDb, db } from '../src/db/client.js';
 import { closeRedis } from '../src/redis/client.js';
@@ -107,20 +107,107 @@ describe('worker wallet', () => {
     await app.close();
   });
 
-  it('clamps the recent limit', async () => {
+  it('clamps and orders recent wallet history', async () => {
     const app = buildApp();
     const registered = await registerWorker(app);
-    const over = await app.inject({
-      method: 'GET', url: '/v1/worker/wallet?limit=100',
-      headers: { authorization: `Bearer ${registered.sessionToken}` },
-    });
-    expect(over.statusCode).toBe(200);
-    expect(over.json().recent.length).toBeLessThanOrEqual(50);
-    const bad = await app.inject({
-      method: 'GET', url: '/v1/worker/wallet?limit=abc',
-      headers: { authorization: `Bearer ${registered.sessionToken}` },
-    });
-    expect(bad.statusCode).toBe(200);
-    await app.close();
+    try {
+      const [account] = await db
+        .select()
+        .from(creditAccounts)
+        .where(
+          and(
+            eq(creditAccounts.ownerType, 'worker'),
+            eq(creditAccounts.ownerId, registered.workerId),
+          ),
+        );
+      if (!account) {
+        throw new Error('expected registration to create a worker credit account');
+      }
+
+      // Seed 55 rewards with distinct timestamps: index 54 is the newest. The
+      // ledger is append-only, so these rows stay behind after cleanup.
+      const baseMs = new Date('2026-11-20T00:00:00.000Z').getTime();
+      await db.insert(creditTransactions).values(
+        Array.from({ length: 55 }, (_, index) => ({
+          accountId: account.id,
+          transactionType: 'JOB_REWARD',
+          amountUnits: 1,
+          referenceType: null,
+          referenceId: null,
+          idempotencyKey: `wallet-limit:${account.id}:${index}`,
+          createdAt: new Date(baseMs + index * 1_000),
+        })),
+      );
+      await db
+        .update(creditAccounts)
+        .set({ availableUnits: 55, updatedAt: new Date() })
+        .where(eq(creditAccounts.id, account.id));
+
+      const seeded = await db
+        .select({ id: creditTransactions.id })
+        .from(creditTransactions)
+        .where(eq(creditTransactions.accountId, account.id))
+        .orderBy(
+          desc(creditTransactions.createdAt),
+          desc(creditTransactions.id),
+        );
+      expect(seeded).toHaveLength(55);
+      const newestId = seeded[0]!.id;
+      const expectedDefaultIds = seeded.slice(0, 20).map((row) => row.id);
+
+      const headers = {
+        authorization: `Bearer ${registered.sessionToken}`,
+      };
+
+      const defaulted = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/wallet',
+        headers,
+      });
+      expect(defaulted.statusCode).toBe(200);
+      const defaultBody = defaulted.json();
+      expect(defaultBody.recent).toHaveLength(20);
+      expect(defaultBody.recent[0].id).toBe(newestId);
+      expect(defaultBody.recent.map((event: { id: string }) => event.id)).toEqual(
+        expectedDefaultIds,
+      );
+      const timestamps = defaultBody.recent.map((event: { createdAt: string }) =>
+        Date.parse(event.createdAt),
+      );
+      expect(timestamps).toEqual(
+        [...timestamps].sort((left, right) => right - left),
+      );
+
+      const over = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/wallet?limit=100',
+        headers,
+      });
+      expect(over.statusCode).toBe(200);
+      expect(over.json().recent).toHaveLength(50);
+      expect(over.json().recent[0].id).toBe(newestId);
+
+      const under = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/wallet?limit=0',
+        headers,
+      });
+      expect(under.statusCode).toBe(200);
+      expect(under.json().recent).toHaveLength(1);
+      expect(under.json().recent[0].id).toBe(newestId);
+
+      // A malformed limit falls back to the default, not just to any 200.
+      const bad = await app.inject({
+        method: 'GET',
+        url: '/v1/worker/wallet?limit=abc',
+        headers,
+      });
+      expect(bad.statusCode).toBe(200);
+      expect(bad.json()).toMatchObject({ currency: 'credits' });
+      expect(bad.json().recent).toHaveLength(20);
+      expect(bad.json().recent[0].id).toBe(newestId);
+    } finally {
+      await app.close();
+    }
   });
 });

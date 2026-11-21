@@ -361,27 +361,37 @@ describe('worker credits', () => {
       workerCount: 1,
       stageCount: 1,
     });
+    const previousWorkerExecutedJobs = process.env.WORKER_EXECUTED_JOBS;
     delete process.env.WORKER_EXECUTED_JOBS;
-    const response = await postChatCompletion(mockScenario, {
-      model: mockScenario.modelKey,
-      messages: [{ role: 'user', content: 'mock job' }],
-    });
-    expect(response.statusCode).toBe(200);
-    // The mock path bypasses `executeWorkerJob`, so even a completed job must
-    // leave no worker JOB_REWARD. Scope by the actual job id: user billing
-    // rows for the same job are expected and must not satisfy the assertion.
-    const jobId = response.json().jobId as string;
-    const rows = await db
-      .select()
-      .from(creditTransactions)
-      .where(
-        and(
-          eq(creditTransactions.transactionType, 'JOB_REWARD'),
-          eq(creditTransactions.referenceType, 'job'),
-          eq(creditTransactions.referenceId, jobId),
-        ),
-      );
-    expect(rows).toHaveLength(0);
-    await mockScenario.cleanup();
+    try {
+      const response = await postChatCompletion(mockScenario, {
+        model: mockScenario.modelKey,
+        messages: [{ role: 'user', content: 'mock job' }],
+      });
+      expect(response.statusCode).toBe(200);
+      // The mock path bypasses `executeWorkerJob`, so even a completed job
+      // must leave no worker JOB_REWARD. Scope by the actual job id: user
+      // billing rows for the same job are expected and must not satisfy the
+      // assertion.
+      const jobId = response.json().jobId as string;
+      const rows = await db
+        .select()
+        .from(creditTransactions)
+        .where(
+          and(
+            eq(creditTransactions.transactionType, 'JOB_REWARD'),
+            eq(creditTransactions.referenceType, 'job'),
+            eq(creditTransactions.referenceId, jobId),
+          ),
+        );
+      expect(rows).toHaveLength(0);
+    } finally {
+      if (previousWorkerExecutedJobs === undefined) {
+        delete process.env.WORKER_EXECUTED_JOBS;
+      } else {
+        process.env.WORKER_EXECUTED_JOBS = previousWorkerExecutedJobs;
+      }
+      await mockScenario.cleanup();
+    }
   });
 });
