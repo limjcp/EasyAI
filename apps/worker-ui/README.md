@@ -1,6 +1,6 @@
 # @easyai/worker-ui
 
-EasyAI Worker desktop app (native worker app plan, Tasks 4–6): a Tauri 2 shell
+KONX Worker desktop app (native worker app plan, Tasks 4–7): a Tauri 2 shell
 around the existing Node worker, which ships as a supervised sidecar.
 
 The Rust core in `src-tauri/core/` is deliberately Tauri-free so its lifecycle
@@ -49,7 +49,7 @@ bearer credentials, and private keys never reach the exported bundle).
 pnpm --filter @easyai/worker-ui bundle:sidecar
 
 # 2. Release app + per-user NSIS installer. Produces
-#    src-tauri/target/release/bundle/nsis/EasyAI-Worker-Setup.exe.
+#    src-tauri/target/release/bundle/nsis/KONX-Worker-Setup.exe.
 pnpm --filter @easyai/worker-ui package:app
 ```
 
@@ -61,19 +61,20 @@ exercise. `tauri.conf.json` wires it as `externalBin` and keeps the NSIS
 and is honoured by the OS-level autostart registration coming with the signed
 installer (Slice E). The build script smoke-runs the packaged executable
 (first-run credential error) and the installer is renamed to
-`EasyAI-Worker-Setup.exe` by `scripts/name-installer.mjs`.
+`KONX-Worker-Setup.exe` by `scripts/name-installer.mjs`.
 
 Uninstall removes `%APPDATA%\KONX\device-key.json`, `refresh-token`, and
 `policy.json`; `src-tauri/windows/hooks.nsh` asks before deleting the model
 cache (silent uninstall keeps it).
 
-The old EasyAI app is a separate install with its own uninstaller, which keeps
-deleting only `%APPDATA%\EasyAI`. The KONX uninstaller only deletes
-`%APPDATA%\KONX`. On first launch, KONX copies `device-key.json`,
-`refresh-token`, and `policy.json` from EasyAI only when the matching KONX file
-is missing. The copy never modifies or deletes the EasyAI folder, and a failed
-copy is rolled back so the next launch retries instead of accepting a partial
-KONX session. Safe order:
+The old EasyAI app is a separate install with its own uninstaller, which
+deletes legacy files under `%APPDATA%\EasyAI` (including `device-key.json`,
+`refresh-token`, and `policy.json`). The KONX app uses the copied
+`%APPDATA%\KONX` data folder and never uninstalls the old app for you. On first
+launch, KONX copies `device-key.json`, `refresh-token`, and `policy.json` from
+EasyAI only when the matching KONX file is missing. The copy never modifies or
+deletes the EasyAI folder, and a failed copy is rolled back so the next launch
+retries instead of accepting a partial KONX session. Safe order:
 
 1. Close EasyAI Worker.
 2. Launch KONX and confirm your credits/wallet are visible.
@@ -89,7 +90,7 @@ This machine has a per-user GNU Rust toolchain, not MSVC (VS Build Tools needs
 admin). The release build therefore emits the known MinGW
 `.rsrc merge failure: multiple non-default manifests` warning. Validation that
 the warning is not shipping a broken binary: the exe embeds the
-`asInvoker`/common-controls manifest and `EasyAI Worker 0.1.0` version info,
+`asInvoker`/common-controls manifest and `KONX Worker 0.1.0` version info,
 opens a real WebView2 window, and installs/launches/uninstalls per-user. A
 supported release build should use MSVC; the README's operator confirmation
 list covers the interactive checks that cannot be automated headlessly.
@@ -139,7 +140,7 @@ apps/worker-ui/
     support/                       harness JSON client + process helpers
   scripts/
     bundle-sidecar.mjs             esbuild + Node SEA sidecar builder
-    name-installer.mjs             copies the NSIS artifact to EasyAI-Worker-Setup.exe
+    name-installer.mjs             copies the NSIS artifact to KONX-Worker-Setup.exe
   src-tauri/
     src/lib.rs                     Tauri commands + tray
     tauri.conf.json                externalBin + per-user NSIS + uninstall hook

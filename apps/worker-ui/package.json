@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "EasyAI Worker desktop app (Tauri 2 shell + supervised Node sidecar)",
+  "description": "KONX Worker desktop app (Tauri 2 shell + supervised Node sidecar)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",

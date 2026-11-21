@@ -18,7 +18,7 @@ The inference API remains invite-only.
 
 | Job | Runner | Output |
 | --- | --- | --- |
-| `windows` | `windows-latest` | Unsigned NSIS installer (`*.exe`) |
+| `windows` | `windows-latest` | Unsigned NSIS installer (`KONX-Worker-Setup.exe`) |
 | `macos` (`arm64`) | `macos-15` (Apple Silicon) | `aarch64` DMG, signed and notarized |
 | `macos` (`x64`) | `macos-15-intel` (Intel) | `x86_64` DMG, signed and notarized |
 | `release-windows` | `ubuntu-latest` | Windows assets on a `worker-v*` release |
@@ -32,9 +32,16 @@ manually lipo'd sidecar that is not CI-tested.
 Triggers:
 
 - `workflow_dispatch` — build all platforms and keep the artifacts on the
-  workflow run. Use this before a release.
+  workflow run. This is sufficient to publish to the site: download the
+  artifacts and copy them to the host (see "Publish the Windows installer" and
+  "Publish the macOS DMGs"). No tag is required.
 - Push a tag matching `worker-v*` (for example `worker-v0.1.0`) — build all
-  platforms, then attach the available artifacts to the GitHub Release.
+  platforms, then attach the available artifacts to the GitHub Release. The tag
+  is optional; only use it when a GitHub Release is also wanted.
+
+The macOS lane is proven: run `44881360621` built, signed, notarized, and
+stapled both the arm64 and x64 DMGs. It is not "never built"; a new run is the
+current-build gate.
 
 The release is published by two independent jobs. `release-windows` runs when
 the Windows build succeeded, even if macOS failed. `release-macos` runs only
@@ -120,9 +127,9 @@ exported without the private key.
    artifacts from the run page or with:
 
    ```bash
-   gh run download --name easyai-worker-windows
-   gh run download --name easyai-worker-macos-arm64
-   gh run download --name easyai-worker-macos-x64
+   gh run download --name konx-worker-windows
+   gh run download --name konx-worker-macos-arm64
+   gh run download --name konx-worker-macos-x64
    ```
 
 3. For a tagged release:
@@ -135,10 +142,15 @@ exported without the private key.
    The tag runs publish Windows and macOS assets independently. A macOS
    failure does not block the Windows installer from being attached, but a
    complete release needs all seven Apple secrets and both matrix legs.
-   `workflow_dispatch` runs do not publish a release; they only keep artifacts.
+   `workflow_dispatch` runs do not publish a GitHub Release; they only keep
+   artifacts. Publishing to the site still works from those artifacts, so
+   `workflow_dispatch` plus a manual copy to the host is sufficient and no tag
+   is required.
 
 ## macOS details
 
+- **Proven lane:** run `44881360621` built both DMGs, passed the signed-sidecar
+  smoke test, and notarized/stapled both artifacts.
 - **Minimum macOS:** 11.0 (Big Sur). Set in
   `apps/worker-ui/src-tauri/tauri.macos.conf.json`.
 - **App data:** `~/Library/Application Support/KONX` (policy, device
@@ -212,8 +224,9 @@ exported without the private key.
 - **Runner:** `windows-latest`. Requires Node 22 and pnpm 10.34.9.
 - **Command:** `pnpm --filter @easyai/worker-ui package:app` (sidecar, Tauri
   NSIS build, then `scripts/name-installer.mjs`).
-- **Output:** `apps/worker-ui/src-tauri/target/release/bundle/nsis/*.exe`,
-  including the documented `KONX-Worker-Setup.exe` copy.
+- **Output:** `apps/worker-ui/src-tauri/target/release/bundle/nsis/KONX-Worker-Setup.exe`.
+  The workflow uploads only that documented installer, not the raw
+  `<productName>_<version>_<arch>-setup.exe` file.
 - **The Windows installer is unsigned.** It is not code-signed and will trigger
   Windows SmartScreen ("Unknown publisher"). Do not describe it as signed. The
   download page must keep the SmartScreen warning.
@@ -306,6 +319,6 @@ after every replacement.
 - No universal macOS binary in this slice; Apple Silicon and Intel users get
   separate DMGs.
 - No auto-updater and no code signing for Windows.
-- The macOS pipeline was validated by YAML/config review and Windows-side
-  checks only. The DMG is produced on macOS runners; it was not built during
-  this change.
+- The macOS pipeline is proven by run `44881360621`, which built, signed,
+  notarized, and stapled both DMGs. Each new release run remains the gate for
+  its own build; there is no separate Mac GUI test.

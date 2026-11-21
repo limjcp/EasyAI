@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "EasyAI Worker",
+  "productName": "KONX Worker",
   "version": "0.1.0",
   "identifier": "com.easyai.worker",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "EasyAI Worker",
+        "title": "KONX Worker",
         "width": 960,
         "height": 680,
         "minWidth": 720,
@@ -40,7 +40,7 @@
       "nsis": {
         "installMode": "currentUser",
         "compression": "lzma",
-        "startMenuFolder": "EasyAI Worker",
+        "startMenuFolder": "KONX Worker",
         "installerHooks": "windows/hooks.nsh"
       }
     }

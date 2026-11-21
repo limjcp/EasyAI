@@ -121,7 +121,7 @@ export async function establishSession(
   const stored = await readStoredRefreshToken(storePath);
   if (stored === null) {
     throw new Error(
-      'ENROLL_TOKEN is required for the first run: no saved device session exists. Paste an enrollment token in the EasyAI Worker app.',
+      'ENROLL_TOKEN is required for the first run: no saved device session exists. Paste an enrollment token in the KONX Worker app.',
     );
   }
 
@@ -130,7 +130,7 @@ export async function establishSession(
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unknown error';
     throw new Error(
-      `the saved device session could not be resumed: ${message}; paste a new enrollment token in the EasyAI Worker app`,
+      `the saved device session could not be resumed: ${message}; paste a new enrollment token in the KONX Worker app`,
       { cause: error },
     );
   }

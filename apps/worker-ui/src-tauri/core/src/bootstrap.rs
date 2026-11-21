@@ -1,6 +1,6 @@
 //! One-click worker setup for Windows.
 //!
-//! The user should only have to install EasyAI Worker. This module detects
+//! The user should only have to install KONX Worker. This module detects
 //! whether Ollama and the LFM3 model are present, downloads the pinned Ollama
 //! installer when needed, verifies its SHA-256, runs it silently, starts the
 //! local Ollama server, and pulls `lfm3:latest` while reporting progress.
@@ -202,7 +202,7 @@ fn apply_detection(status: &mut SetupStatus, detection: &Detection) {
     if !detection.installed {
         status.phase = "required".to_string();
         status.message =
-            "Ollama is not installed. EasyAI can install it and download the LFM3 model for you."
+            "Ollama is not installed. KONX can install it and download the LFM3 model for you."
                 .to_string();
     } else if !detection.running {
         status.phase = "required".to_string();
@@ -274,7 +274,7 @@ fn ollama_exe_name() -> &'static str {
 fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .timeout(timeout)
-        .user_agent(concat!("EasyAI-Worker/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("KONX-Worker/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|error| format!("Could not create the setup network client: {error}"))
 }

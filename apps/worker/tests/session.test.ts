@@ -251,6 +251,12 @@ describe('establishSession', () => {
     await expect(establishSession({ config, client })).rejects.toThrow(
       /ENROLL_TOKEN is required for the first run/i,
     );
+    await expect(establishSession({ config, client })).rejects.toThrow(
+      /KONX Worker app/,
+    );
+    await expect(establishSession({ config, client })).rejects.not.toThrow(
+      /EasyAI/,
+    );
     expect(calls).toHaveLength(0);
   });
 
@@ -271,6 +277,12 @@ describe('establishSession', () => {
 
     await expect(establishSession({ config, client })).rejects.toThrow(
       /new enrollment token/i,
+    );
+    await expect(establishSession({ config, client })).rejects.toThrow(
+      /KONX Worker app/,
+    );
+    await expect(establishSession({ config, client })).rejects.not.toThrow(
+      /EasyAI/,
     );
   });
 });

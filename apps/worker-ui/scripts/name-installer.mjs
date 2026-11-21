@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Gives the Tauri NSIS artifact the documented name (native worker app, Task 6).
+ * Gives the Tauri NSIS artifact the documented name (KONX Worker, Task 7).
  *
  * Tauri names installers `<productName>_<version>_<arch>-setup.exe`. The plan,
  * download page, and READMEs refer to the deliverable as
- * `EasyAI-Worker-Setup.exe`, so this script copies (does not move) the newest
+ * `KONX-Worker-Setup.exe`, so this script copies (does not move) the newest
  * NSIS setup binary to that name and prints both paths. The installer itself is
  * unchanged; only the artifact name the operator hands out or publishes is
  * fixed.
@@ -42,7 +42,7 @@ async function main() {
     process.exit(1);
   }
 
-  const destination = path.join(NSIS_DIR, 'EasyAI-Worker-Setup.exe');
+  const destination = path.join(NSIS_DIR, 'KONX-Worker-Setup.exe');
   if (newest.file !== destination) {
     await copyFile(newest.file, destination);
   }

@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows NSIS (x64)
+    name: KONX Worker Windows NSIS (x64)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,16 +40,16 @@ jobs:
       - name: Build the sidecar and NSIS installer
         run: pnpm --filter @easyai/worker-ui package:app
 
-      - name: Upload Windows installer
+      - name: Upload KONX Worker installer
         uses: actions/upload-artifact@v4
         with:
-          name: easyai-worker-windows
-          path: apps/worker-ui/src-tauri/target/release/bundle/nsis/*.exe
+          name: konx-worker-windows
+          path: apps/worker-ui/src-tauri/target/release/bundle/nsis/KONX-Worker-Setup.exe
           if-no-files-found: error
           retention-days: 14
 
   macos:
-    name: macOS ${{ matrix.arch }}
+    name: KONX Worker macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -238,7 +238,7 @@ jobs:
           set +e
           env -u ENROLL_TOKEN -u SIDECAR_STATUS_TOKEN -u SIDECAR_CONTROL_STDIN \
             HOME="$SMOKE_HOME" \
-            DEVICE_KEY_PATH="$SMOKE_HOME/EasyAI/device-key.json" \
+            DEVICE_KEY_PATH="$SMOKE_HOME/KONX/device-key.json" \
             BACKEND=canned \
             CONTROL_PLANE_URL=http://127.0.0.1:9 \
             "$SIDECAR" >"$OUTPUT_FILE" 2>&1
@@ -299,10 +299,10 @@ jobs:
           xcrun stapler validate "$DMG_PATH"
           spctl --assess --type open --context context:primary-signature -vv "$DMG_PATH"
 
-      - name: Upload macOS DMG
+      - name: Upload KONX Worker macOS DMG
         uses: actions/upload-artifact@v4
         with:
-          name: easyai-worker-macos-${{ matrix.arch }}
+          name: konx-worker-macos-${{ matrix.arch }}
           path: apps/worker-ui/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 14
@@ -313,7 +313,7 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/build.keychain" || true
 
   release-windows:
-    name: Publish Windows release asset
+    name: Publish KONX Worker Windows release asset
     if: always() && startsWith(github.ref, 'refs/tags/worker-v') && needs.windows.result == 'success'
     needs:
       - windows
@@ -321,20 +321,20 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download the Windows installer
+      - name: Download the KONX Worker installer
         uses: actions/download-artifact@v4
         with:
-          name: easyai-worker-windows
+          name: konx-worker-windows
           path: dist/windows
 
-      - name: Upload the Windows installer to the GitHub release
+      - name: Upload the KONX Worker installer to the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/windows/*.exe
+          files: dist/windows/KONX-Worker-Setup.exe
           fail_on_unmatched_files: true
 
   release-macos:
-    name: Publish macOS release assets
+    name: Publish KONX Worker macOS release assets
     if: always() && startsWith(github.ref, 'refs/tags/worker-v') && needs.macos.result == 'success'
     needs:
       - macos
@@ -345,13 +345,13 @@ jobs:
       - name: Download the Apple Silicon DMG
         uses: actions/download-artifact@v4
         with:
-          name: easyai-worker-macos-arm64
+          name: konx-worker-macos-arm64
           path: dist/macos-arm64
 
       - name: Download the Intel DMG
         uses: actions/download-artifact@v4
         with:
-          name: easyai-worker-macos-x64
+          name: konx-worker-macos-x64
           path: dist/macos-x64
 
       - name: List release files

@@ -1,4 +1,4 @@
-//! Tauri shell for the EasyAI Worker app (native worker app, Task 4).
+//! Tauri shell for the KONX Worker app (native worker app, Task 4).
 //!
 //! This file is deliberately thin: window, tray, command registration, and
 //! dev-vs-bundled sidecar resolution. Lifecycle logic lives in
@@ -423,7 +423,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &pause, &resume, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id("easyai-worker")
-        .tooltip("EasyAI Worker")
+        .tooltip("KONX Worker")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()))
@@ -475,13 +475,13 @@ pub fn run() {
         .setup(|app| {
             let state = app.state::<AppState>();
             if let Err(error) = ensure_layout(&state.data_dir) {
-                eprintln!("[easyai] cannot create data dir: {error}");
+                eprintln!("[konx] cannot create data dir: {error}");
             }
             build_tray(app)?;
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building EasyAI Worker");
+        .expect("error while building KONX Worker");
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {

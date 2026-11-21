@@ -1,4 +1,4 @@
-# EasyAI
+# KONX
 
 Control plane and OpenAI-compatible gateway for a contributed inference network.
 This milestone implements the control-first slice: worker registration and
@@ -175,16 +175,16 @@ curl -sS http://localhost:3000/v1/chat/completions \
   }'
 ```
 
-### Windows desktop app (EasyAI Worker)
+### Windows desktop app (KONX Worker)
 
 `apps/worker-ui` packages the same `@easyai/worker` sidecar into a per-user
 Windows app so a volunteer can install, enroll, set limits, contribute, pause,
 and uninstall without a terminal. The Tauri shell supervises one sidecar and
 runs in the system tray.
 
-**Install.** Run `EasyAI-Worker-Setup.exe` and follow the wizard. The installer
+**Install.** Run `KONX-Worker-Setup.exe` and follow the wizard. The installer
 is per-user (`currentUser`, no administrator/UAC prompt), installs under
-`%LOCALAPPDATA%\EasyAI Worker`, and does **not** register a login autostart.
+`%LOCALAPPDATA%\KONX Worker`, and does **not** register a login autostart.
 The installer is not code-signed: Windows SmartScreen may warn ("Windows
 protected your PC"); choose **More info → Run anyway** after verifying the file
 came from the project. On first run, open the **Setup** tab and choose
@@ -193,7 +193,7 @@ installer, verifies its SHA-256, installs it silently, starts the local server,
 and pulls the LFM3 model (about 3 GB total). No manual `ollama pull` is needed.
 The built-in **Canned** runner needs neither and is for self-tests only.
 
-**Enroll.** Open the app, paste a one-time enrollment token from the EasyAI
+**Enroll.** Open the app, paste a one-time enrollment token from the KONX
 server (development: any unused `seed-enroll-*` token), keep or edit the server
 address, and choose **Enroll this computer**. The token is used once and
 discarded; it is never written to disk. The app stores a rotating device
@@ -229,14 +229,17 @@ logs, and `policy.json` stay on this PC. If the server call fails, nothing
 local is removed and the app shows the error, so you can retry. Uninstall removes local data from this PC but does not unenroll the worker — choose Revoke in the app while it is running to remove it from the network.
 
 **Uninstall.** Uninstall through Windows Settings → Apps (or
-`%LOCALAPPDATA%\EasyAI Worker\uninstall.exe`). The uninstaller **always removes
+`%LOCALAPPDATA%\KONX Worker\uninstall.exe`). The uninstaller **always removes
 the device credentials** (`device-key.json`, `refresh-token`) and
 `policy.json`; an interactive uninstall also asks whether to delete the
 downloaded model cache (silent uninstall keeps it). Uninstall cannot
 authenticate, so it never changes the server-side worker row — use Revoke in
 the app first.
 
-**Where data lives.** `%APPDATA%\EasyAI`:
+**Where data lives.** `%APPDATA%\KONX` (on first launch the KONX app copies
+`device-key.json`, `refresh-token`, and `policy.json` from a legacy
+`%APPDATA%\EasyAI` install when the matching KONX file is missing; the legacy
+folder is never modified or deleted):
 
 | Path | Contents |
 | --- | --- |
@@ -260,7 +263,7 @@ dialable RPC address or a llama.cpp build pin. The UI offers the honest
 
 ```powershell
 pnpm --filter @easyai/worker-ui bundle:sidecar     # esbuild + Node SEA sidecar
-pnpm --filter @easyai/worker-ui package:app        # NSIS installer + EasyAI-Worker-Setup.exe
+pnpm --filter @easyai/worker-ui package:app        # NSIS installer + KONX-Worker-Setup.exe
 pnpm --filter @easyai/worker-ui test               # UI unit tests + Rust core suite
 pnpm --filter @easyai/worker-ui test:e2e:full      # sidecar bundle + packaged e2e (DB/Redis)
 ```
@@ -281,7 +284,7 @@ were not installed). The GNU linker emits
 `warning: .rsrc merge failure: multiple non-default manifests`; the produced
 executable still embeds the manifest
 (`requestedExecutionLevel`/`asInvoker`, `Microsoft.Windows.Common-Controls`) and
-its version info (`EasyAI Worker 0.1.0`), opens a real window with WebView2
+its version info (`KONX Worker 0.1.0`), opens a real window with WebView2
 (headed check), and installs/launches/uninstalls per-user. A release build
 should still be produced with the supported MSVC toolchain; the operator
 confirmation list for a real desktop is: enroll with a live token, save limits,
