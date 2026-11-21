@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { closeDb, db } from '../src/db/client.js';
 import {
   creditAccounts,
@@ -140,6 +148,7 @@ describe('worker credits', () => {
     await creditContributorsForJob(jobId, 2);
     const wallet = await loadWorkerWallet(scenario.workerIds[0]!);
     expect(wallet.balanceUnits).toBe(12);
+    expect(wallet.todayEarnedUnits).toBe(12);
     expect(wallet.lifetimeEarnedUnits).toBe(12);
     const [reward] = await db
       .select()
@@ -187,32 +196,67 @@ describe('worker credits', () => {
     ).resolves.toMatchObject({ balanceUnits: 12 });
   });
 
-  it('pays nothing for verification or failed jobs', async () => {
+  it('pays nothing for verification, failed, cancelled, or unassigned jobs', async () => {
+    const workerId = scenario.workerIds[0]!;
     const verification = await insertJob({ purpose: 'verification' });
-    await insertAssignment(verification, scenario.workerIds[0]!, 0);
+    await insertAssignment(verification, workerId, 0);
     await creditContributorsForJob(verification, 2);
     const failed = await insertJob({ status: 'FAILED' });
-    await insertAssignment(failed, scenario.workerIds[0]!, 0);
+    await insertAssignment(failed, workerId, 0);
     await creditContributorsForJob(failed, 2);
-    await expect(
-      loadWorkerWallet(scenario.workerIds[0]!),
-    ).resolves.toMatchObject({ balanceUnits: 0, recent: [] });
+    const cancelled = await insertJob({ status: 'CANCELLED' });
+    await insertAssignment(cancelled, workerId, 0);
+    await creditContributorsForJob(cancelled, 2);
+    const completedWithoutAssignments = await insertJob();
+    await creditContributorsForJob(completedWithoutAssignments, 2);
+
+    const rewards = await db
+      .select({ id: creditTransactions.id })
+      .from(creditTransactions)
+      .where(
+        inArray(creditTransactions.idempotencyKey, [
+          `worker-reward:${verification}:${workerId}`,
+          `worker-reward:${failed}:${workerId}`,
+          `worker-reward:${cancelled}:${workerId}`,
+          `worker-reward:${completedWithoutAssignments}:${workerId}`,
+        ]),
+      );
+    expect(rewards).toHaveLength(0);
+    await expect(loadWorkerWallet(workerId)).resolves.toMatchObject({
+      balanceUnits: 0,
+      todayEarnedUnits: 0,
+      lifetimeEarnedUnits: 0,
+      recent: [],
+    });
   });
 
   it('is idempotent and safe under concurrency', async () => {
     const jobId = await insertJob();
-    await insertAssignment(jobId, scenario.workerIds[0]!, 0);
+    const workerId = scenario.workerIds[0]!;
+    await insertAssignment(jobId, workerId, 0);
     await Promise.all([
       creditContributorsForJob(jobId, 5),
       creditContributorsForJob(jobId, 5),
     ]);
+    await expect(loadWorkerWallet(workerId)).resolves.toMatchObject({
+      balanceUnits: 15,
+      lifetimeEarnedUnits: 15,
+    });
+
+    // A third sequential call is a no-op: the unique key already recorded.
+    await creditContributorsForJob(jobId, 5);
+    await expect(loadWorkerWallet(workerId)).resolves.toMatchObject({
+      balanceUnits: 15,
+      lifetimeEarnedUnits: 15,
+    });
+
     const [account] = await db
       .select()
       .from(creditAccounts)
       .where(
         and(
           eq(creditAccounts.ownerType, 'worker'),
-          eq(creditAccounts.ownerId, scenario.workerIds[0]!),
+          eq(creditAccounts.ownerId, workerId),
         ),
       );
     if (!account) {
@@ -244,10 +288,29 @@ describe('worker credits', () => {
       await accrueUptimeBonus(workerId, new Date(day.getTime() + i * 600_000));
     }
     const wallet = await loadWorkerWallet(workerId);
+    expect(wallet.balanceUnits).toBe(72);
     expect(wallet.lifetimeEarnedUnits).toBe(72);
     expect(wallet.recent.every((event) => event.kind === 'uptime_bonus')).toBe(
       true,
     );
+
+    // The cap resets at 00:00 UTC, so the next day's first bucket pays again.
+    await accrueUptimeBonus(
+      workerId,
+      new Date('2026-11-22T00:05:00.000Z'),
+    );
+
+    // "Today" in the wallet is the real clock; freeze it at the accrual date.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-11-22T00:05:00.000Z'));
+      const nextDay = await loadWorkerWallet(workerId);
+      expect(nextDay.balanceUnits).toBe(73);
+      expect(nextDay.todayEarnedUnits).toBe(1);
+      expect(nextDay.lifetimeEarnedUnits).toBe(73);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('returns recent job metadata and respects the recent limit', async () => {
@@ -256,6 +319,7 @@ describe('worker credits', () => {
     await creditContributorsForJob(jobId, 2);
     const wallet = await loadWorkerWallet(scenario.workerIds[0]!, 1);
     expect(wallet.recent).toHaveLength(1);
+    expect(wallet.todayEarnedUnits).toBe(12);
     expect(wallet.recent[0]).toMatchObject({
       kind: 'job_reward',
       amountUnits: 12,
