@@ -7,7 +7,7 @@ import { STATE_HINT, stateLabel } from '../statusText';
  * Live status. Polling lives in the controller (2 s); this screen only renders
  * the snapshot. `jobsCompleted`/`tokensProduced` are labelled "jobs and
  * tokens": they describe work done, not any account balance. Earned credits
- * live on the Credits tab.
+ * live on the KONX tab.
  */
 
 const WORKING_STATES = new Set([

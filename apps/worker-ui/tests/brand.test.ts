@@ -9,8 +9,17 @@ describe('KONX worker branding', () => {
   it('uses KONX in the shell and credits tab', () => {
     expect(html).toContain('<title>KONX Worker</title>');
     expect(html).toContain('id="tab-credits"');
+    expect(html).toMatch(
+      /<button\s+id="tab-credits"[\s\S]*?>\s*KONX\s*<\/button>/,
+    );
     expect(html).toContain('KONX credits');
     expect(html).not.toContain('EasyAI Worker');
+  });
+
+  it('points status and footer copy at the KONX tab and data folder', () => {
+    expect(html).toContain('Earned credits are on the KONX tab.');
+    expect(html).not.toContain('Credits tab');
+    expect(html).toContain('KONX data folder:');
   });
 
   it('uses KONX in status and diagnostics copy', () => {
