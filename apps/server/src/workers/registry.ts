@@ -12,6 +12,10 @@ import {
   workers,
 } from '../db/schema.js';
 import { mintRefreshToken, mintSessionToken, verifyRefreshToken } from '../auth/workerAuth.js';
+import {
+  accrueUptimeBonus,
+  ensureWorkerCreditAccount,
+} from '../credits/workerCredits.js';
 import { isPipelinePlan } from '../jobs/service.js';
 import {
   consumeWorkerEnrollToken,
@@ -219,6 +223,11 @@ async function insertWorkerAndSession(
   if (!session) {
     throw new WorkerRegistryError(500, 'INTERNAL', 'session insert failed');
   }
+
+  // Every registered worker gets its wallet in the same transaction as the
+  // device/session rows, so a completed job can never pay into a missing
+  // account and a failed registration never leaves an orphan wallet behind.
+  await ensureWorkerCreditAccount(tx, worker.id);
 
   return { workerId: worker.id, sessionId: session.id };
 }
@@ -480,6 +489,14 @@ export interface HeartbeatResult {
   observedAt: Date;
 }
 
+export interface HeartbeatOptions {
+  /**
+   * Uptime accrual is best-effort: a ledger failure is reported here and must
+   * never fail the heartbeat itself.
+   */
+  onUptimeError?: (error: unknown) => void;
+}
+
 async function ensureOpenSession(
   workerId: string,
   sessionId: string | undefined,
@@ -527,13 +544,14 @@ async function ensureOpenSession(
 
 /**
  * Records a heartbeat in Redis (`worker:heartbeat:{id}` EX 30 and
- * `worker:capacity:{id}` EX 30), touches `workers.last_seen_at`, and ensures an
- * open `worker_sessions` row.
+ * `worker:capacity:{id}` EX 30), touches `workers.last_seen_at`, ensures an
+ * open `worker_sessions` row, and accrues the 10-minute uptime bonus.
  */
 export async function recordHeartbeat(
   workerId: string,
   sessionId: string | undefined,
   input: HeartbeatInput,
+  options: HeartbeatOptions = {},
 ): Promise<HeartbeatResult> {
   const observedAt = new Date();
   const observedAtIso = observedAt.toISOString();
@@ -572,6 +590,12 @@ export async function recordHeartbeat(
   }
 
   const openSessionId = await ensureOpenSession(workerId, sessionId);
+
+  try {
+    await accrueUptimeBonus(workerId);
+  } catch (error) {
+    options.onUptimeError?.(error);
+  }
 
   return { workerId, sessionId: openSessionId, observedAt };
 }

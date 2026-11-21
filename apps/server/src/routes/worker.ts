@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticateWorker } from '../auth/middleware.js';
+import { loadWorkerWallet } from '../credits/workerCredits.js';
 import {
   PROTOCOL_VERSION,
   appendHardwareProfile,
@@ -63,6 +64,11 @@ const capabilitiesSchema = z
     requestId: requestIdField,
   })
   .passthrough();
+
+const walletQuerySchema = z.object({
+  // A malformed `limit` falls back to the default instead of failing the GET.
+  limit: z.coerce.number().catch(20).default(20),
+});
 
 const rejectSchema = z
   .object({
@@ -179,8 +185,9 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
               return reply;
             }
 
+            const workerId = request.worker.id;
             const result = await recordHeartbeat(
-              request.worker.id,
+              workerId,
               request.workerSessionId,
               {
                 availableRamMb: body.availableRamMb,
@@ -189,6 +196,14 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
                 temperatureC: body.temperatureC,
                 requestId: correlationId(request),
               },
+              {
+                onUptimeError: (error) => {
+                  request.log.warn(
+                    { err: error, workerId },
+                    'uptime bonus accrual failed',
+                  );
+                },
+              },
             );
             return reply.code(200).send({
               ok: true,
@@ -196,6 +211,36 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
               sessionId: result.sessionId,
               heartbeatTtlSeconds: HEARTBEAT_TTL_SECONDS,
             });
+          } catch (error) {
+            return handleRouteError(request, reply, error);
+          }
+        },
+      );
+
+      // Read-only wallet view. A GET never creates the account; a worker
+      // without one simply sees zeros. `limit` is clamped to the ledger
+      // module's 1..50 recent-event range.
+      scope.get(
+        '/wallet',
+        { preHandler: authenticateWorker },
+        async (request, reply) => {
+          try {
+            if (rejectIncompatibleProtocol(request, reply)) {
+              return reply;
+            }
+            if (!requireWorker(request, reply)) {
+              return reply;
+            }
+            const query = parse(walletQuerySchema, request.query, reply);
+            if (!query) {
+              return reply;
+            }
+            const limit = Math.min(
+              50,
+              Math.max(1, Math.trunc(Number(query.limit))),
+            );
+            const wallet = await loadWorkerWallet(request.worker.id, limit);
+            return reply.code(200).send(wallet);
           } catch (error) {
             return handleRouteError(request, reply, error);
           }

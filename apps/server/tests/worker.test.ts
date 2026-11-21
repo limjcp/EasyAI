@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { closeDb, db } from '../src/db/client.js';
 import {
+  creditAccounts,
+  creditTransactions,
   executionPlans,
   hardwareProfiles,
   inferenceJobs,
@@ -77,6 +79,39 @@ async function register(
   };
 }
 
+/**
+ * Registration now creates a worker wallet, and heartbeats may accrue uptime
+ * units. `credit_transactions` is append-only by database trigger, so only
+ * wallets without ledger history can be removed; the others stay behind like
+ * production history.
+ */
+async function cleanupWorkerCreditRows(workerIds: string[]): Promise<void> {
+  const accounts = await db
+    .select({ id: creditAccounts.id })
+    .from(creditAccounts)
+    .where(
+      and(
+        eq(creditAccounts.ownerType, 'worker'),
+        inArray(creditAccounts.ownerId, workerIds),
+      ),
+    );
+  const accountIds = accounts.map((account) => account.id);
+  if (accountIds.length === 0) {
+    return;
+  }
+  const history = await db
+    .select({ accountId: creditTransactions.accountId })
+    .from(creditTransactions)
+    .where(inArray(creditTransactions.accountId, accountIds));
+  const withHistory = new Set(history.map((row) => row.accountId));
+  const removable = accountIds.filter((id) => !withHistory.has(id));
+  if (removable.length > 0) {
+    await db
+      .delete(creditAccounts)
+      .where(inArray(creditAccounts.id, removable));
+  }
+}
+
 beforeAll(async () => {
   // The registration path resolves the seed owner; make sure it exists even
   // when `db:seed` has not been run in this environment.
@@ -89,6 +124,7 @@ beforeAll(async () => {
 afterAll(async () => {
   try {
     if (createdWorkerIds.length > 0) {
+      await cleanupWorkerCreditRows(createdWorkerIds);
       await db
         .delete(hardwareProfiles)
         .where(inArray(hardwareProfiles.workerId, createdWorkerIds));
@@ -148,6 +184,19 @@ describe('worker registry', () => {
       expect(workerId).toMatch(/^[0-9a-f-]{36}$/);
       expect(sessionToken).toEqual(expect.any(String));
       expect(refreshToken).toEqual(expect.any(String));
+
+      // Registration opens the worker's zero-balance ledger wallet in the
+      // same transaction as the device/session rows.
+      const [account] = await db
+        .select()
+        .from(creditAccounts)
+        .where(
+          and(
+            eq(creditAccounts.ownerType, 'worker'),
+            eq(creditAccounts.ownerId, workerId),
+          ),
+        );
+      expect(account).toMatchObject({ availableUnits: 0, reservedUnits: 0 });
 
       const hbPayload = {
         availableRamMb: 16000,

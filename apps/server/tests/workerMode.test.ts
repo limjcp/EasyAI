@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   afterAll,
@@ -511,6 +511,33 @@ describe('gateway worker-executed mode', () => {
         .from(jobAssignments)
         .where(eq(jobAssignments.jobId, jobId!));
       expect(assignments.map((row) => row.status)).toEqual(['COMPLETED']);
+
+      // A completed worker-executed job pays its contributor: 10 base units
+      // plus one unit per output token (2 chunks posted above).
+      const [account] = await db
+        .select()
+        .from(creditAccounts)
+        .where(
+          and(
+            eq(creditAccounts.ownerType, 'worker'),
+            eq(creditAccounts.ownerId, assignments[0].workerId),
+          ),
+        );
+      const [reward] = await db
+        .select()
+        .from(creditTransactions)
+        .where(
+          and(
+            eq(creditTransactions.accountId, account!.id),
+            eq(creditTransactions.transactionType, 'JOB_REWARD'),
+          ),
+        );
+      expect(reward).toMatchObject({
+        amountUnits: 12,
+        referenceId: jobId,
+        idempotencyKey: `worker-reward:${jobId}:${assignments[0].workerId}`,
+      });
+      expect(account!.availableUnits).toBe(12);
 
       // The hold must not survive the settled job: TTL is only the backstop.
       expect(await readPromptHold(jobId!)).toBeNull();

@@ -10,6 +10,7 @@ import type {
 import { z } from 'zod';
 import { authenticateUser } from '../auth/middleware.js';
 import { assertPromptCipherConfigured } from '../config.js';
+import { creditContributorsForJob } from '../credits/workerCredits.js';
 import { db } from '../db/client.js';
 import { jobAssignments } from '../db/schema.js';
 import { formatChunk, formatDone, formatError } from '../gateway/sse.js';
@@ -261,6 +262,21 @@ async function executeWorkerJob(
       maxOutputTokens: input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       output: outcome.output,
     }).catch(() => {});
+    // Contributor payout is awaited so the wallet reflects a completed job by
+    // the time the client sees the response. Only worker-executed jobs pay:
+    // the in-process mock path bypasses this function entirely. A ledger
+    // failure is logged and never turns a completed job into an error.
+    if (outcome.status === 'completed') {
+      await creditContributorsForJob(
+        outcome.jobId,
+        outcome.outputTokens,
+      ).catch((error) => {
+        log.warn(
+          { err: error, jobId: outcome.jobId },
+          'contributor credit payout failed',
+        );
+      });
+    }
     return outcome;
   } finally {
     await releasePromptHold(submitted.jobId);
