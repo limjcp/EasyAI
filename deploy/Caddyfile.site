@@ -1,4 +1,4 @@
-# EasyAI public site — Caddy site snippet.
+# KONX public site — Caddy site snippet.
 #
 # Production roadmap Slice B owns DNS, TLS, provisioning, and the full Caddy
 # config. Include this block from that config; do not run it as a second Caddy

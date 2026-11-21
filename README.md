@@ -167,7 +167,7 @@ Then send a chat request with the API key from `db:seed`:
 
 ```bash
 curl -sS http://localhost:3000/v1/chat/completions \
-  -H "authorization: Bearer $EASYAI_API_KEY" \
+  -H "authorization: Bearer $KONX_API_KEY" \
   -H 'content-type: application/json' \
   -d '{
     "model": "m27/r1",
@@ -388,10 +388,10 @@ with the group released for a fresh replan.
 Use the API key printed by `db:seed`:
 
 ```bash
-export EASYAI_API_KEY=<seed API key>
+export KONX_API_KEY=<seed API key>
 
 curl -sS http://localhost:3000/v1/chat/completions \
-  -H "authorization: Bearer $EASYAI_API_KEY" \
+  -H "authorization: Bearer $KONX_API_KEY" \
   -H 'content-type: application/json' \
   -d '{
     "model": "m27/r1",
@@ -407,7 +407,7 @@ Stream with `"stream": true`:
 
 ```bash
 curl -N http://localhost:3000/v1/chat/completions \
-  -H "authorization: Bearer $EASYAI_API_KEY" \
+  -H "authorization: Bearer $KONX_API_KEY" \
   -H 'content-type: application/json' \
   -d '{
     "model": "m27/r1",
