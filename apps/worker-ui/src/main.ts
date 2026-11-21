@@ -12,6 +12,7 @@ import {
   normalizePolicy,
   type Policy,
 } from './policy';
+import { mountCredits } from './screens/credits';
 import { mountDiagnostics } from './screens/diagnostics';
 import { mountEnroll } from './screens/enroll';
 import { mountLimits } from './screens/limits';
@@ -126,6 +127,7 @@ async function start(): Promise<void> {
     mountEnroll(controller);
     mountLimits(controller);
     mountStatus(controller);
+    mountCredits(controller);
     mountDiagnostics(controller);
 
     const chip = element<HTMLElement>(document, '#app-state-chip');

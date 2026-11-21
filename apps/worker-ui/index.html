@@ -60,6 +60,16 @@
           Status
         </button>
         <button
+          id="tab-credits"
+          type="button"
+          role="tab"
+          aria-controls="panel-credits"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Credits
+        </button>
+        <button
           id="tab-diagnostics"
           type="button"
           role="tab"
@@ -337,10 +347,10 @@
           <div><dt>Restarts</dt><dd id="status-restarts">0</dd></div>
         </dl>
 
-        <h3>Contributions (not credits)</h3>
+        <h3>Jobs and tokens</h3>
         <p class="hint">
-          These totals record work this computer has done. They are not credits
-          and do not change your EasyAI balance.
+          These totals record work this computer has done. Earned credits are on
+          the Credits tab.
         </p>
         <dl class="facts">
           <div><dt>Jobs completed</dt><dd id="status-jobs">0</dd></div>
@@ -358,6 +368,48 @@
           <button id="status-stop" type="button">Stop</button>
           <button id="status-revoke" type="button">Revoke</button>
         </div>
+      </section>
+
+      <section
+        id="panel-credits"
+        class="panel"
+        role="tabpanel"
+        aria-labelledby="tab-credits"
+        hidden
+      >
+        <div class="credits-header">
+          <h2>Credits</h2>
+          <span class="chip credits-chip">Beta - not spendable</span>
+        </div>
+        <p class="hint">
+          Earn credits for completed jobs and a small availability bonus. Credits
+          are tied to this saved worker session and are not transferable or
+          spendable yet.
+        </p>
+
+        <p class="credits-balance">
+          <span id="credits-balance">—</span>
+          <span class="credits-unit">credits</span>
+        </p>
+
+        <dl class="facts credits-summary">
+          <div><dt>Today</dt><dd id="credits-today">—</dd></div>
+          <div><dt>Lifetime</dt><dd id="credits-lifetime">—</dd></div>
+        </dl>
+
+        <h3>Recent activity</h3>
+        <ul
+          id="credits-list"
+          class="credits-list"
+          aria-label="Recent credit activity"
+        ></ul>
+        <p id="credits-empty" class="hint credits-empty"></p>
+        <p id="credits-error" class="error" role="alert" hidden></p>
+
+        <p class="hint credits-note">
+          Your balance belongs to the saved worker session on this device.
+          Clearing app data or re-enrolling creates a new worker and wallet.
+        </p>
       </section>
 
       <section

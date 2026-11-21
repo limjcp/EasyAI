@@ -390,6 +390,89 @@ progress {
   overflow-wrap: anywhere;
 }
 
+.credits-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.credits-header h2 {
+  margin: 0;
+}
+
+.credits-chip {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+  border-color: transparent;
+}
+
+.credits-balance {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 26px 0 0;
+  font-size: 3rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.credits-unit {
+  color: var(--muted);
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.credits-summary {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
+.credits-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.credits-event {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.credits-event-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.credits-event-date {
+  color: var(--muted);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.credits-event-amount {
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.credits-empty {
+  margin-top: 14px;
+}
+
+.credits-note {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
 .footer {
   margin-top: 18px;
   color: var(--muted);
@@ -413,5 +496,11 @@ progress {
   }
   .tabs {
     overflow-x: auto;
+  }
+  .credits-event {
+    flex-wrap: wrap;
+  }
+  .credits-event-label {
+    flex-basis: 100%;
   }
 }

@@ -1,0 +1,178 @@
+import type { WalletEvent } from '../api';
+import type { Controller, StatusSnapshot } from '../controller';
+import { element } from '../dom';
+
+/**
+ * Credits is a pure projection of the supervisor snapshot (Task 4). The
+ * controller already polls every 2 seconds, so this screen only subscribes and
+ * renders `status.wallet`; it never calls the control plane itself.
+ *
+ * Credits are beta and non-spendable: there is deliberately no buy, spend,
+ * transfer, withdraw, or token control anywhere on this panel.
+ */
+
+const MISSING = '—';
+const MAX_RECENT = 10;
+const EMPTY_HINT = 'No credits yet. Keep the worker running and complete a job.';
+const STOPPED_HINT = 'Start the worker to sync your balance.';
+const LOADING_HINT = 'Waiting for the first wallet sync…';
+
+export interface CreditsEventView {
+  id: string;
+  label: string;
+  amount: string;
+  date: string;
+}
+
+export interface CreditsView {
+  balance: string;
+  today: string;
+  lifetime: string;
+  recent: CreditsEventView[];
+  empty: boolean;
+  stopped: boolean;
+  /** A live worker that has not reported a wallet snapshot yet. */
+  loading: boolean;
+  error: string | null;
+}
+
+function formatUnits(units: number): string {
+  if (!Number.isFinite(units)) {
+    return MISSING;
+  }
+  return Math.trunc(units).toLocaleString('en-US');
+}
+
+function formatAmount(units: number): string {
+  if (!Number.isFinite(units)) {
+    return MISSING;
+  }
+  const formatted = formatUnits(Math.abs(units));
+  return units < 0 ? `-${formatted}` : `+${formatted}`;
+}
+
+function formatDate(createdAt: string): string {
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) {
+    return createdAt;
+  }
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
+}
+
+function eventLabel(event: WalletEvent): string {
+  if (event.kind === 'uptime_bonus') {
+    return 'Availability bonus';
+  }
+  return event.modelKey === undefined || event.modelKey.length === 0
+    ? 'Job reward'
+    : `Job reward · ${event.modelKey}`;
+}
+
+function eventTime(event: WalletEvent): number {
+  const time = Date.parse(event.createdAt);
+  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+}
+
+/** Newest first, capped at the ten events the panel shows. */
+function recentEvents(events: WalletEvent[]): CreditsEventView[] {
+  return events
+    .slice()
+    .sort((left, right) => eventTime(right) - eventTime(left))
+    .slice(0, MAX_RECENT)
+    .map((event) => ({
+      id: event.id,
+      label: eventLabel(event),
+      amount: formatAmount(event.amountUnits),
+      date: formatDate(event.createdAt),
+    }));
+}
+
+export function buildCreditsView(snapshot: StatusSnapshot): CreditsView {
+  const wallet = snapshot.status?.wallet;
+  if (wallet === undefined) {
+    return {
+      balance: MISSING,
+      today: MISSING,
+      lifetime: MISSING,
+      recent: [],
+      empty: false,
+      stopped: snapshot.status === null,
+      loading: snapshot.status !== null,
+      error: snapshot.error,
+    };
+  }
+
+  const recent = recentEvents(wallet.recent);
+  return {
+    balance: formatUnits(wallet.balanceUnits),
+    today: formatUnits(wallet.todayEarnedUnits),
+    lifetime: formatUnits(wallet.lifetimeEarnedUnits),
+    recent,
+    empty: recent.length === 0,
+    stopped: false,
+    loading: false,
+    error: snapshot.error,
+  };
+}
+
+export function mountCredits(controller: Controller): void {
+  const balance = element<HTMLElement>(document, '#credits-balance');
+  const today = element<HTMLElement>(document, '#credits-today');
+  const lifetime = element<HTMLElement>(document, '#credits-lifetime');
+  const list = element<HTMLUListElement>(document, '#credits-list');
+  const emptyLine = element<HTMLElement>(document, '#credits-empty');
+  const errorLine = element<HTMLElement>(document, '#credits-error');
+
+  const render = (snapshot: StatusSnapshot): void => {
+    const view = buildCreditsView(snapshot);
+    balance.textContent = view.balance;
+    today.textContent = view.today;
+    lifetime.textContent = view.lifetime;
+
+    const items = view.recent.map((event) => {
+      const item = document.createElement('li');
+      item.className = 'credits-event';
+
+      const label = document.createElement('span');
+      label.className = 'credits-event-label';
+      label.textContent = event.label;
+
+      const date = document.createElement('span');
+      date.className = 'credits-event-date';
+      date.textContent = event.date;
+
+      const amount = document.createElement('span');
+      amount.className = 'credits-event-amount';
+      amount.textContent = event.amount;
+
+      item.append(label, date, amount);
+      return item;
+    });
+    list.replaceChildren(...items);
+    list.hidden = view.recent.length === 0;
+
+    if (view.stopped) {
+      emptyLine.textContent = STOPPED_HINT;
+      emptyLine.hidden = false;
+    } else if (view.loading) {
+      emptyLine.textContent = LOADING_HINT;
+      emptyLine.hidden = false;
+    } else if (view.empty) {
+      emptyLine.textContent = EMPTY_HINT;
+      emptyLine.hidden = false;
+    } else {
+      emptyLine.textContent = '';
+      emptyLine.hidden = true;
+    }
+
+    errorLine.textContent = view.error ?? '';
+    errorLine.hidden = view.error === null;
+  };
+
+  controller.subscribe(render);
+}
