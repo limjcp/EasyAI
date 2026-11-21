@@ -8,7 +8,7 @@ export interface Props {
 const { href = '/', showWordmark = true, class: className } = Astro.props;
 ---
 
-<a class:list={['brand', className]} href={href} aria-label="EasyAI home">
+<a class:list={['brand', className]} href={href} aria-label="KONX home">
   <svg
     class="brand__mark"
     width="24"
@@ -24,7 +24,7 @@ const { href = '/', showWordmark = true, class: className } = Astro.props;
     <path d="M6 17h12" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path>
     <circle cx="18" cy="12" r="2" fill="var(--accent)"></circle>
   </svg>
-  {showWordmark && <span class="brand__word">EasyAI</span>}
+  {showWordmark && <span class="brand__word">KONX</span>}
 </a>
 
 <style>
