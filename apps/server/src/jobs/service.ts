@@ -294,7 +294,13 @@ export function buildPrompt(messages: readonly ChatMessage[]): string {
     .join('\n');
 }
 
-function assertChatInput(input: ChatCompletionInput): void {
+/**
+ * Validates chat input and returns the effective job purpose. Billing is a
+ * pure function of purpose (`user` billable, `worker_chat` free), so a caller
+ * that still sends the removed `billable` flag is rejected when it disagrees
+ * rather than silently creating a free user job or a charged worker chat.
+ */
+function assertChatInput(input: ChatCompletionInput): 'user' | 'worker_chat' {
   if (
     !input ||
     typeof input.userId !== 'string' ||
@@ -337,6 +343,27 @@ function assertChatInput(input: ChatCompletionInput): void {
       throw new JobError(400, 'VALIDATION_FAILED', 'invalid maxTokens');
     }
   }
+
+  const purpose = input.purpose ?? 'user';
+  if (purpose !== 'user' && purpose !== 'worker_chat') {
+    throw new JobError(400, 'VALIDATION_FAILED', 'invalid purpose');
+  }
+  // Legacy callers may still supply the removed flag. Accept an agreeing value
+  // (billing is still derived from purpose) and reject a divergence.
+  const requestedBillable = (
+    input as ChatCompletionInput & { billable?: unknown }
+  ).billable;
+  if (
+    requestedBillable !== undefined &&
+    requestedBillable !== (purpose === 'user')
+  ) {
+    throw new JobError(
+      400,
+      'VALIDATION_FAILED',
+      'billable must match purpose',
+    );
+  }
+  return purpose;
 }
 
 function optionalStageString(
@@ -806,22 +833,43 @@ async function deadlineFor(context: JobContext): Promise<Date | undefined> {
   return new Date(Date.now() + stageBudget + JOB_DEADLINE_MS);
 }
 
+/**
+ * Credit hold for a job, derived only from purpose and token bounds. A user
+ * job always holds; a worker chat job never does.
+ */
+function holdUnitsFor(
+  purpose: 'user' | 'worker_chat',
+  inputTokens: number,
+  maxTokens: number,
+): number {
+  return purpose === 'user'
+    ? creditUnitsForTokens(inputTokens + maxTokens)
+    : 0;
+}
+
 async function createPendingJob(params: {
   jobId: string;
   userId: string;
   modelId: string;
   inputTokens: number;
   maxTokens: number;
-  holdUnits: number;
   purpose: 'user' | 'worker_chat';
-  billable: boolean;
   /** Pipeline override; absent keeps the flat 120 s single-worker deadline. */
   deadlineAt?: Date;
 }): Promise<CreditHold | null> {
+  const holdUnits = holdUnitsFor(
+    params.purpose,
+    params.inputTokens,
+    params.maxTokens,
+  );
   return db.transaction(async (tx) => {
-    const hold = params.billable
-      ? await reserveHold(tx, params.userId, params.jobId, params.holdUnits)
-      : null;
+    // Billing is derived from purpose, never from a caller-supplied flag: a
+    // worker chat request can never reserve a hold and a user request always
+    // does.
+    const hold =
+      params.purpose === 'user'
+        ? await reserveHold(tx, params.userId, params.jobId, holdUnits)
+        : null;
     await tx.insert(inferenceJobs).values({
       id: params.jobId,
       userId: params.userId,
@@ -834,7 +882,7 @@ async function createPendingJob(params: {
       usageMetrics: {
         inputTokens: params.inputTokens,
         outputTokens: 0,
-        holdUnits: params.holdUnits,
+        holdUnits,
       },
       purpose: params.purpose,
     });
@@ -1429,18 +1477,13 @@ export async function submitJob(
   input: ChatCompletionInput,
   _deps: JobDeps = {},
 ): Promise<SubmittedJob> {
-  assertChatInput(input);
+  const purpose = assertChatInput(input);
   const context = await loadJobContextForModel(input.model);
   const prompt = buildPrompt(input.messages);
   const inputTokens = estimateTokens(prompt);
   const maxTokens = input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
-  const purpose = input.purpose ?? 'user';
-  const billable = input.billable ?? true;
-  // A non-billable job never reserves a hold, so settlement has nothing to
-  // apply. `holdUnits: 0` still records the intent in usage metrics.
-  const holdUnits = billable
-    ? creditUnitsForTokens(inputTokens + maxTokens)
-    : 0;
+  // Central billing invariant: only user-submitted jobs move credits.
+  const holdUnits = holdUnitsFor(purpose, inputTokens, maxTokens);
   const jobId = randomUUID();
   const deadlineAt = await deadlineFor(context);
 
@@ -1451,9 +1494,7 @@ export async function submitJob(
       modelId: context.model.id,
       inputTokens,
       maxTokens,
-      holdUnits,
       purpose,
-      billable,
       deadlineAt,
     });
 

@@ -23,9 +23,11 @@ import {
   hardwareProfiles,
   inferenceJobs,
   jobAssignments,
+  models,
   workerChatUsage,
   workers,
 } from '../src/db/schema.js';
+import { submitJob } from '../src/jobs/service.js';
 import {
   extractAdvertisedModelKeys,
   resolveWorkerChatModel,
@@ -419,10 +421,77 @@ describe('worker chat model resolution', () => {
     expect(extractAdvertisedModelKeys({ models: [] })).toEqual([]);
   });
 
+  it('trims, dedupes, drops empties, and caps advertised keys at 16', () => {
+    expect(
+      extractAdvertisedModelKeys({
+        models: [' lfm3 ', '', 'lfm3', '   ', 'm27', 'm27'],
+      }),
+    ).toEqual(['lfm3', 'm27']);
+    expect(
+      extractAdvertisedModelKeys({ models: { ' lfm3 ': {}, '': {}, lfm3: {} } }),
+    ).toEqual(['lfm3']);
+    expect(extractAdvertisedModelKeys({ models: ' lfm3 ' })).toEqual(['lfm3']);
+
+    const many = Array.from({ length: 100 }, (_, index) => `model-${index}`);
+    const capped = extractAdvertisedModelKeys({ models: many });
+    expect(capped).toHaveLength(16);
+    expect(capped).toEqual(many.slice(0, 16));
+  });
+
   it('defaults to 128 output tokens and caps at 256', () => {
     expect(workerChatMaxTokens(undefined)).toBe(128);
     expect(workerChatMaxTokens(64)).toBe(64);
     expect(workerChatMaxTokens(999)).toBe(256);
+  });
+
+  it('resolves an active model after missing advertised keys', async () => {
+    scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const workerId = scenario.workerIds[0]!;
+    const modelId = randomUUID();
+    const revision = `r-${randomUUID().slice(0, 8)}`;
+
+    await db.insert(models).values({
+      id: modelId,
+      modelKey: 'lfm3',
+      revision,
+      architecture: 'jobs-test',
+      status: 'active',
+    });
+    try {
+      await db
+        .update(hardwareProfiles)
+        .set({
+          backendCapabilities: {
+            models: ['missing-a', 'missing-b', 'lfm3'],
+            backends: ['llama.cpp'],
+          },
+        })
+        .where(eq(hardwareProfiles.workerId, workerId));
+
+      expect(await resolveWorkerChatModel(workerId)).toBe(`lfm3/${revision}`);
+    } finally {
+      await db.delete(models).where(eq(models.id, modelId));
+    }
+  });
+
+  it('bounds a huge advertised list before querying models', async () => {
+    scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const workerId = scenario.workerIds[0]!;
+    const junk = Array.from({ length: 1_000 }, (_, index) => `missing-${index}`);
+
+    // The real model is advertised after the 16-key cap, so a bounded lookup
+    // ignores it instead of issuing a query per advertised key.
+    await db
+      .update(hardwareProfiles)
+      .set({
+        backendCapabilities: {
+          models: [...junk, scenario.modelKey],
+          backends: ['llama.cpp'],
+        },
+      })
+      .where(eq(hardwareProfiles.workerId, workerId));
+
+    expect(await resolveWorkerChatModel(workerId)).toBeNull();
   });
 
   it('resolves the worker latest advertised active model and fails closed otherwise', async () => {
@@ -444,6 +513,82 @@ describe('worker chat model resolution', () => {
       .where(eq(hardwareProfiles.workerId, workerId));
 
     expect(await resolveWorkerChatModel(workerId)).toBeNull();
+  });
+});
+
+describe('job billing derives from purpose', () => {
+  let scenario: JobsScenario | undefined;
+
+  afterEach(async () => {
+    await scenario?.cleanup();
+    scenario = undefined;
+  });
+
+  it('rejects a legacy billable flag that disagrees with purpose', async () => {
+    scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const base = {
+      userId: scenario.userId,
+      model: scenario.modelKey,
+      messages: [{ role: 'user' as const, content: 'billing invariant' }],
+      maxTokens: 8,
+    };
+
+    const freeUserJob = { ...base, purpose: 'user' as const, billable: false };
+    await expect(submitJob(freeUserJob)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_FAILED',
+    });
+
+    const chargedWorkerChat = {
+      ...base,
+      purpose: 'worker_chat' as const,
+      billable: true,
+    };
+    await expect(submitJob(chargedWorkerChat)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_FAILED',
+    });
+
+    expect(await jobsForUser(scenario.userId)).toHaveLength(0);
+  });
+
+  it('charges user jobs and keeps worker_chat jobs free without a flag', async () => {
+    scenario = await createJobsScenario({ workerCount: 2, stageCount: 1 });
+    const base = {
+      userId: scenario.userId,
+      model: scenario.modelKey,
+      messages: [{ role: 'user' as const, content: 'summarise billing' }],
+      maxTokens: 8,
+    };
+
+    const free = await submitJob({ ...base, purpose: 'worker_chat' });
+    scenario.trackJob(free.jobId);
+    expect(free.holdUnits).toBe(0);
+    expect(
+      await db
+        .select()
+        .from(creditTransactions)
+        .where(eq(creditTransactions.referenceId, free.jobId)),
+    ).toHaveLength(0);
+    const [freeJob] = await db
+      .select()
+      .from(inferenceJobs)
+      .where(eq(inferenceJobs.id, free.jobId));
+    expect(freeJob?.purpose).toBe('worker_chat');
+
+    const charged = await submitJob(base);
+    scenario.trackJob(charged.jobId);
+    expect(charged.holdUnits).toBeGreaterThan(0);
+    const chargedLedger = await db
+      .select()
+      .from(creditTransactions)
+      .where(eq(creditTransactions.referenceId, charged.jobId));
+    expect(chargedLedger.map((row) => row.transactionType)).toContain('HOLD');
+    const [chargedJob] = await db
+      .select()
+      .from(inferenceJobs)
+      .where(eq(inferenceJobs.id, charged.jobId));
+    expect(chargedJob?.purpose).toBe('user');
   });
 });
 
@@ -734,6 +879,63 @@ describe('POST /v1/worker/chat/completions', () => {
       expect(await waitForQuotaCount(workerId, 0)).toBe(0);
     } finally {
       await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+    }
+  }, 20_000);
+
+  it('refunds the quota when scheduling throws NO_CAPACITY', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    try {
+      const workerId = scenario.workerIds[0]!;
+
+      // Occupy the only eligible worker with an active lease that does not
+      // expire, so the request passes model resolution and consumes quota but
+      // submission throws before any worker can run the job.
+      const busyJobId = randomUUID();
+      scenario.trackJob(busyJobId);
+      await db.insert(inferenceJobs).values({
+        id: busyJobId,
+        userId: scenario.userId,
+        modelId: scenario.modelId,
+        status: 'ASSIGNED',
+        priority: 0,
+        maxInputTokens: 1,
+        maxOutputTokens: 1,
+        deadlineAt: new Date(Date.now() + 60_000),
+        usageMetrics: { inputTokens: 1, outputTokens: 0, holdUnits: 0 },
+      });
+      await db.insert(jobAssignments).values({
+        jobId: busyJobId,
+        workerId,
+        executionPlanId: scenario.planId,
+        stageIndex: 0,
+        attempt: 0,
+        status: 'ASSIGNED',
+        leaseExpiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const token = await mintSessionToken(workerId);
+      const response = await postWorkerChat(app, token, chatPayload());
+
+      expect(response.statusCode).toBe(503);
+      expect((response.json() as { error: { code: string } }).error.code).toBe(
+        'NO_CAPACITY',
+      );
+
+      // The unit was consumed and then refunded: the day row exists with 0.
+      expect(await waitForQuotaCount(workerId, 0)).toBe(0);
+      const [row] = await quotaRows(workerId);
+      expect(row).toBeDefined();
+      expect(row?.requestCount).toBe(0);
+
+      const chatJobs = (await jobsForUser(scenario.userId)).filter(
+        (job) => job.purpose === 'worker_chat',
+      );
+      expect(chatJobs).toHaveLength(1);
+    } finally {
       await app.close();
       await scenario.cleanup();
     }

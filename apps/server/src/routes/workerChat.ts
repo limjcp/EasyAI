@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authenticateWorker } from '../auth/middleware.js';
@@ -78,9 +78,35 @@ export function workerChatMaxTokens(requested: number | undefined): number {
 }
 
 /**
+ * Hard cap on keys accepted from one worker profile. The advertised inventory
+ * is contributor-controlled, so it must not be able to widen the model query
+ * or the in-process match loop without bound.
+ */
+export const WORKER_CHAT_MAX_MODEL_KEYS = 16;
+
+/** Trims, drops empties/duplicates, and caps worker-advertised model keys. */
+function normalizeModelKeys(values: readonly string[]): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    const key = value.trim();
+    if (key.length === 0 || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    keys.push(key);
+    if (keys.length >= WORKER_CHAT_MAX_MODEL_KEYS) {
+      break;
+    }
+  }
+  return keys;
+}
+
+/**
  * Model keys advertised by a worker's latest hardware profile. Arrays of
  * strings are the documented shape; object maps are accepted like the
- * scheduler's capability matcher.
+ * scheduler's capability matcher. The result is normalized (trimmed, deduped,
+ * empties dropped) and capped at `WORKER_CHAT_MAX_MODEL_KEYS`.
  */
 export function extractAdvertisedModelKeys(
   capabilities: Record<string, unknown> | null | undefined,
@@ -94,19 +120,15 @@ export function extractAdvertisedModelKeys(
       continue;
     }
     if (typeof value === 'string') {
-      const token = value.trim();
-      return token.length > 0 ? [token] : [];
+      return normalizeModelKeys([value]);
     }
     if (Array.isArray(value)) {
-      return value
-        .filter((item): item is string => typeof item === 'string')
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
+      return normalizeModelKeys(
+        value.filter((item): item is string => typeof item === 'string'),
+      );
     }
     if (typeof value === 'object') {
-      return Object.keys(value)
-        .map((key) => key.trim())
-        .filter((key) => key.length > 0);
+      return normalizeModelKeys(Object.keys(value));
     }
   }
   return [];
@@ -123,6 +145,11 @@ function modelReference(model: {
  * Resolves the worker's latest advertised model inventory to an active model
  * row. Returns null when the worker advertises no active model; the route then
  * fails closed with `503 WORKER_CHAT_UNAVAILABLE`.
+ *
+ * Advertised keys are normalized and capped by `extractAdvertisedModelKeys`,
+ * then resolved with a single `model_key IN (...)` query. The worker's
+ * advertised order is the priority order; within one key the newest active
+ * revision wins (`created_at DESC`, first row per key).
  */
 export async function resolveWorkerChatModel(
   workerId: string,
@@ -134,17 +161,34 @@ export async function resolveWorkerChatModel(
     .orderBy(desc(hardwareProfiles.observedAt), desc(hardwareProfiles.id))
     .limit(1);
 
-  for (const modelKey of extractAdvertisedModelKeys(
+  const modelKeys = extractAdvertisedModelKeys(
     profile?.backendCapabilities ?? null,
-  )) {
-    const [model] = await db
-      .select({ modelKey: models.modelKey, revision: models.revision })
-      .from(models)
-      .where(and(eq(models.modelKey, modelKey), eq(models.status, 'active')))
-      .orderBy(desc(models.createdAt))
-      .limit(1);
-    if (model) {
-      return modelReference(model);
+  );
+  if (modelKeys.length === 0) {
+    return null;
+  }
+
+  const rows = await db
+    .select({ modelKey: models.modelKey, revision: models.revision })
+    .from(models)
+    .where(
+      and(inArray(models.modelKey, modelKeys), eq(models.status, 'active')),
+    )
+    .orderBy(desc(models.createdAt));
+
+  const newestByKey = new Map<
+    string,
+    { modelKey: string; revision: string }
+  >();
+  for (const row of rows) {
+    if (!newestByKey.has(row.modelKey)) {
+      newestByKey.set(row.modelKey, row);
+    }
+  }
+  for (const key of modelKeys) {
+    const match = newestByKey.get(key);
+    if (match) {
+      return modelReference(match);
     }
   }
   return null;
@@ -349,7 +393,6 @@ export function registerWorkerChatRoutes(app: FastifyInstance): void {
                 messages: parsed.data.messages,
                 maxTokens: workerChatMaxTokens(parsed.data.maxTokens),
                 purpose: 'worker_chat',
-                billable: false,
               },
               {
                 onSubmitted: (submitted) => {

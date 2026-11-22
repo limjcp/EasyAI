@@ -79,14 +79,11 @@ export interface ChatCompletionInput {
   /**
    * Job purpose. Defaults to `user`, preserving every existing caller. Only the
    * worker chat route sets `worker_chat`; public HTTP input never carries it.
+   *
+   * Billing is derived from this field alone: `user` is billable and
+   * `worker_chat` is free. There is no independent billing flag.
    */
   purpose?: 'user' | 'worker_chat';
-  /**
-   * Whether submission reserves a credit hold. Defaults to `true`. A
-   * non-billable job skips `reserveHold`, so `settleCredits` has no hold to
-   * apply and no credits move.
-   */
-  billable?: boolean;
 }
 
 export interface JobErrorCode {
