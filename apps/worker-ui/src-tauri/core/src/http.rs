@@ -241,8 +241,7 @@ pub fn post_chat(
                 if !raw.is_empty()
                     && matches!(
                         error.kind(),
-                        std::io::ErrorKind::ConnectionReset
-                            | std::io::ErrorKind::ConnectionAborted
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
                     ) =>
             {
                 break;
@@ -308,19 +307,52 @@ mod tests {
     use std::net::TcpListener;
     use std::thread;
 
+    /// Reads until the request body declared by `Content-Length` has arrived.
+    /// The client can send headers and body in separate TCP segments; reading
+    /// only once leaves unread body bytes and makes Windows reset the socket
+    /// before the response is consumed.
+    fn read_request(stream: &mut TcpStream) -> String {
+        let mut raw = Vec::new();
+        let mut buffer = [0u8; 4096];
+        let head_end = loop {
+            let read = stream.read(&mut buffer).expect("read request");
+            if read == 0 {
+                break raw.len();
+            }
+            raw.extend_from_slice(&buffer[..read]);
+            if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
+        let content_length = head
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        while raw.len() < head_end + content_length {
+            let read = stream.read(&mut buffer).expect("read body");
+            if read == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buffer[..read]);
+        }
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+
     fn stub(status_line: &'static str) -> (u16, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
         let port = listener.local_addr().expect("stub address").port();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
-            let mut raw = vec![0u8; 4096];
-            let read = stream.read(&mut raw).expect("read request");
+            let request = read_request(&mut stream);
             let response =
                 format!("{status_line}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
             stream
                 .write_all(response.as_bytes())
                 .expect("write response");
-            String::from_utf8_lossy(&raw[..read]).into_owned()
+            request
         });
         (port, handle)
     }
@@ -373,32 +405,7 @@ mod tests {
         let port = listener.local_addr().expect("stub address").port();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
-            let mut raw = Vec::new();
-            let mut buffer = [0u8; 4096];
-            let head_end = loop {
-                let read = stream.read(&mut buffer).expect("read request");
-                if read == 0 {
-                    break raw.len();
-                }
-                raw.extend_from_slice(&buffer[..read]);
-                if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
-                    break position + 4;
-                }
-            };
-            let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
-            let content_length = head
-                .lines()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            while raw.len() < head_end + content_length {
-                let read = stream.read(&mut buffer).expect("read body");
-                if read == 0 {
-                    break;
-                }
-                raw.extend_from_slice(&buffer[..read]);
-            }
+            let request = read_request(&mut stream);
             let response = format!(
                 "{status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -406,7 +413,7 @@ mod tests {
             stream
                 .write_all(response.as_bytes())
                 .expect("write response");
-            String::from_utf8_lossy(&raw).into_owned()
+            request
         });
         (port, handle)
     }
@@ -421,11 +428,9 @@ mod tests {
         let port = listener.local_addr().expect("stub address").port();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
-            let mut raw = vec![0u8; 4096];
-            let read = stream.read(&mut raw).expect("read request");
-            let mut response = format!(
-                "{status_line}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-            );
+            let request = read_request(&mut stream);
+            let mut response =
+                format!("{status_line}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
             for chunk in chunks {
                 response.push_str(&format!("{:x}\r\n{chunk}\r\n", chunk.len()));
             }
@@ -433,7 +438,7 @@ mod tests {
             stream
                 .write_all(response.as_bytes())
                 .expect("write response");
-            String::from_utf8_lossy(&raw[..read]).into_owned()
+            request
         });
         (port, handle)
     }
@@ -458,15 +463,15 @@ mod tests {
         let result = post_chat(port, "tok", &messages, Duration::from_secs(2)).expect("chat");
 
         let request = handle.join().expect("stub thread");
-        assert!(
-            request.starts_with("POST /chat HTTP/1.1\r\n"),
-            "{request}"
-        );
+        assert!(request.starts_with("POST /chat HTTP/1.1\r\n"), "{request}");
         assert!(
             request.contains("Authorization: Bearer tok\r\n"),
             "{request}"
         );
-        assert!(request.contains("Content-Type: application/json"), "{request}");
+        assert!(
+            request.contains("Content-Type: application/json"),
+            "{request}"
+        );
         assert!(
             request.contains(r#""messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hey"}]"#),
             "{request}"
@@ -529,7 +534,10 @@ mod tests {
 
         let _ = handle.join().expect("stub thread");
         assert_eq!(error.code(), "NO_SESSION");
-        assert!(error.to_string().contains("Start the worker first"), "{error}");
+        assert!(
+            error.to_string().contains("Start the worker first"),
+            "{error}"
+        );
     }
 
     #[test]
