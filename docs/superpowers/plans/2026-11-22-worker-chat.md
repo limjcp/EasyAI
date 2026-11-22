@@ -11,7 +11,7 @@
 - No streaming, no chat history, no consumer account, no credits spent, no `$KONX`/crypto.
 - Worker session identity only; webview never sees worker/session/launch tokens or sidecar port.
 - 10 requests/day/worker UTC; default 128 output tokens; hard cap 256.
-- Worker chat jobs use `purpose='worker_chat'` and `billable=false`.
+- Worker chat jobs use `purpose='worker_chat'`; billing is derived from purpose and no HOLD is created.
 - Do not change public chat, credits wallet, scheduling, or public status semantics.
 - Keep KONX branding and technical EasyAI identifiers (bundle id, API prefix, package names).
 - Windows installer unsigned; macOS signed/notarized but not GUI-tested on a real Mac.
@@ -23,7 +23,7 @@
 
 - Add `worker_chat_usage` and update `inference_jobs_purpose_check` to include `worker_chat`.
 - Implement consume/refund quota with 10/day UTC and row locking.
-- Extend `ChatCompletionInput` with `purpose?: 'user'|'worker_chat'` and `billable?: boolean`; skip `reserveHold` when false and insert the requested purpose.
+- Extend `ChatCompletionInput` with `purpose?: 'user'|'worker_chat'`; derive billing from purpose, skip `reserveHold` for `worker_chat`, and insert the requested purpose.
 - Add `POST /v1/worker/chat/completions` with worker auth, live heartbeat, active worker, model resolution from latest capabilities, 503 when `WORKER_EXECUTED_JOBS` is false, 429 when quota exhausted, non-billable execution, quota refund on no output/error.
 - Success body is normal `chat.completion` plus `workerChat: {limit, remaining, used}`.
 - Tests: quota 10/day + 11th 429 + UTC reset; refund; no hold/usage/contributor reward; auth; unavailable/offline; model resolution; migration check.
