@@ -638,6 +638,15 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 
+.chat-new {
+  flex: none;
+  min-width: 88px;
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 14px;
+  font-size: 0.84rem;
+}
+
 .chat-remaining {
   margin: 14px 0 0;
   color: var(--muted);

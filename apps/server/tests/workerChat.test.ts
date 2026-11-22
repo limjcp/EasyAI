@@ -884,6 +884,47 @@ describe('POST /v1/worker/chat/completions', () => {
     }
   }, 20_000);
 
+  it('refunds the quota when a completed job emits only an empty chunk', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    let jobId: string | null = null;
+    try {
+      const workerId = scenario.workerIds[0]!;
+      const token = await mintSessionToken(workerId);
+
+      const pending = postWorkerChat(app, token, chatPayload());
+      const worker = await runFakeWorker(app, token, ['']);
+      const response = await pending;
+
+      // One empty token chunk makes outputTokens 1, but the reply is still
+      // empty: the request must fail and the reserved request be returned.
+      expect(response.statusCode).toBe(502);
+      expect((response.json() as { error: { code: string } }).error.code).toBe(
+        'EMPTY_RESPONSE',
+      );
+      expect(worker.accepted).toBe(true);
+      expect(worker.completed).toBe(true);
+
+      const jobs = await jobsForUser(scenario.userId);
+      expect(jobs).toHaveLength(1);
+      jobId = jobs[0]!.id;
+      scenario.trackJob(jobId);
+
+      const [job] = await db
+        .select()
+        .from(inferenceJobs)
+        .where(eq(inferenceJobs.id, jobId));
+      expect(job).toMatchObject({ purpose: 'worker_chat', status: 'COMPLETED' });
+
+      expect(await waitForQuotaCount(workerId, 0)).toBe(0);
+    } finally {
+      await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+    }
+  }, 20_000);
+
   it('refunds the quota when scheduling throws NO_CAPACITY', async () => {
     env[WORKER_MODE_ENV] = 'true';
     const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });

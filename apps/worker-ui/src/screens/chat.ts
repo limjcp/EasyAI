@@ -25,6 +25,13 @@ export const CHAT_DAILY_LIMIT = 10;
  */
 export const CHAT_MAX_OUTGOING_MESSAGES = 30;
 
+/**
+ * Outgoing prompt characters for the whole request. The core accepts a finite
+ * prompt; trimming oldest-first keeps the most recent turns inside that budget
+ * while the visible transcript stays complete.
+ */
+export const CHAT_MAX_OUTGOING_CHARS = 6_000;
+
 export const CHAT_EMPTY_TEXT =
   'Ask the network a question. Replies use your worker session, not an API key.';
 export const CHAT_SENDING_TEXT = 'Sending…';
@@ -35,6 +42,10 @@ export const CHAT_NO_WORKER_TEXT =
   'No worker is available to answer right now. Try again in a moment.';
 export const CHAT_UNAVAILABLE_TEXT =
   'Chat is unavailable right now. Try again in a moment.';
+export const CHAT_EMPTY_REPLY_TEXT =
+  'The worker returned no text. Your free message was not used.';
+export const CHAT_CONTEXT_TEXT =
+  'That conversation is too long. Start a new chat.';
 
 /**
  * The Tauri shell reports a stopped supervisor as one of these states (or as
@@ -65,6 +76,8 @@ export interface ChatView {
   limitText: string;
   inputDisabled: boolean;
   sendDisabled: boolean;
+  /** The New chat button is inert while a request is in flight. */
+  newChatDisabled: boolean;
 }
 
 export function createChatState(): ChatState {
@@ -119,6 +132,11 @@ export function chatErrorMessage(error: unknown): string {
     case 'WORKER_NOT_ONLINE':
     case 'WORKER_CHAT_UNAVAILABLE':
       return CHAT_NO_WORKER_TEXT;
+    case 'EMPTY_RESPONSE':
+      return CHAT_EMPTY_REPLY_TEXT;
+    case 'CONTEXT_LIMIT':
+    case 'VALIDATION_FAILED':
+      return CHAT_CONTEXT_TEXT;
     case 'NO_SESSION':
     case 'CHAT_FAILED':
     case 'STAGE_TIMEOUT':
@@ -143,10 +161,39 @@ export interface ChatSendStart {
 }
 
 /**
+ * Trims the outgoing payload to a character budget, dropping the oldest turns
+ * first. The newest message is always kept even when it alone exceeds the
+ * budget: the user just typed it, and the visible transcript never changes.
+ */
+export function capOutgoingChars(
+  messages: readonly WorkerChatMessage[],
+  maxChars: number = CHAT_MAX_OUTGOING_CHARS,
+): WorkerChatMessage[] {
+  const budget =
+    Number.isFinite(maxChars) && maxChars > 0
+      ? Math.trunc(maxChars)
+      : CHAT_MAX_OUTGOING_CHARS;
+  const kept: WorkerChatMessage[] = [];
+  let used = 0;
+
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    const size = message.content.length;
+    if (kept.length > 0 && used + size > budget) {
+      break;
+    }
+    kept.push(message);
+    used += size;
+  }
+
+  return kept.reverse();
+}
+
+/**
  * Starts one send: appends exactly one user message to the visible transcript,
  * keeps the draft until success, and caps only the request payload so an
- * unlucky string of failures can never exceed the core's 32-message limit.
- * The caller must have checked that the worker is running.
+ * unlucky string of failures can never exceed the core's prompt limits. The
+ * caller must have checked that the worker is running.
  */
 export function beginChatSend(
   state: ChatState,
@@ -161,8 +208,23 @@ export function beginChatSend(
     { role: 'user', content: draft },
   ];
   return {
-    outgoing: messages.slice(-CHAT_MAX_OUTGOING_MESSAGES),
+    outgoing: capOutgoingChars(messages.slice(-CHAT_MAX_OUTGOING_MESSAGES)),
     state: { ...state, messages, draft, sending: true, error: null },
+  };
+}
+
+/**
+ * Starts a fresh conversation without touching the daily allowance: the
+ * transcript, draft, sending flag, and error are cleared, while `remaining`
+ * and `limit` are preserved.
+ */
+export function resetChat(state: ChatState): ChatState {
+  return {
+    ...state,
+    messages: [],
+    draft: '',
+    sending: false,
+    error: null,
   };
 }
 
@@ -238,6 +300,7 @@ export function buildChatView(
     limitText: formatChatLimit(state.limit),
     inputDisabled,
     sendDisabled: !canSend,
+    newChatDisabled: state.sending,
   };
 }
 
@@ -307,6 +370,7 @@ export function mountChat(controller: Controller): void {
   const form = element<HTMLFormElement>(document, '#chat-form');
   const input = element<HTMLTextAreaElement>(document, '#chat-input');
   const send = element<HTMLButtonElement>(document, '#chat-send');
+  const newChat = element<HTMLButtonElement>(document, '#chat-new');
 
   let state = createChatState();
   let workerRunning = false;
@@ -366,6 +430,9 @@ export function mountChat(controller: Controller): void {
     }
     if (send.disabled !== view.sendDisabled) {
       send.disabled = view.sendDisabled;
+    }
+    if (newChat.disabled !== view.newChatDisabled) {
+      newChat.disabled = view.newChatDisabled;
     }
 
     const busy = view.sending ? 'true' : 'false';
@@ -435,6 +502,18 @@ export function mountChat(controller: Controller): void {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void submit();
+  });
+
+  newChat.addEventListener('click', () => {
+    if (state.sending) {
+      return;
+    }
+    state = resetChat(state);
+    input.value = '';
+    render();
+    if (!input.disabled) {
+      input.focus();
+    }
   });
 
   // A reply can arrive while another tab is showing. The hidden log has no

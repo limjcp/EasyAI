@@ -403,7 +403,11 @@ export function registerWorkerChatRoutes(app: FastifyInstance): void {
               { verify: false },
             );
 
-            if (outcome.status !== 'completed' || outcome.outputTokens === 0) {
+            if (
+              outcome.status !== 'completed' ||
+              outcome.outputTokens === 0 ||
+              outcome.output.trim().length === 0
+            ) {
               request.log.warn(
                 {
                   event: 'worker_chat_empty_output',

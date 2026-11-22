@@ -11,14 +11,19 @@ import {
   applyChatSuccess,
   beginChatSend,
   buildChatView,
+  capOutgoingChars,
   chatErrorMessage,
   chatWorkerRunning,
   CHAT_DAILY_LIMIT,
+  CHAT_EMPTY_REPLY_TEXT,
+  CHAT_CONTEXT_TEXT,
+  CHAT_MAX_OUTGOING_CHARS,
   CHAT_MAX_OUTGOING_MESSAGES,
   createChatState,
   formatChatLimit,
   formatRemaining,
   planChatRender,
+  resetChat,
   type ChatState,
 } from '../src/screens/chat';
 
@@ -103,9 +108,22 @@ describe('chatErrorMessage', () => {
     ['NO_SESSION', 'Chat is unavailable right now. Try again in a moment.'],
     ['CHAT_FAILED', 'Chat is unavailable right now. Try again in a moment.'],
     ['STAGE_TIMEOUT', 'Chat is unavailable right now. Try again in a moment.'],
+    ['EMPTY_RESPONSE', 'The worker returned no text. Your free message was not used.'],
+    ['CONTEXT_LIMIT', 'That conversation is too long. Start a new chat.'],
+    ['VALIDATION_FAILED', 'That conversation is too long. Start a new chat.'],
     ['SOMETHING_NEW', 'Chat is unavailable right now. Try again in a moment.'],
   ])('maps %s to honest user copy', (code, expected) => {
     expect(chatErrorMessage({ code, message: 'raw control-plane detail' })).toBe(expected);
+  });
+
+  it('uses the exported empty-reply and context copy constants', () => {
+    expect(chatErrorMessage({ code: 'EMPTY_RESPONSE' })).toBe(
+      CHAT_EMPTY_REPLY_TEXT,
+    );
+    expect(chatErrorMessage({ code: 'CONTEXT_LIMIT' })).toBe(CHAT_CONTEXT_TEXT);
+    expect(chatErrorMessage({ code: 'VALIDATION_FAILED' })).toBe(
+      CHAT_CONTEXT_TEXT,
+    );
   });
 
   it('falls back to the generic sentence for non-object failures', () => {
@@ -177,6 +195,95 @@ describe('beginChatSend', () => {
     expect(start.outgoing).toHaveLength(CHAT_MAX_OUTGOING_MESSAGES);
     expect(start.outgoing.at(-1)).toEqual(user('New question'));
     expect(start.state.messages).toHaveLength(history.length + 1);
+  });
+
+  it('drops the oldest messages when the outgoing character budget is exceeded', () => {
+    const history = Array.from({ length: 20 }, (_, index) =>
+      index % 2 === 0
+        ? user(`Question ${String(index)} ${'u'.repeat(400)}`)
+        : assistant(`Answer ${String(index)} ${'a'.repeat(400)}`),
+    );
+    const draft = 'The newest question';
+
+    const start = sendStart(chatState({ messages: history }), draft);
+
+    // The 30-message cap does not apply here, the 6k character budget does.
+    expect(history.length + 1).toBeLessThanOrEqual(CHAT_MAX_OUTGOING_MESSAGES);
+    expect(start.outgoing.length).toBeLessThan(history.length + 1);
+    expect(start.outgoing.at(-1)).toEqual(user(draft));
+    expect(
+      start.outgoing.reduce((sum, message) => sum + message.content.length, 0),
+    ).toBeLessThanOrEqual(CHAT_MAX_OUTGOING_CHARS);
+
+    // Oldest-first trimming keeps a suffix of the transcript, never a middle
+    // slice, and the visible transcript stays complete.
+    expect(start.outgoing).toEqual(
+      start.state.messages.slice(
+        start.state.messages.length - start.outgoing.length,
+      ),
+    );
+    expect(start.state.messages).toHaveLength(history.length + 1);
+  });
+
+  it('keeps the newest message even when it alone exceeds the budget', () => {
+    const draft = 'x'.repeat(CHAT_MAX_OUTGOING_CHARS + 500);
+    const start = sendStart(
+      chatState({ messages: [assistant('Old reply'), user('Old question')] }),
+      draft,
+    );
+
+    expect(start.outgoing).toEqual([user(draft)]);
+    expect(start.state.messages).toHaveLength(3);
+  });
+
+  it('still applies the 30-message cap before the character budget', () => {
+    const history = Array.from({ length: 40 }, (_, index) =>
+      index % 2 === 0
+        ? user(`Question ${String(index)}`)
+        : assistant(`Answer ${String(index)}`),
+    );
+
+    const start = sendStart(chatState({ messages: history }), 'New question');
+
+    expect(capOutgoingChars(start.outgoing)).toEqual(start.outgoing);
+    expect(start.outgoing).toHaveLength(CHAT_MAX_OUTGOING_MESSAGES);
+  });
+});
+
+describe('resetChat', () => {
+  it('clears the transcript, draft, sending flag, and error but keeps the allowance', () => {
+    const state = chatState({
+      messages: [user('Hello'), assistant('Hi')],
+      draft: 'Unsent draft',
+      sending: true,
+      remaining: 7,
+      limit: 10,
+      error: 'Chat is unavailable right now. Try again in a moment.',
+    });
+
+    const reset = resetChat(state);
+
+    expect(reset.messages).toEqual([]);
+    expect(reset.draft).toBe('');
+    expect(reset.sending).toBe(false);
+    expect(reset.error).toBeNull();
+    expect(reset.remaining).toBe(7);
+    expect(reset.limit).toBe(10);
+    expect(buildChatView(reset, true)).toMatchObject({
+      empty: true,
+      inputDisabled: false,
+      sendDisabled: true,
+      newChatDisabled: false,
+      remainingText: '7 of 10 free chats left today',
+      limitText: '10 free chats/day',
+    });
+  });
+
+  it('does not change the allowance on a fresh state', () => {
+    const reset = resetChat(createChatState());
+
+    expect(reset.remaining).toBe(CHAT_DAILY_LIMIT);
+    expect(reset.limit).toBe(CHAT_DAILY_LIMIT);
   });
 });
 
@@ -348,6 +455,7 @@ describe('buildChatView', () => {
     expect(view.limitText).toBe('10 free chats/day');
     expect(view.inputDisabled).toBe(false);
     expect(view.sendDisabled).toBe(true);
+    expect(view.newChatDisabled).toBe(false);
     expect(view.messages).toEqual([]);
   });
 
@@ -378,6 +486,7 @@ describe('buildChatView', () => {
     expect(view.statusText).toBe('Sending…');
     expect(view.inputDisabled).toBe(true);
     expect(view.sendDisabled).toBe(true);
+    expect(view.newChatDisabled).toBe(true);
     expect(view.messages).toEqual([sent]);
     expect(view.messages.some((message) => message.role === 'assistant')).toBe(false);
   });
@@ -514,6 +623,21 @@ describe('Chat tab markup', () => {
       formatChatLimit(CHAT_DAILY_LIMIT),
     );
     expect(elementText('chat-limit-chip')).toBe('10 free chats/day');
+  });
+
+  it('offers a compact New chat control that is inert while sending', () => {
+    const markup = elementMarkup('chat-new');
+
+    expect(markup).toContain('id="chat-new"');
+    expect(markup).toContain('type="button"');
+    expect(markup).toContain('class="chat-new"');
+    expect(elementText('chat-new')).toBe('New chat');
+    expect(panel).toContain('chat-header');
+    expect(elementText('chat-limit-chip')).toBe('10 free chats/day');
+    expect(buildChatView(chatState(), true).newChatDisabled).toBe(false);
+    expect(
+      buildChatView(chatState({ sending: true }), true).newChatDisabled,
+    ).toBe(true);
   });
 
   it('offers no spend, transfer, withdraw, buy, or token controls', () => {
