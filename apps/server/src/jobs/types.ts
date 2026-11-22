@@ -76,6 +76,17 @@ export interface ChatCompletionInput {
   model: string;
   messages: ChatMessage[];
   maxTokens?: number;
+  /**
+   * Job purpose. Defaults to `user`, preserving every existing caller. Only the
+   * worker chat route sets `worker_chat`; public HTTP input never carries it.
+   */
+  purpose?: 'user' | 'worker_chat';
+  /**
+   * Whether submission reserves a credit hold. Defaults to `true`. A
+   * non-billable job skips `reserveHold`, so `settleCredits` has no hold to
+   * apply and no credits move.
+   */
+  billable?: boolean;
 }
 
 export interface JobErrorCode {

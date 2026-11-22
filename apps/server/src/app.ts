@@ -9,6 +9,7 @@ import {
   type PublicSiteDeps,
 } from './routes/publicSite.js';
 import { registerWorkerRoutes } from './routes/worker.js';
+import { registerWorkerChatRoutes } from './routes/workerChat.js';
 import { registerWorkerEnrollRoutes } from './routes/workerEnroll.js';
 
 /** Global JSON body cap required by the API contract. */
@@ -44,6 +45,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerPublicSiteRoutes(app, options.publicSiteDeps);
   registerWorkerEnrollRoutes(app);
   registerWorkerRoutes(app);
+  registerWorkerChatRoutes(app);
   registerModelsAdminRoutes(app);
   registerAdminWorkersRoutes(app);
   registerChatRoutes(app);

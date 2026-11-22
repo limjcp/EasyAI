@@ -813,16 +813,15 @@ async function createPendingJob(params: {
   inputTokens: number;
   maxTokens: number;
   holdUnits: number;
+  purpose: 'user' | 'worker_chat';
+  billable: boolean;
   /** Pipeline override; absent keeps the flat 120 s single-worker deadline. */
   deadlineAt?: Date;
-}): Promise<CreditHold> {
+}): Promise<CreditHold | null> {
   return db.transaction(async (tx) => {
-    const hold = await reserveHold(
-      tx,
-      params.userId,
-      params.jobId,
-      params.holdUnits,
-    );
+    const hold = params.billable
+      ? await reserveHold(tx, params.userId, params.jobId, params.holdUnits)
+      : null;
     await tx.insert(inferenceJobs).values({
       id: params.jobId,
       userId: params.userId,
@@ -837,6 +836,7 @@ async function createPendingJob(params: {
         outputTokens: 0,
         holdUnits: params.holdUnits,
       },
+      purpose: params.purpose,
     });
     return hold;
   });
@@ -1434,7 +1434,13 @@ export async function submitJob(
   const prompt = buildPrompt(input.messages);
   const inputTokens = estimateTokens(prompt);
   const maxTokens = input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
-  const holdUnits = creditUnitsForTokens(inputTokens + maxTokens);
+  const purpose = input.purpose ?? 'user';
+  const billable = input.billable ?? true;
+  // A non-billable job never reserves a hold, so settlement has nothing to
+  // apply. `holdUnits: 0` still records the intent in usage metrics.
+  const holdUnits = billable
+    ? creditUnitsForTokens(inputTokens + maxTokens)
+    : 0;
   const jobId = randomUUID();
   const deadlineAt = await deadlineFor(context);
 
@@ -1446,6 +1452,8 @@ export async function submitJob(
       inputTokens,
       maxTokens,
       holdUnits,
+      purpose,
+      billable,
       deadlineAt,
     });
 

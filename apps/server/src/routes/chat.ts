@@ -215,6 +215,15 @@ async function releaseTokenStreams(
   }
 }
 
+export interface WorkerJobOptions {
+  /**
+   * Run the detached verification sampling hook after completion. Defaults to
+   * true, preserving consumer chat. Worker chat sets `false`: a free request
+   * must not create a second prompt copy or a shadow job.
+   */
+  verify?: boolean;
+}
+
 /**
  * Worker-executed variant of `runChatCompletion`/`streamChatCompletion`.
  *
@@ -225,10 +234,11 @@ async function releaseTokenStreams(
  * in-process mock, and the hold is deleted in a `finally` once the job
  * settles.
  */
-async function executeWorkerJob(
+export async function executeWorkerJob(
   input: ChatCompletionInput,
   deps: JobDeps,
   log: Pick<FastifyBaseLogger, 'warn'>,
+  options: WorkerJobOptions = {},
 ): Promise<JobOutcome> {
   const submitted = await submitJob(input, deps);
   deps.onSubmitted?.(submitted);
@@ -253,15 +263,17 @@ async function executeWorkerJob(
     });
     // Verification sampling is a detached side effect: it must not delay the
     // response (or the SSE `[DONE]`), and its failures never surface here.
-    void onJobCompleted({
-      jobId: submitted.jobId,
-      userId: submitted.userId,
-      modelId: submitted.modelId,
-      planId: submitted.planId,
-      prompt: submitted.prompt,
-      maxOutputTokens: input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-      output: outcome.output,
-    }).catch(() => {});
+    if (options.verify !== false) {
+      void onJobCompleted({
+        jobId: submitted.jobId,
+        userId: submitted.userId,
+        modelId: submitted.modelId,
+        planId: submitted.planId,
+        prompt: submitted.prompt,
+        maxOutputTokens: input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+        output: outcome.output,
+      }).catch(() => {});
+    }
     // Contributor payout is awaited so the wallet reflects a completed job by
     // the time the client sees the response. Only worker-executed jobs pay:
     // the in-process mock path bypasses this function entirely. A ledger

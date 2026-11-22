@@ -3,12 +3,14 @@ import {
   bigint,
   check,
   customType,
+  date,
   doublePrecision,
   index,
   inet,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -277,7 +279,7 @@ export const inferenceJobs = pgTable(
     ),
     purposeCheck: check(
       'inference_jobs_purpose_check',
-      sql`${table.purpose} in ('user', 'verification')`,
+      sql`${table.purpose} in ('user', 'verification', 'worker_chat')`,
     ),
   }),
 );
@@ -501,3 +503,26 @@ export const workerReputation = pgTable('worker_reputation', {
   lastVerifiedAt: tz('last_verified_at'),
   updatedAt: tz('updated_at').notNull().defaultNow(),
 });
+
+/**
+ * Durable per-worker, per-UTC-day request counter for the free worker chat
+ * allowance. It stores no prompt or response content: one row per worker/day,
+ * incremented atomically at admission and decremented when no output was
+ * produced. `worker_id` cascades so deleting a worker removes its allowance.
+ */
+export const workerChatUsage = pgTable(
+  'worker_chat_usage',
+  {
+    workerId: uuid('worker_id')
+      .notNull()
+      .references(() => workers.id, { onDelete: 'cascade' }),
+    usageDay: date('usage_day', { mode: 'string' }).notNull(),
+    requestCount: integer('request_count').notNull().default(0),
+    updatedAt: tz('updated_at').notNull().defaultNow(),
+  },
+  (table) => ({
+    workerDayPrimaryKey: primaryKey({
+      columns: [table.workerId, table.usageDay],
+    }),
+  }),
+);

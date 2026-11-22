@@ -11,6 +11,7 @@ import {
   users,
   verificationJobs,
   waitlistEntries,
+  workerChatUsage,
   workerEnrollTokens,
   workerReputation,
   workers,
@@ -262,6 +263,12 @@ describe('trust verification schema', () => {
         .returning({ purpose: inferenceJobs.purpose });
       expect(job?.purpose).toBe('user');
 
+      const [workerChatJob] = await db
+        .insert(inferenceJobs)
+        .values({ userId, modelId, purpose: 'worker_chat' })
+        .returning({ purpose: inferenceJobs.purpose });
+      expect(workerChatJob?.purpose).toBe('worker_chat');
+
       await expectDatabaseError(
         () =>
           db.insert(inferenceJobs).values({
@@ -403,5 +410,40 @@ describe('trust verification schema', () => {
       .from(workerReputation)
       .where(eq(workerReputation.workerId, workerId));
     expect(rows).toHaveLength(0);
+  });
+
+  it('worker_chat_usage is one row per worker/day and cascades with the worker', async () => {
+    const workerId = await createWorker();
+    const usageDay = '2026-11-22';
+    const row = { workerId, usageDay };
+
+    try {
+      const [stored] = await db
+        .insert(workerChatUsage)
+        .values(row)
+        .returning({
+          requestCount: workerChatUsage.requestCount,
+          updatedAt: workerChatUsage.updatedAt,
+        });
+      expect(stored?.requestCount).toBe(0);
+      expect(stored?.updatedAt).toBeInstanceOf(Date);
+
+      await expectDatabaseError(
+        () => db.insert(workerChatUsage).values(row),
+        /duplicate key value|unique constraint/i,
+      );
+
+      await db.delete(workers).where(eq(workers.id, workerId));
+      const rows = await db
+        .select()
+        .from(workerChatUsage)
+        .where(eq(workerChatUsage.workerId, workerId));
+      expect(rows).toHaveLength(0);
+    } finally {
+      // The cascade normally removes the row; this keeps a failed assertion
+      // from leaving rows behind.
+      await db.delete(workerChatUsage).where(eq(workerChatUsage.workerId, workerId));
+      await db.delete(workers).where(eq(workers.id, workerId));
+    }
   });
 });
