@@ -1,26 +1,60 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { StatusView, WorkerChatMessage } from '../src/api';
+import type {
+  StatusView,
+  WorkerChatMessage,
+  WorkerChatResult,
+} from '../src/api';
 import type { StatusSnapshot } from '../src/controller';
 import {
   applyChatFailure,
+  applyChatSuccess,
+  beginChatSend,
   buildChatView,
   chatErrorMessage,
   chatWorkerRunning,
+  CHAT_DAILY_LIMIT,
+  CHAT_MAX_OUTGOING_MESSAGES,
   createChatState,
+  formatChatLimit,
   formatRemaining,
+  planChatRender,
   type ChatState,
 } from '../src/screens/chat';
 
 /**
- * The Chat screen is deliberately a pure view model over in-memory state plus
- * the worker snapshot. These tests pin the copy, allowance, disabled states,
- * and the central safety rule: no assistant message exists until the worker
- * returns real output. No Tauri bridge or DOM is needed.
+ * The Chat screen is deliberately a pure view model and a set of transition
+ * helpers over in-memory state plus the worker snapshot. These tests pin the
+ * copy, allowance, disabled states, request/response transitions, append-only
+ * transcript plan, and the central safety rule: no assistant message exists
+ * until the worker returns real output. No Tauri bridge or DOM is needed.
  */
 
 function chatState(overrides: Partial<ChatState> = {}): ChatState {
   return { ...createChatState(), ...overrides };
+}
+
+function chatResult(overrides: Partial<WorkerChatResult> = {}): WorkerChatResult {
+  return { output: 'A real reply.', remaining: 9, limit: 10, ...overrides };
+}
+
+function sendStart(state: ChatState, draft: string) {
+  const start = beginChatSend(state, draft);
+  if (start === null) {
+    throw new Error('expected the send to start');
+  }
+  return start;
+}
+
+function successState(
+  state: ChatState,
+  result: WorkerChatResult,
+): ChatState {
+  const next = applyChatSuccess(state, result);
+  if (next === null) {
+    throw new Error('expected a successful reply state');
+  }
+  return next;
 }
 
 function status(state: string): StatusView {
@@ -84,7 +118,7 @@ describe('chatErrorMessage', () => {
   });
 });
 
-describe('formatRemaining', () => {
+describe('allowance formatting', () => {
   it('reads as a full sentence with the daily allowance', () => {
     expect(formatRemaining(9, 10)).toBe('9 of 10 free chats left today');
     expect(formatRemaining(10, 10)).toBe('10 of 10 free chats left today');
@@ -95,23 +129,115 @@ describe('formatRemaining', () => {
     expect(formatRemaining(Number.NaN, 10)).toBe('0 of 10 free chats left today');
     expect(formatRemaining(3, Number.NaN)).toBe('3 of 10 free chats left today');
   });
+
+  it('formats the allowance chip from the same limit', () => {
+    expect(formatChatLimit(CHAT_DAILY_LIMIT)).toBe('10 free chats/day');
+    expect(formatChatLimit(12)).toBe('12 free chats/day');
+    expect(formatChatLimit(0)).toBe('10 free chats/day');
+  });
+});
+
+describe('beginChatSend', () => {
+  it('appends exactly one user message and no assistant message', () => {
+    const start = sendStart(
+      chatState({ messages: [assistant('Earlier answer')] }),
+      'Hello network',
+    );
+
+    expect(start.state.messages).toEqual([
+      assistant('Earlier answer'),
+      user('Hello network'),
+    ]);
+    expect(start.state.messages.filter((message) => message.role === 'user')).toHaveLength(1);
+    expect(start.state.messages.at(-1)).toEqual(user('Hello network'));
+    expect(start.state.sending).toBe(true);
+    expect(start.state.draft).toBe('Hello network');
+    expect(start.state.error).toBeNull();
+    expect(start.outgoing).toEqual(start.state.messages);
+    expect(start.outgoing.some((message) => message.content === 'Hello network' && message.role === 'assistant')).toBe(false);
+  });
+
+  it('starts only once and only with a non-empty draft', () => {
+    expect(beginChatSend(chatState(), '')).toBeNull();
+    expect(beginChatSend(chatState(), '   ')).toBeNull();
+    expect(
+      beginChatSend(chatState({ sending: true, draft: 'Hello' }), 'Hello'),
+    ).toBeNull();
+  });
+
+  it('caps only the outgoing payload at the core message limit and keeps the transcript', () => {
+    const history = Array.from({ length: 40 }, (_, index) =>
+      index % 2 === 0
+        ? user(`Question ${String(index)}`)
+        : assistant(`Answer ${String(index)}`),
+    );
+
+    const start = sendStart(chatState({ messages: history }), 'New question');
+
+    expect(start.outgoing).toHaveLength(CHAT_MAX_OUTGOING_MESSAGES);
+    expect(start.outgoing.at(-1)).toEqual(user('New question'));
+    expect(start.state.messages).toHaveLength(history.length + 1);
+  });
+});
+
+describe('applyChatSuccess', () => {
+  it('appends exactly one assistant message and updates the allowance', () => {
+    const start = sendStart(chatState(), 'Hello network');
+    const next = successState(
+      start.state,
+      chatResult({ output: '  Hello contributor.  ', remaining: 9, limit: 10 }),
+    );
+
+    expect(next.messages).toEqual([
+      user('Hello network'),
+      assistant('Hello contributor.'),
+    ]);
+    expect(next.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
+    expect(next.sending).toBe(false);
+    expect(next.draft).toBe('');
+    expect(next.error).toBeNull();
+    expect(next.remaining).toBe(9);
+    expect(next.limit).toBe(10);
+    expect(formatRemaining(next.remaining, next.limit)).toBe(
+      '9 of 10 free chats left today',
+    );
+    expect(buildChatView(next, true).limitText).toBe('10 free chats/day');
+  });
+
+  it('updates the chip from a changed result limit', () => {
+    const start = sendStart(chatState(), 'Hello');
+    const next = successState(
+      start.state,
+      chatResult({ remaining: 11, limit: 12 }),
+    );
+
+    expect(next.limit).toBe(12);
+    expect(buildChatView(next, true).limitText).toBe('12 free chats/day');
+  });
+
+  it('returns null for an empty or whitespace reply and adds no assistant', () => {
+    const start = sendStart(chatState(), 'Hello');
+
+    expect(applyChatSuccess(start.state, chatResult({ output: '   ' }))).toBeNull();
+    expect(start.state.messages.some((message) => message.role === 'assistant')).toBe(false);
+  });
 });
 
 describe('applyChatFailure', () => {
-  it('stops sending, keeps the transcript, and resets the count on a daily limit', () => {
-    const failed = applyChatFailure(
-      chatState({
-        messages: [user('One more question')],
-        draft: 'One more question',
-        sending: true,
-        remaining: 9,
-      }),
-      { code: 'WORKER_CHAT_LIMIT_REACHED', message: 'raw detail' },
+  it('removes the pending user bubble, keeps the draft, and resets the count on a daily limit', () => {
+    const start = sendStart(
+      chatState({ messages: [assistant('Earlier')], remaining: 9 }),
+      'One more question',
     );
+    const failed = applyChatFailure(start.state, {
+      code: 'WORKER_CHAT_LIMIT_REACHED',
+      message: 'raw detail',
+    });
 
     expect(failed.sending).toBe(false);
     expect(failed.draft).toBe('One more question');
-    expect(failed.messages).toEqual([user('One more question')]);
+    expect(failed.messages).toEqual([assistant('Earlier')]);
+    expect(failed.messages.at(-1)).toEqual(assistant('Earlier'));
     expect(failed.error).toBe(
       'Daily free chat limit reached. It resets at 00:00 UTC.',
     );
@@ -121,16 +247,91 @@ describe('applyChatFailure', () => {
     );
   });
 
-  it('keeps the last known allowance on other failures', () => {
-    const failed = applyChatFailure(
-      chatState({ messages: [user('Hello')], sending: true, remaining: 9 }),
-      { code: 'NO_CAPACITY' },
-    );
+  it('removes the pending bubble and keeps the last known allowance on other failures', () => {
+    const start = sendStart(chatState({ remaining: 9 }), 'Hello');
+    const failed = applyChatFailure(start.state, { code: 'NO_CAPACITY' });
 
+    expect(failed.sending).toBe(false);
+    expect(failed.draft).toBe('Hello');
+    expect(failed.messages).toEqual([]);
     expect(failed.remaining).toBe(9);
     expect(failed.error).toBe(
       'No worker is available to answer right now. Try again in a moment.',
     );
+  });
+
+  it('does not duplicate the user message when the draft is retried', () => {
+    const start = sendStart(chatState(), 'Hello');
+    const failed = applyChatFailure(start.state, { code: 'CHAT_FAILED' });
+
+    expect(failed.messages).toEqual([]);
+    expect(failed.draft).toBe('Hello');
+
+    const retry = sendStart(failed, failed.draft);
+    expect(retry.outgoing).toEqual([user('Hello')]);
+    expect(retry.state.messages).toEqual([user('Hello')]);
+    expect(retry.state.messages.filter((message) => message.role === 'user')).toHaveLength(1);
+  });
+});
+
+describe('send-to-success sequence', () => {
+  it('adds one user message, no assistant, then exactly one assistant on success', () => {
+    const start = sendStart(chatState(), 'Hello');
+    expect(start.state.messages).toEqual([user('Hello')]);
+    expect(start.state.messages.some((message) => message.role === 'assistant')).toBe(false);
+
+    const next = successState(start.state, chatResult());
+    expect(next.messages).toEqual([user('Hello'), assistant('A real reply.')]);
+    expect(next.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
+  });
+
+  it('never produces an assistant message from a failed or empty reply', () => {
+    const start = sendStart(chatState(), 'Hello');
+
+    expect(applyChatSuccess(start.state, chatResult({ output: '' }))).toBeNull();
+
+    const failed = applyChatFailure(start.state, { code: 'CHAT_FAILED' });
+    expect(failed.messages.some((message) => message.role === 'assistant')).toBe(false);
+  });
+});
+
+describe('planChatRender', () => {
+  it('appends only the new bubbles and never recreates the rendered prefix', () => {
+    const first = user('One');
+    const reply = assistant('Two');
+    const third = user('Three');
+
+    expect(planChatRender([], [first])).toEqual({
+      reset: false,
+      appended: [first],
+    });
+    expect(planChatRender([first], [first, reply])).toEqual({
+      reset: false,
+      appended: [reply],
+    });
+    expect(planChatRender([first, reply], [first, reply, third])).toEqual({
+      reset: false,
+      appended: [third],
+    });
+    expect(planChatRender([first, reply], [first, reply])).toEqual({
+      reset: false,
+      appended: [],
+    });
+  });
+
+  it('rebuilds only when the previous transcript is not a prefix', () => {
+    const first = user('One');
+    const reply = assistant('Two');
+
+    expect(planChatRender([], [])).toEqual({ reset: false, appended: [] });
+    expect(planChatRender([first, reply], [first])).toEqual({
+      reset: true,
+      appended: [first],
+    });
+    expect(planChatRender([first], [reply])).toEqual({
+      reset: true,
+      appended: [reply],
+    });
   });
 });
 
@@ -144,6 +345,7 @@ describe('buildChatView', () => {
     expect(view.statusText).toBe('');
     expect(view.error).toBeNull();
     expect(view.remainingText).toBe('10 of 10 free chats left today');
+    expect(view.limitText).toBe('10 free chats/day');
     expect(view.inputDisabled).toBe(false);
     expect(view.sendDisabled).toBe(true);
     expect(view.messages).toEqual([]);
@@ -232,36 +434,6 @@ describe('buildChatView', () => {
     );
     expect(view.messages.some((message) => message.role === 'assistant')).toBe(false);
   });
-
-  it('never has an assistant message before a real successful reply', () => {
-    const states = [
-      chatState(),
-      chatState({ messages: [user('Hello')], sending: true }),
-      chatState({
-        messages: [user('Hello')],
-        error: 'Daily free chat limit reached. It resets at 00:00 UTC.',
-      }),
-      chatState({
-        messages: [user('Hello')],
-        error: 'Chat is unavailable right now. Try again in a moment.',
-      }),
-    ];
-
-    for (const candidate of states) {
-      expect(
-        buildChatView(candidate, true).messages.some(
-          (message) => message.role === 'assistant',
-        ),
-      ).toBe(false);
-    }
-
-    expect(
-      buildChatView(
-        chatState({ messages: [user('Hello'), assistant('Hi.')] }),
-        true,
-      ).messages.some((message) => message.role === 'assistant'),
-    ).toBe(true);
-  });
 });
 
 describe('Chat tab markup', () => {
@@ -269,6 +441,29 @@ describe('Chat tab markup', () => {
   const panelStart = html.indexOf('id="panel-chat"');
   const panelEnd = html.indexOf('</section>', panelStart);
   const panel = html.slice(panelStart, panelEnd);
+
+  function elementMarkup(id: string): string {
+    const idIndex = html.indexOf(`id="${id}"`);
+    if (idIndex < 0) {
+      return '';
+    }
+    const start = html.lastIndexOf('<', idIndex);
+    const close = html.indexOf('>', idIndex);
+    return html.slice(start, close + 1);
+  }
+
+  function elementText(id: string): string {
+    const idIndex = html.indexOf(`id="${id}"`);
+    if (idIndex < 0) {
+      return '';
+    }
+    const open = html.indexOf('>', idIndex);
+    const close = html.indexOf('</', open);
+    return html
+      .slice(open + 1, close)
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
 
   it('places Chat after Status, with Setup first and Diagnostics last', () => {
     const tabIds = [
@@ -286,15 +481,39 @@ describe('Chat tab markup', () => {
     expect(indexes).toEqual([...indexes].sort((left, right) => left - right));
   });
 
-  it('declares a hidden, labelled tab panel with a polite transcript log', () => {
+  it('wires the Chat tab to the hidden panel with the expected tab attributes', () => {
+    const tab = html.match(/<button\s+id="tab-chat"[\s\S]*?>/)?.[0] ?? '';
+
+    expect(tab).toContain('role="tab"');
+    expect(tab).toContain('aria-controls="panel-chat"');
+    expect(tab).toContain('tabindex="-1"');
     expect(panel).toContain('role="tabpanel"');
     expect(panel).toContain('aria-labelledby="tab-chat"');
     expect(panel).toContain('hidden');
+  });
+
+  it('declares a polite transcript log and live allowance/stopped copy', () => {
     expect(panel).toContain('role="log"');
     expect(panel).toContain('aria-live="polite"');
     expect(panel).toContain('aria-label="Chat transcript"');
-    expect(panel).toContain('10 free chats/day');
     expect(panel).toContain('Uses no credits. Messages are not saved in the app.');
+
+    for (const id of ['chat-remaining', 'chat-stopped']) {
+      const markup = elementMarkup(id);
+      expect(markup).toContain('role="status"');
+      expect(markup).toContain('aria-live="polite"');
+    }
+  });
+
+  it('starts with the full allowance and the matching chip', () => {
+    expect(elementText('chat-remaining')).toBe(
+      formatRemaining(CHAT_DAILY_LIMIT, CHAT_DAILY_LIMIT),
+    );
+    expect(elementText('chat-remaining')).toBe('10 of 10 free chats left today');
+    expect(elementText('chat-limit-chip')).toBe(
+      formatChatLimit(CHAT_DAILY_LIMIT),
+    );
+    expect(elementText('chat-limit-chip')).toBe('10 free chats/day');
   });
 
   it('offers no spend, transfer, withdraw, buy, or token controls', () => {
@@ -303,7 +522,7 @@ describe('Chat tab markup', () => {
 
     expect(chatPanel).not.toContain('$KONX');
     expect(chatPanel).not.toMatch(
-      /\b(buy|sell|spend|transfer|withdraw|payout)\b/i,
+      /\b(buy|sell|spend|transfer|withdraw|payout|token)\b/i,
     );
   });
 });

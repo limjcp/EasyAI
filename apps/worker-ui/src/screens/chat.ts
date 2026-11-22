@@ -1,4 +1,4 @@
-import { api, type WorkerChatMessage } from '../api';
+import { api, type WorkerChatMessage, type WorkerChatResult } from '../api';
 import type { Controller, StatusSnapshot } from '../controller';
 import { element } from '../dom';
 
@@ -15,6 +15,15 @@ import { element } from '../dom';
  */
 
 export const CHAT_DAILY_LIMIT = 10;
+
+/**
+ * The core accepts at most 32 messages per chat call. Keep a small margin by
+ * sending only the most recent 30 transcript turns; the visible transcript
+ * remains complete in memory. With the 10-per-day allowance this cap is not
+ * reached in normal use, but it keeps an unlucky run of failures well inside
+ * the contract.
+ */
+export const CHAT_MAX_OUTGOING_MESSAGES = 30;
 
 export const CHAT_EMPTY_TEXT =
   'Ask the network a question. Replies use your worker session, not an API key.';
@@ -52,6 +61,8 @@ export interface ChatView {
   statusText: string;
   error: string | null;
   remainingText: string;
+  /** The daily allowance chip, e.g. `10 free chats/day`. */
+  limitText: string;
   inputDisabled: boolean;
   sendDisabled: boolean;
 }
@@ -75,15 +86,23 @@ export function chatWorkerRunning(
   return status !== null && !STOPPED_STATES.has(status.state);
 }
 
+function normalizedLimit(limit: number): number {
+  return Number.isFinite(limit) && limit > 0
+    ? Math.trunc(limit)
+    : CHAT_DAILY_LIMIT;
+}
+
 export function formatRemaining(remaining: number, limit: number): string {
-  const safeLimit =
-    Number.isFinite(limit) && limit > 0
-      ? Math.trunc(limit)
-      : CHAT_DAILY_LIMIT;
+  const safeLimit = normalizedLimit(limit);
   const safeRemaining = Number.isFinite(remaining)
     ? Math.min(safeLimit, Math.max(0, Math.trunc(remaining)))
     : 0;
   return `${String(safeRemaining)} of ${String(safeLimit)} free chats left today`;
+}
+
+/** The static allowance chip, refreshed from `result.limit` after success. */
+export function formatChatLimit(limit: number): string {
+  return `${String(normalizedLimit(limit))} free chats/day`;
 }
 
 /**
@@ -117,14 +136,80 @@ export function chatErrorCode(error: unknown): string | null {
   return typeof error === 'string' ? error : null;
 }
 
+/** The visible state plus the capped payload for one outgoing chat call. */
+export interface ChatSendStart {
+  outgoing: WorkerChatMessage[];
+  state: ChatState;
+}
+
 /**
- * Folds a failed request back into the transcript state. A 429 is the one
- * failure that also tells us the day's allowance: show zero rather than the
- * stale initial count. Every other failure keeps the last known count.
+ * Starts one send: appends exactly one user message to the visible transcript,
+ * keeps the draft until success, and caps only the request payload so an
+ * unlucky string of failures can never exceed the core's 32-message limit.
+ * The caller must have checked that the worker is running.
  */
-export function applyChatFailure(state: ChatState, error: unknown): ChatState {
+export function beginChatSend(
+  state: ChatState,
+  draft: string,
+): ChatSendStart | null {
+  if (state.sending || draft.trim().length === 0) {
+    return null;
+  }
+
+  const messages: WorkerChatMessage[] = [
+    ...state.messages,
+    { role: 'user', content: draft },
+  ];
+  return {
+    outgoing: messages.slice(-CHAT_MAX_OUTGOING_MESSAGES),
+    state: { ...state, messages, draft, sending: true, error: null },
+  };
+}
+
+/**
+ * Appends exactly one assistant message for trimmed non-empty output. Returns
+ * null for an empty reply so the caller can route it through the same failure
+ * path (no assistant bubble without real output, and the refunded attempt
+ * leaves no orphan user bubble behind).
+ */
+export function applyChatSuccess(
+  state: ChatState,
+  result: WorkerChatResult,
+): ChatState | null {
+  const output = result.output.trim();
+  if (output.length === 0) {
+    return null;
+  }
+
   return {
     ...state,
+    messages: [...state.messages, { role: 'assistant', content: output }],
+    draft: '',
+    sending: false,
+    remaining: result.remaining,
+    limit: result.limit,
+    error: null,
+  };
+}
+
+/**
+ * Folds a failed request back into the transcript state. The just-appended
+ * user message is removed while its draft is kept, so a manual retry sends one
+ * copy of the text instead of duplicating it in the visible transcript. A 429
+ * is the one failure that also tells us the day's allowance: show zero rather
+ * than the stale initial count. Every other failure keeps the last known count.
+ */
+export function applyChatFailure(state: ChatState, error: unknown): ChatState {
+  const pending = state.messages.at(-1);
+  const removePending =
+    state.sending &&
+    pending !== undefined &&
+    pending.role === 'user' &&
+    pending.content === state.draft;
+
+  return {
+    ...state,
+    messages: removePending ? state.messages.slice(0, -1) : state.messages,
     sending: false,
     error: chatErrorMessage(error),
     remaining:
@@ -150,9 +235,49 @@ export function buildChatView(
     statusText: state.sending ? CHAT_SENDING_TEXT : '',
     error: state.error,
     remainingText: formatRemaining(state.remaining, state.limit),
+    limitText: formatChatLimit(state.limit),
     inputDisabled,
     sendDisabled: !canSend,
   };
+}
+
+/** How to update the transcript DOM after one chat state change. */
+export interface ChatRenderPlan {
+  /** The previous nodes cannot be kept; rebuild from the current messages. */
+  reset: boolean;
+  /** New bubbles to append after the already-rendered prefix. */
+  appended: readonly WorkerChatMessage[];
+}
+
+function sameMessage(
+  left: WorkerChatMessage,
+  right: WorkerChatMessage,
+): boolean {
+  return left.role === right.role && left.content === right.content;
+}
+
+/**
+ * Keeps the transcript append-only during normal use: a send adds one user
+ * message and a success adds one assistant message, so existing nodes are
+ * never recreated (no replayed entry animations or whole-log live-region
+ * announcements). A failure removes its pending user bubble, which produces a
+ * reset/rebuild; a new conversation would too.
+ */
+export function planChatRender(
+  rendered: readonly WorkerChatMessage[],
+  messages: readonly WorkerChatMessage[],
+): ChatRenderPlan {
+  const isExtension =
+    messages.length >= rendered.length &&
+    rendered.every((message, index) => sameMessage(message, messages[index]));
+
+  if (isExtension) {
+    return {
+      reset: false,
+      appended: messages.slice(rendered.length),
+    };
+  }
+  return { reset: true, appended: messages };
 }
 
 function bubbleFor(message: WorkerChatMessage): HTMLElement {
@@ -172,7 +297,9 @@ function bubbleFor(message: WorkerChatMessage): HTMLElement {
 }
 
 export function mountChat(controller: Controller): void {
+  const panel = element<HTMLElement>(document, '#panel-chat');
   const remainingLine = element<HTMLElement>(document, '#chat-remaining');
+  const limitChip = element<HTMLElement>(document, '#chat-limit-chip');
   const log = element<HTMLElement>(document, '#chat-log');
   const emptyNode = element<HTMLElement>(document, '#chat-empty');
   const statusLine = element<HTMLElement>(document, '#chat-status');
@@ -183,30 +310,42 @@ export function mountChat(controller: Controller): void {
 
   let state = createChatState();
   let workerRunning = false;
-  let renderedMessages: readonly WorkerChatMessage[] | null = null;
+  let renderedMessages: readonly WorkerChatMessage[] = [];
 
   emptyNode.textContent = CHAT_EMPTY_TEXT;
   stoppedLine.textContent = CHAT_STOPPED_TEXT;
 
-  const renderTranscript = (view: ChatView): void => {
-    const bubbles = view.messages.map(bubbleFor);
-    emptyNode.hidden = bubbles.length > 0;
-    log.replaceChildren(emptyNode, ...bubbles);
+  const scrollToLatest = (): void => {
     log.scrollTop = log.scrollHeight;
+  };
+
+  const renderTranscript = (view: ChatView): void => {
+    const plan = planChatRender(renderedMessages, view.messages);
+    if (plan.reset) {
+      emptyNode.hidden = view.messages.length > 0;
+      log.replaceChildren(emptyNode, ...plan.appended.map(bubbleFor));
+    } else if (plan.appended.length > 0) {
+      emptyNode.hidden = true;
+      log.append(...plan.appended.map(bubbleFor));
+    }
+    renderedMessages = view.messages;
+    scrollToLatest();
   };
 
   const render = (): void => {
     const view = buildChatView(state, workerRunning);
 
-    // Status polls run every 2 s; only touch the transcript when a message was
-    // actually added so scroll position and live-region announcements hold.
+    // Status polls run every 2 s; only touch the transcript when messages
+    // changed, and then only append the new bubbles.
     if (state.messages !== renderedMessages) {
       renderTranscript(view);
-      renderedMessages = state.messages;
     }
 
     if (remainingLine.textContent !== view.remainingText) {
       remainingLine.textContent = view.remainingText;
+    }
+    if (limitChip.textContent !== view.limitText) {
+      limitChip.textContent = view.limitText;
     }
 
     const statusText = view.error ?? view.statusText;
@@ -236,27 +375,25 @@ export function mountChat(controller: Controller): void {
   };
 
   const submit = async (): Promise<void> => {
-    if (state.sending || !workerRunning || state.draft.trim().length === 0) {
+    if (state.sending || !workerRunning) {
       return;
     }
 
-    const outgoing: WorkerChatMessage[] = [
-      ...state.messages,
-      { role: 'user', content: state.draft },
-    ];
-    state = { ...state, messages: outgoing, sending: true, error: null };
+    const start = beginChatSend(state, state.draft);
+    if (start === null) {
+      return;
+    }
+    state = start.state;
     render();
 
     try {
-      const result = await api.workerChat(
-        outgoing.map(({ role, content }) => ({ role, content })),
-      );
-      const output = result.output.trim();
+      const result = await api.workerChat(start.outgoing);
+      const next = applyChatSuccess(state, result);
 
       // The sidecar refuses empty replies upstream; keep the same honesty if
       // one ever slips through: no assistant bubble without real output.
-      if (output.length === 0) {
-        state = { ...state, sending: false, error: CHAT_UNAVAILABLE_TEXT };
+      if (next === null) {
+        state = applyChatFailure(state, { code: 'CHAT_FAILED' });
         render();
         if (!input.disabled) {
           input.focus();
@@ -264,21 +401,16 @@ export function mountChat(controller: Controller): void {
         return;
       }
 
-      state = {
-        ...state,
-        messages: [...outgoing, { role: 'assistant', content: output }],
-        draft: '',
-        sending: false,
-        remaining: result.remaining,
-        limit: result.limit,
-        error: null,
-      };
+      state = next;
       input.value = '';
       render();
-      input.focus();
+      if (!input.disabled) {
+        input.focus();
+      }
     } catch (error) {
-      // Keep the draft and the transcript so the user can try again by hand.
-      // No automatic retry: the request may have consumed a real allowance.
+      // Keep the draft but remove the pending user bubble so a manual retry
+      // cannot duplicate the message. No automatic retry: the request may have
+      // consumed a real allowance.
       state = applyChatFailure(state, error);
       render();
       if (!input.disabled) {
@@ -304,6 +436,16 @@ export function mountChat(controller: Controller): void {
     event.preventDefault();
     void submit();
   });
+
+  // A reply can arrive while another tab is showing. The hidden log has no
+  // useful scrollHeight, so wait until the Chat panel becomes visible and then
+  // pin the transcript to the newest bubble.
+  const visibility = new MutationObserver(() => {
+    if (!panel.hidden) {
+      window.requestAnimationFrame(scrollToLatest);
+    }
+  });
+  visibility.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
 
   controller.subscribe((snapshot) => {
     workerRunning = chatWorkerRunning(snapshot);

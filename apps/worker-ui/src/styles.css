@@ -239,6 +239,7 @@ h3 {
   background: none;
   color: var(--muted);
   padding: 10px 14px;
+  min-height: 44px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
