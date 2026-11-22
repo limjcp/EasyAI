@@ -6,10 +6,11 @@ test('home renders and header is usable', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Check your PC' }).first()).toBeVisible();
 });
 
-test('theme choice persists', async ({ page }) => {
+test('dark-first theme choice persists', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /switch to dark theme/i }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('button', { name: /switch to light theme/i }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 });

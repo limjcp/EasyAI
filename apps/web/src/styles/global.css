@@ -24,7 +24,11 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  background: var(--canvas);
+  background-color: var(--canvas);
+  background-image:
+    radial-gradient(ellipse 68% 34% at 94% -4%, var(--glow-violet), transparent 64%),
+    radial-gradient(ellipse 48% 28% at -8% 4%, var(--glow-cyan), transparent 68%);
+  background-repeat: no-repeat;
   color: var(--ink);
   font-family: var(--font-body);
   font-size: var(--text-body);

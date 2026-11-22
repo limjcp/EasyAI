@@ -1,6 +1,6 @@
 ---
-import '@fontsource-variable/archivo';
-import '@fontsource-variable/public-sans';
+import '@fontsource-variable/space-grotesk';
+import '@fontsource-variable/inter';
 import '@fontsource/ibm-plex-mono/latin-400.css';
 import '@fontsource/ibm-plex-mono/latin-500.css';
 import '../styles/tokens.css';
@@ -23,39 +23,45 @@ const pageTitle = `${title} · KONX`;
 ---
 
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
+    <meta name="color-scheme" content="dark light" />
     <link rel="canonical" href={canonical.href} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="theme-color" content="#F7F7F5" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#17171A" media="(prefers-color-scheme: dark)" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#05080C" data-theme-color />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="KONX" />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical.href} />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content={new URL('/og-konx.png', site).href} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="KONX.ai — contributed inference network" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={new URL('/og-konx.png', site).href} />
     {noindex && <meta name="robots" content="noindex, nofollow" />}
     <script is:inline>
       (() => {
         try {
           const stored =
             localStorage.getItem('easyai-theme') ?? localStorage.getItem('theme');
-          const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          const theme =
-            stored === 'light' || stored === 'dark'
-              ? stored
-              : prefersDark
-                ? 'dark'
-                : 'light';
+          const theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
           document.documentElement.dataset.theme = theme;
           document.documentElement.style.colorScheme = theme;
+          const themeColor = document.querySelector('meta[data-theme-color]');
+          if (themeColor) {
+            themeColor.setAttribute('content', theme === 'dark' ? '#05080C' : '#F4F8FA');
+          }
         } catch {
-          /* Storage can be unavailable; the default light theme stands. */
+          /* Storage can be unavailable; the mark-up already selects the dark theme. */
         }
       })();
     </script>

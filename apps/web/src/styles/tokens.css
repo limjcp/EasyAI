@@ -1,34 +1,49 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
 
-  /* Color — spec §11.2 */
-  --canvas: #F7F7F5;
-  --surface: #FFFFFF;
-  --surface-sunken: #F0F0EB;
-  --ink: #1C1C1A;
-  --muted: #5F5F5A;
-  --faint: #8A8A82;
-  --line: #DDDCD6;
-  --line-strong: #C7C6BE;
-  --accent: #1F6F4A;
-  --accent-hover: #185A3B;
-  --accent-soft: #E6F0E9;
-  --accent-ink: #FFFFFF;
-  --warn-bg: #FFF4D6;
-  --warn-ink: #6B4B00;
-  --warn-line: #E3CD94;
-  --danger: #A12A1F;
-  --danger-bg: #FDECEA;
-  --focus: #2B7DE9;
-  --grid: rgba(28, 28, 26, 0.055);
-  --shadow: 0 12px 32px rgba(20, 20, 18, 0.1);
+  /* Brand — KONX identity sheet */
+  --brand-void: #05080c;
+  --brand-cyan: #00f0ff;
+  --brand-violet: #7b5cff;
+  --brand-white: #ffffff;
+  --brand-lime: #c6ff4d;
+  --brand-gradient: linear-gradient(100deg, #00f0ff 0%, #7b5cff 100%);
+  --brand-gradient-text: linear-gradient(100deg, #00f0ff 8%, #b49bff 92%);
 
-  /* Type — spec §11.1 */
-  --font-display: 'Archivo Variable', 'Segoe UI', system-ui, sans-serif;
-  --font-body: 'Public Sans Variable', 'Segoe UI', system-ui, sans-serif;
+  /* Color — dark-first brand expression */
+  --canvas: #05080c;
+  --surface: #0b1118;
+  --surface-sunken: #090e14;
+  --ink: #f2f8fb;
+  --muted: #a2b2bf;
+  --faint: #70818f;
+  --line: #182532;
+  --line-strong: #2a3b4b;
+  --accent: #00f0ff;
+  --accent-hover: #7df8ff;
+  --accent-soft: #08252c;
+  --accent-ink: #041318;
+  --brand-mark: #f2f8fb;
+  --brand-node-a: #00f0ff;
+  --brand-node-b: #a18bff;
+  --positive: #c6ff4d;
+  --warn-bg: #3a2f12;
+  --warn-ink: #f4d792;
+  --warn-line: #5c4a1e;
+  --danger: #ff9c90;
+  --danger-bg: #3a1d1a;
+  --focus: #a08eff;
+  --grid: rgba(0, 240, 255, 0.055);
+  --glow-cyan: rgba(0, 240, 255, 0.12);
+  --glow-violet: rgba(123, 92, 255, 0.16);
+  --shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+
+  /* Type */
+  --font-display: 'Space Grotesk Variable', 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Inter Variable', 'Inter', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace;
 
-  --text-display: clamp(2.25rem, 6.5vw, 4.5rem);
+  --text-display: clamp(2.4rem, 6.5vw, 4.75rem);
   --leading-display: 1.02;
   --text-h2: clamp(1.75rem, 3.2vw, 3rem);
   --leading-h2: 1.08;
@@ -97,29 +112,37 @@
 
 [data-theme='dark'] {
   color-scheme: dark;
-
-  --canvas: #17171A;
-  --surface: #202024;
-  --surface-sunken: #1B1B1F;
-  --ink: #F2F2EE;
-  --muted: #A6A6A0;
-  --faint: #75757D;
-  --line: #33333A;
-  --line-strong: #4A4A53;
-  --accent: #56B98A;
-  --accent-hover: #6FCCA0;
-  --accent-soft: #173023;
-  --accent-ink: #0D1A13;
-  --warn-bg: #3A2F12;
-  --warn-ink: #F4D792;
-  --warn-line: #5C4A1E;
-  --danger: #FF9C90;
-  --danger-bg: #3A1D1A;
-  --focus: #7DB4FF;
-  --grid: rgba(242, 242, 238, 0.06);
-  --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
 }
 
 [data-theme='light'] {
   color-scheme: light;
+
+  --canvas: #f4f8fa;
+  --surface: #ffffff;
+  --surface-sunken: #eaf1f5;
+  --ink: #08121b;
+  --muted: #4e5e6d;
+  --faint: #778492;
+  --line: #d7e2ea;
+  --line-strong: #b7c7d4;
+  --accent: #007684;
+  --accent-hover: #005d68;
+  --accent-soft: #e2f5f8;
+  --accent-ink: #ffffff;
+  --brand-mark: #08121b;
+  --brand-node-a: #007684;
+  --brand-node-b: #5b3bd8;
+  --brand-gradient: linear-gradient(100deg, #007684 0%, #5b3bd8 100%);
+  --brand-gradient-text: linear-gradient(100deg, #007684 8%, #5b3bd8 92%);
+  --positive: #4b6e00;
+  --warn-bg: #fff4d6;
+  --warn-ink: #6b4b00;
+  --warn-line: #e3cd94;
+  --danger: #a12a1f;
+  --danger-bg: #fdecea;
+  --focus: #5b3bd8;
+  --grid: rgba(8, 18, 27, 0.055);
+  --glow-cyan: rgba(0, 118, 132, 0.1);
+  --glow-violet: rgba(91, 59, 216, 0.09);
+  --shadow: 0 18px 40px rgba(4, 15, 24, 0.12);
 }

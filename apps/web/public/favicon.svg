@@ -1,8 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="KONX">
-  <rect width="32" height="32" rx="6" fill="#F7F7F5"/>
-  <path d="M8 7v18" stroke="#1C1C1A" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M10 11h9" stroke="#1F6F4A" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M10 16h14" stroke="#1C1C1A" stroke-width="2.5" stroke-linecap="round"/>
-  <path d="M10 21h11" stroke="#1F6F4A" stroke-width="2.5" stroke-linecap="round"/>
-  <circle cx="21" cy="16" r="2.5" fill="#1F6F4A"/>
+  <defs>
+    <linearGradient id="konx-edge" x1="6" y1="4" x2="26" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#00F0FF"/>
+      <stop offset="1" stop-color="#7B5CFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="#05080C"/>
+  <path d="M16 4.1 26.2 10v12L16 27.9 5.8 22V10Z" fill="#071018" stroke="url(#konx-edge)" stroke-width="1.15" stroke-linejoin="round"/>
+  <path d="M11 9.3v13.4" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+  <path d="m11.8 16 8.9-6.7M11.8 16l8.9 6.7" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="26.2" cy="10" r="1.45" fill="#00F0FF"/>
+  <circle cx="26.2" cy="22" r="1.45" fill="#7B5CFF"/>
 </svg>

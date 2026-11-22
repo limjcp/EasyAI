@@ -1,0 +1,20 @@
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="konx-edge" x1="190" y1="140" x2="834" y2="884" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#00F0FF"/>
+      <stop offset="1" stop-color="#7B5CFF"/>
+    </linearGradient>
+    <radialGradient id="konx-glow" cx="0" cy="0" r="1" gradientTransform="translate(748 208) rotate(128) scale(620 470)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7B5CFF" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#7B5CFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="#05080C"/>
+  <rect width="1024" height="1024" rx="224" fill="url(#konx-glow)"/>
+  <path d="M512 140 834 326v372L512 884 190 698V326Z" fill="#071018" stroke="url(#konx-edge)" stroke-width="34" stroke-linejoin="round"/>
+  <path d="M358 296v432" stroke="#FFFFFF" stroke-width="106" stroke-linecap="round"/>
+  <path d="m388 512 236-178M388 512l236 178" stroke="#FFFFFF" stroke-width="106" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="834" cy="326" r="42" fill="#00F0FF"/>
+  <circle cx="834" cy="698" r="42" fill="#7B5CFF"/>
+</svg>

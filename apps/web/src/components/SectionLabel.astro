@@ -35,11 +35,12 @@ const { label, id, tone = 'default', class: className } = Astro.props;
   }
 
   .section-label--inverse {
-    color: #b9b9b1;
+    color: #a9b8c4;
   }
 
   .section-label--inverse .section-label__rule {
-    background: #55555e;
+    background: var(--brand-cyan);
+    opacity: 0.55;
   }
 
   @media (max-width: 767px) {

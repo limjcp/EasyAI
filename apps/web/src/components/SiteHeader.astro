@@ -73,6 +73,18 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
     backdrop-filter: blur(10px);
   }
 
+  .site-header::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: -1px;
+    left: 0;
+    height: 1px;
+    background: var(--brand-gradient);
+    opacity: 0.22;
+    pointer-events: none;
+  }
+
   .site-header__inner {
     display: flex;
     align-items: center;
@@ -114,7 +126,7 @@ const isActive = (href: string) => pathname === href || pathname.startsWith(`${h
     bottom: 0;
     left: 0;
     height: 2px;
-    background: var(--accent);
+    background: var(--brand-gradient);
   }
 
   .site-header__actions {

@@ -1,3 +1,5 @@
+import '@fontsource-variable/space-grotesk';
+import '@fontsource-variable/inter';
 import './styles.css';
 import { api, errorMessage } from './api';
 import {

@@ -8,30 +8,36 @@ export interface Props {
 const { href = '/', showWordmark = true, class: className } = Astro.props;
 ---
 
-<a class:list={['brand', className]} href={href} aria-label="KONX home">
+<a class:list={['brand', className]} href={href} aria-label="KONX.ai home">
   <svg
     class="brand__mark"
-    width="24"
-    height="24"
-    viewBox="0 0 24 24"
+    width="28"
+    height="28"
+    viewBox="0 0 32 32"
     fill="none"
     aria-hidden="true"
     focusable="false"
   >
-    <path d="M4 3v18" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"></path>
-    <path d="M6 7h10" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path>
-    <path d="M6 12h16" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"></path>
-    <path d="M6 17h12" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path>
-    <circle cx="18" cy="12" r="2" fill="var(--accent)"></circle>
+    <path class="brand__stem" d="M8.2 5.2v21.6"></path>
+    <path class="brand__arm" d="M11.3 16 24.2 4.6"></path>
+    <path class="brand__arm" d="M11.3 16 24.4 27.4"></path>
+    <path class="brand__mesh" d="M25.8 4.3 11.5 16l10.7 11.5"></path>
+    <circle class="brand__node brand__node--cyan" cx="26" cy="4.3" r="1.8"></circle>
+    <circle class="brand__node brand__node--violet" cx="26.2" cy="27.5" r="1.8"></circle>
+    <circle class="brand__node brand__node--join" cx="11.5" cy="16" r="1.3"></circle>
   </svg>
-  {showWordmark && <span class="brand__word">KONX</span>}
+  {
+    showWordmark && (
+      <span class="brand__word">KON<span class="brand__x">X</span><span class="brand__ai">.ai</span></span>
+    )
+  }
 </a>
 
 <style>
   .brand {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     min-height: 44px;
     color: var(--ink);
     text-decoration: none;
@@ -46,10 +52,63 @@ const { href = '/', showWordmark = true, class: className } = Astro.props;
     flex: none;
   }
 
+  .brand__stem,
+  .brand__arm {
+    stroke: var(--brand-mark);
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .brand__mesh {
+    stroke: var(--brand-node-a);
+    stroke-width: 1.1;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.9;
+  }
+
+  .brand__node--cyan {
+    fill: var(--brand-node-a);
+  }
+
+  .brand__node--violet {
+    fill: var(--brand-node-b);
+  }
+
+  .brand__node--join {
+    fill: var(--brand-node-b);
+  }
+
   .brand__word {
     font-family: var(--font-display);
-    font-size: 1.125rem;
+    font-size: 1.1875rem;
     font-weight: 700;
-    letter-spacing: -0.03em;
+    line-height: 1;
+    letter-spacing: -0.045em;
+  }
+
+  .brand__x {
+    background: var(--brand-gradient-text);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .brand__ai {
+    display: inline-block;
+    margin-left: 0.03em;
+    color: var(--accent);
+    font-size: 0.68em;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+
+  @media (forced-colors: active) {
+    .brand__x {
+      background: none;
+      color: CanvasText;
+      -webkit-text-fill-color: CanvasText;
+    }
   }
 </style>

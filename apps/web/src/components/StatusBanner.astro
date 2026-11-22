@@ -89,15 +89,15 @@ const { class: className } = Astro.props;
   }
 
   .status-banner[data-status='operational'] {
-    border-left-color: var(--accent);
+    border-left-color: var(--positive);
   }
 
   .status-banner[data-status='operational'] .status-banner__dot {
-    background: var(--accent);
+    background: var(--positive);
   }
 
   .status-banner[data-status='operational'] .status-banner__label {
-    color: var(--accent);
+    color: var(--ink);
   }
 
   .status-banner[data-status='degraded'] {

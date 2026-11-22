@@ -129,7 +129,7 @@ const { class: className } = Astro.props;
   }
 
   .network-panel[data-status='operational'] .network-panel__status-dot {
-    background: var(--accent);
+    background: var(--positive);
   }
 
   .network-panel[data-status='degraded'] .network-panel__status-dot {
@@ -137,7 +137,7 @@ const { class: className } = Astro.props;
   }
 
   .network-panel[data-status='operational'] .network-panel__status {
-    color: var(--accent);
+    color: var(--positive);
   }
 
   .network-panel[data-status='degraded'] .network-panel__status {
@@ -184,7 +184,7 @@ const { class: className } = Astro.props;
   }
 
   .network-panel__node[data-state='operational'] .network-panel__dot {
-    background: var(--accent);
+    background: var(--positive);
   }
 
   .network-panel__node[data-state='degraded'] .network-panel__dot {

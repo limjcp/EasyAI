@@ -3,7 +3,10 @@ type Theme = 'light' | 'dark';
 const STORAGE_KEY = 'easyai-theme';
 const LEGACY_STORAGE_KEY = 'theme';
 const root = document.documentElement;
-const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+const THEME_COLORS: Record<Theme, string> = {
+  dark: '#05080C',
+  light: '#F4F8FA',
+};
 
 function readStoredTheme(): Theme | null {
   try {
@@ -34,6 +37,9 @@ function syncToggles(): void {
 function applyTheme(theme: Theme, persist: boolean): void {
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
+  document
+    .querySelector('meta[data-theme-color]')
+    ?.setAttribute('content', THEME_COLORS[theme]);
 
   if (persist) {
     try {
@@ -54,17 +60,12 @@ function toggleTheme(): void {
 }
 
 function setup(): void {
-  applyTheme(readStoredTheme() ?? (darkQuery.matches ? 'dark' : 'light'), false);
+  // Dark is the brand default; only an explicit saved choice changes it.
+  applyTheme(readStoredTheme() ?? 'dark', false);
 
   for (const toggle of document.querySelectorAll<HTMLElement>('[data-theme-toggle]')) {
     toggle.addEventListener('click', toggleTheme);
   }
-
-  darkQuery.addEventListener('change', (event) => {
-    if (readStoredTheme() === null) {
-      applyTheme(event.matches ? 'dark' : 'light', false);
-    }
-  });
 }
 
 if (document.readyState === 'loading') {

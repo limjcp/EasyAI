@@ -16,14 +16,14 @@ test('mobile menu traps focus and restores it with Escape', async ({ page }) => 
   const trigger = page.getByRole('button', { name: 'Open menu', exact: true });
   const dialog = page.getByRole('dialog');
   const close = dialog.getByRole('button', { name: 'Close menu', exact: true });
-  const lastLink = dialog.getByRole('link', { name: /download the worker/i });
+  const brand = dialog.getByRole('link', { name: 'KONX.ai home' });
 
   await trigger.click();
   await expect(dialog).toBeVisible();
   await expect(close).toBeFocused();
 
   await page.keyboard.press('Shift+Tab');
-  await expect(lastLink).toBeFocused();
+  await expect(brand).toBeFocused();
 
   await page.keyboard.press('Tab');
   await expect(close).toBeFocused();

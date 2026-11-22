@@ -79,9 +79,22 @@ const columns: FooterColumn[] = [
 
 <style>
   .site-footer {
+    position: relative;
     margin-top: auto;
     border-top: var(--border-width) solid var(--line);
     background: var(--canvas);
+  }
+
+  .site-footer::before {
+    content: '';
+    position: absolute;
+    top: -1px;
+    right: 0;
+    left: 0;
+    height: 1px;
+    background: var(--brand-gradient);
+    opacity: 0.18;
+    pointer-events: none;
   }
 
   .site-footer__grid {

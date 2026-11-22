@@ -413,6 +413,17 @@ const structuredDataJson = JSON.stringify({
     pointer-events: none;
   }
 
+  .hero::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 38% 56% at 88% 16%, var(--glow-violet), transparent 70%),
+      radial-gradient(ellipse 34% 46% at 8% 88%, var(--glow-cyan), transparent 72%);
+    pointer-events: none;
+  }
+
   .hero__grid {
     display: grid;
     gap: var(--space-9);
@@ -747,9 +758,25 @@ const structuredDataJson = JSON.stringify({
 
   /* API band */
   .api-band {
+    position: relative;
+    overflow: hidden;
     padding-block: var(--section-space);
-    background: #141416;
-    color: #f2f2ee;
+    background: var(--brand-void);
+    color: #f2f8fb;
+  }
+
+  .api-band::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 52% 82% at 88% 12%, rgba(123, 92, 255, 0.16), transparent 68%),
+      radial-gradient(ellipse 38% 60% at 6% 90%, rgba(0, 240, 255, 0.1), transparent 72%);
+    pointer-events: none;
+  }
+
+  .api-band > .container {
+    position: relative;
   }
 
   .api-band__grid {
@@ -766,9 +793,9 @@ const structuredDataJson = JSON.stringify({
 
   .api-band__endpoint {
     padding: 6px 10px;
-    border: 1px solid #33333a;
+    border: 1px solid #1d2c3a;
     border-radius: var(--radius-chip);
-    color: #7fd6a8;
+    color: var(--brand-cyan);
     font-family: var(--font-mono);
     font-size: 12px;
     font-weight: 500;
@@ -778,19 +805,19 @@ const structuredDataJson = JSON.stringify({
 
   .api-band h2 {
     max-width: 18ch;
-    color: #f2f2ee;
+    color: #f2f8fb;
   }
 
   .api-band__lede {
     max-width: 44ch;
-    color: #b9b9b1;
+    color: #a9b8c4;
   }
 
   .api-band__lede code {
     padding: 0.1em 0.3em;
     border-radius: var(--radius-tag);
-    background: #26262b;
-    color: #f2f2ee;
+    background: #13202b;
+    color: #f2f8fb;
     font-family: var(--font-mono);
     font-size: var(--text-code);
   }
