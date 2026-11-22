@@ -87,6 +87,16 @@
           Status
         </button>
         <button
+          id="tab-chat"
+          type="button"
+          role="tab"
+          aria-controls="panel-chat"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Chat
+        </button>
+        <button
           id="tab-credits"
           type="button"
           role="tab"
@@ -394,6 +404,70 @@
           <button id="status-stop" type="button">Stop</button>
           <button id="status-revoke" type="button">Revoke</button>
         </div>
+      </section>
+
+      <section
+        id="panel-chat"
+        class="panel chat-panel"
+        role="tabpanel"
+        aria-labelledby="tab-chat"
+        hidden
+      >
+        <div class="chat-header">
+          <h2>Chat</h2>
+          <span class="chip chat-chip">10 free chats/day</span>
+        </div>
+        <p class="hint">Uses no credits. Messages are not saved in the app.</p>
+        <p id="chat-remaining" class="chat-remaining">
+          10 of 10 free chats left today
+        </p>
+
+        <div
+          id="chat-log"
+          class="chat-log"
+          role="log"
+          aria-label="Chat transcript"
+          aria-live="polite"
+          aria-relevant="additions"
+        >
+          <p id="chat-empty" class="chat-empty">
+            Ask the network a question. Replies use your worker session, not an
+            API key.
+          </p>
+        </div>
+
+        <p
+          id="chat-status"
+          class="chat-status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        ></p>
+        <p id="chat-stopped" class="chat-stopped" hidden>
+          Start the worker to use free chat.
+        </p>
+
+        <form id="chat-form" class="chat-composer" novalidate>
+          <label class="chat-label" for="chat-input">Message</label>
+          <div class="chat-composer-row">
+            <textarea
+              id="chat-input"
+              class="chat-input"
+              name="message"
+              rows="2"
+              maxlength="8000"
+              placeholder="Ask the network a question"
+              aria-describedby="chat-composer-hint"
+              disabled
+            ></textarea>
+            <button id="chat-send" type="submit" class="primary" disabled>
+              Send
+            </button>
+          </div>
+          <p id="chat-composer-hint" class="chat-composer-hint">
+            Enter to send. Shift+Enter adds a new line.
+          </p>
+        </form>
       </section>
 
       <section

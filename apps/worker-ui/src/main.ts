@@ -15,6 +15,7 @@ import {
   normalizePolicy,
   type Policy,
 } from './policy';
+import { mountChat } from './screens/chat';
 import { mountCredits } from './screens/credits';
 import { mountDiagnostics } from './screens/diagnostics';
 import { mountEnroll } from './screens/enroll';
@@ -166,6 +167,7 @@ async function start(): Promise<void> {
     mountEnroll(controller);
     mountLimits(controller);
     mountStatus(controller);
+    mountChat(controller);
     mountCredits(controller);
     mountDiagnostics(controller);
 
