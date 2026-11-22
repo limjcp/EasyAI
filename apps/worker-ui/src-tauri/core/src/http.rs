@@ -231,9 +231,28 @@ pub fn post_chat(
     let mut raw = Vec::new();
     let mut buffer = [0u8; 4096];
     loop {
-        let read = stream.read(&mut buffer).map_err(|error| {
-            ChatError::failed(format!("the chat reply could not be read: {error}"))
-        })?;
+        let read = match stream.read(&mut buffer) {
+            Ok(read) => read,
+            // The sidecar writes the response and closes the loopback
+            // connection. Some platforms surface that close as a reset
+            // after the response has already arrived, so parse what we
+            // have instead of discarding a complete reply.
+            Err(error)
+                if !raw.is_empty()
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                    ) =>
+            {
+                break;
+            }
+            Err(error) => {
+                return Err(ChatError::failed(format!(
+                    "the chat reply could not be read: {error}"
+                )));
+            }
+        };
         if read == 0 {
             break;
         }
