@@ -16,6 +16,7 @@
 
 pub mod backoff;
 pub mod bootstrap;
+pub mod chat;
 pub mod http;
 pub mod paths;
 pub mod platform;
@@ -31,6 +32,10 @@ pub use paths::{
     write_policy, DataDirResolution, DATA_DIR_NAME, LEGACY_DATA_DIR_NAME, LOG_TAIL_MAX_BYTES,
 };
 pub use bootstrap::{SetupManager, SetupStatus};
+pub use chat::{
+    validate_messages, ChatError, WorkerChatMessage, WorkerChatResult, CHAT_MAX_CONTENT_CHARS,
+    CHAT_MAX_MESSAGES, CHAT_TIMEOUT_MS,
+};
 pub use policy::{
     gate, ActiveHours, ActiveHoursWindow, GateDecision, LocalMoment, Policy, PolicyError,
 };

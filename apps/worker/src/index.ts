@@ -1203,11 +1203,19 @@ export async function main(): Promise<void> {
   // The desktop core (Task 4) generates a per-launch token and reads the port
   // from this exact stdout line. Without a token no endpoint is opened, so a
   // bare CLI run keeps its previous behaviour.
+  //
+  // `WorkerClient` is also the sidecar's chat proxy (worker-chat design,
+  // Task 2): `hasSession` answers 503 `NO_SESSION` locally until the session
+  // exists, then `chat()` posts the authenticated completion. The client is
+  // the same object the loop uses, so the handler tracks the live session.
   const statusToken = process.env.SIDECAR_STATUS_TOKEN?.trim();
   const status =
     statusToken === undefined || statusToken.length === 0
       ? undefined
-      : await startStatusServer(statusToken, { revoke: client });
+      : await startStatusServer(statusToken, {
+          revoke: client,
+          chat: client,
+        });
   if (status !== undefined) {
     process.stdout.write(`EASYAI_STATUS_PORT=${status.port}\n`);
   }

@@ -10,9 +10,9 @@
 //! policy/data-dir helpers the screens need.
 
 use easyai_worker_core::{
-    ensure_layout, read_log_tail, read_policy, resolve_data_dir, write_policy, ControlStatus,
-    DataDirResolution, Policy, PolicyError, RevokeError, SetupManager, SetupStatus, SpawnError,
-    StatusView, Supervisor, SupervisorOptions,
+    ensure_layout, read_log_tail, read_policy, resolve_data_dir, write_policy, ChatError,
+    ControlStatus, DataDirResolution, Policy, PolicyError, RevokeError, SetupManager, SetupStatus,
+    SpawnError, StatusView, Supervisor, SupervisorOptions, WorkerChatMessage, WorkerChatResult,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -85,6 +85,12 @@ impl From<PolicyError> for CoreError {
 
 impl From<RevokeError> for CoreError {
     fn from(error: RevokeError) -> Self {
+        Self::new(error.code(), error.to_string())
+    }
+}
+
+impl From<ChatError> for CoreError {
+    fn from(error: ChatError) -> Self {
         Self::new(error.code(), error.to_string())
     }
 }
@@ -210,6 +216,28 @@ fn resumeSidecar(state: State<'_, AppState>, handle: Option<String>) -> Result<(
         supervisor.resume()?;
     }
     Ok(())
+}
+
+/// `workerChat(messages)` → one free worker-chat completion (worker-chat
+/// design, Task 2). Uses the active supervisor (last launched when `handle`
+/// is absent) exactly like `sidecarStatus`; with no supervisor there is no
+/// session to chat with. The sidecar port and launch token never cross this
+/// boundary, and the webview receives only the reply and allowance.
+///
+/// A completion may take up to 180 s, so the blocking loopback call runs on a
+/// worker thread rather than the Tauri event loop.
+#[allow(non_snake_case)]
+#[tauri::command]
+async fn workerChat(
+    state: State<'_, AppState>,
+    messages: Vec<WorkerChatMessage>,
+) -> Result<WorkerChatResult, CoreError> {
+    let supervisor = supervisor_for(&state, None)
+        .ok_or_else(|| CoreError::new("NO_SESSION", "Start the worker first."))?;
+    tauri::async_runtime::spawn_blocking(move || supervisor.chat(messages))
+        .await
+        .map_err(|error| CoreError::new("CHAT_FAILED", format!("chat task failed: {error}")))?
+        .map_err(CoreError::from)
 }
 
 /// Diagnostics/detail view: restart counter, pid, log path.
@@ -461,6 +489,7 @@ pub fn run() {
             pauseSidecar,
             resumeSidecar,
             revokeWorker,
+            workerChat,
             coreStatus,
             dataDir,
             dataDirStatus,

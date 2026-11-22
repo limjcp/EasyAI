@@ -14,6 +14,7 @@
 use crate::backoff::{
     backoff_delay_ms, DEFAULT_BACKOFF_BASE_MS, DEFAULT_BACKOFF_MAX_MS, DEFAULT_MAX_RESTARTS,
 };
+use crate::chat::{self, ChatError, WorkerChatMessage, WorkerChatResult};
 use crate::http;
 use crate::paths;
 use crate::platform;
@@ -405,6 +406,54 @@ impl Supervisor {
             &token,
             Duration::from_millis(revoke::REVOKE_TIMEOUT_MS),
             || self.kill(grace_ms),
+        )
+    }
+
+    /// One free worker-chat completion through the sidecar (worker-chat
+    /// design, Task 2). The core holds the launch token; the sidecar holds the
+    /// worker session. Only the transcript goes in and only
+    /// `{ output, remaining, limit }` comes out — the port and token never
+    /// leave this method.
+    ///
+    /// The mutex is released before the network call: a 180 s completion must
+    /// not block status polls, pause, or kill.
+    pub fn chat(
+        &self,
+        messages: Vec<WorkerChatMessage>,
+    ) -> Result<WorkerChatResult, ChatError> {
+        chat::validate_messages(&messages)?;
+
+        let (state, port, token) = {
+            let inner = self.lock();
+            (inner.state, inner.status_port, inner.token.clone())
+        };
+
+        match state {
+            RuntimeState::Running => {}
+            RuntimeState::Starting => {
+                return Err(ChatError::unavailable(
+                    "The worker is starting. Try again in a moment.".to_string(),
+                ))
+            }
+            RuntimeState::Paused | RuntimeState::Stopped | RuntimeState::Error => {
+                return Err(ChatError::no_session())
+            }
+        }
+
+        let (Some(port), Some(token)) = (port, token) else {
+            return Err(ChatError::unavailable(
+                "The worker is starting. Try again in a moment.".to_string(),
+            ));
+        };
+        if port == 0 || token.is_empty() {
+            return Err(ChatError::no_session());
+        }
+
+        http::post_chat(
+            port,
+            &token,
+            &messages,
+            Duration::from_millis(chat::CHAT_TIMEOUT_MS),
         )
     }
 
@@ -812,6 +861,155 @@ pub fn probe(port: u16, token: &str) -> Result<SidecarStatus, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read as _;
+    use std::net::TcpListener;
+    use std::thread;
+
+    /// A supervisor with no child process, for state-gate tests. Port and
+    /// token are injected so the chat forward can be exercised without a real
+    /// sidecar.
+    fn test_supervisor(
+        state: RuntimeState,
+        port: Option<u16>,
+        token: Option<&str>,
+    ) -> Supervisor {
+        Supervisor {
+            id: "test".to_string(),
+            config: Config {
+                data_dir: std::env::temp_dir(),
+                program: PathBuf::from("unused"),
+                args: Vec::new(),
+                cwd: None,
+                env: BTreeMap::new(),
+                policy: None,
+                now: None,
+                idle: IdleSource::Probe,
+                max_restarts: 0,
+                backoff_base_ms: 1,
+                backoff_max_ms: 1,
+            },
+            inner: Mutex::new(Inner {
+                desired: Desired::Run,
+                state,
+                pid: None,
+                stdin: None,
+                status_port: port,
+                token: token.map(str::to_string),
+                restarts: 0,
+                attempts: 0,
+                last_error: None,
+                started_at: Instant::now(),
+                log_path: None,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn chat_stub() -> (u16, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
+        let port = listener.local_addr().expect("stub address").port();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut raw = Vec::new();
+            let mut buffer = [0u8; 4096];
+            let head_end = loop {
+                let read = stream.read(&mut buffer).expect("read request");
+                if read == 0 {
+                    break raw.len();
+                }
+                raw.extend_from_slice(&buffer[..read]);
+                if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break position + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
+            let content_length = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            while raw.len() < head_end + content_length {
+                let read = stream.read(&mut buffer).expect("read body");
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buffer[..read]);
+            }
+            let body = r#"{"output":"hi there","remaining":9,"limit":10}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write response");
+            String::from_utf8_lossy(&raw).into_owned()
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn chat_forwards_the_transcript_with_the_launch_token() {
+        let (port, handle) = chat_stub();
+        let supervisor = test_supervisor(RuntimeState::Running, Some(port), Some("launch-token"));
+
+        let result = supervisor
+            .chat(vec![WorkerChatMessage {
+                role: "user".to_string(),
+                content: "hello".to_string(),
+            }])
+            .expect("chat");
+
+        let request = handle.join().expect("stub thread");
+        assert!(
+            request.starts_with("POST /chat HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(
+            request.contains("Authorization: Bearer launch-token\r\n"),
+            "{request}"
+        );
+        assert!(request.contains(r#""content":"hello""#), "{request}");
+        assert_eq!(result.output, "hi there");
+        assert_eq!(result.remaining, 9);
+        assert_eq!(result.limit, 10);
+    }
+
+    #[test]
+    fn chat_without_a_running_worker_is_a_missing_session() {
+        for state in [
+            RuntimeState::Stopped,
+            RuntimeState::Paused,
+            RuntimeState::Error,
+        ] {
+            let supervisor = test_supervisor(state, None, None);
+            let error = supervisor
+                .chat(vec![WorkerChatMessage {
+                    role: "user".to_string(),
+                    content: "hello".to_string(),
+                }])
+                .expect_err("must fail");
+            assert_eq!(error.code(), "NO_SESSION", "{state:?}");
+            assert!(
+                error.to_string().contains("Start the worker first"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_while_starting_is_unavailable_not_a_request() {
+        let supervisor = test_supervisor(RuntimeState::Starting, None, Some("tok"));
+        let error = supervisor
+            .chat(vec![WorkerChatMessage {
+                role: "user".to_string(),
+                content: "hello".to_string(),
+            }])
+            .expect_err("must fail");
+        assert_eq!(error.code(), "WORKER_CHAT_UNAVAILABLE");
+        assert!(error.to_string().contains("starting"), "{error}");
+    }
 
     #[test]
     fn parses_only_the_status_handshake_line() {

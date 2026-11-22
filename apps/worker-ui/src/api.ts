@@ -86,6 +86,19 @@ export interface CoreErrorShape {
   message?: string;
 }
 
+/** One turn of the in-memory Chat transcript (worker-chat design, Task 2). */
+export interface WorkerChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** A free worker-chat completion plus today's remaining allowance. */
+export interface WorkerChatResult {
+  output: string;
+  remaining: number;
+  limit: number;
+}
+
 /** Human sentence for an invoke rejection (string, `CoreError`, or Error). */
 export function errorMessage(error: unknown): string {
   if (typeof error === 'string' && error.trim().length > 0) {
@@ -169,6 +182,14 @@ export const api = {
    */
   revokeWorker(handle?: string, graceMs?: number): Promise<void> {
     return invoke<void>('revokeWorker', { handle, graceMs });
+  },
+  /**
+   * One free worker-chat completion through the active worker. The sidecar
+   * holds the session; a rejection is `CoreError { code, message }` (for
+   * example `NO_SESSION`, `WORKER_CHAT_LIMIT_REACHED`, `NO_CAPACITY`).
+   */
+  workerChat(messages: WorkerChatMessage[]): Promise<WorkerChatResult> {
+    return invoke<WorkerChatResult>('workerChat', { messages });
   },
   coreStatus(handle?: string): Promise<ControlStatus | null> {
     return invoke<ControlStatus | null>('coreStatus', { handle });

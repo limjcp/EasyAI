@@ -1,5 +1,9 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { createServer } from 'node:http';
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
 
 /**
  * Sidecar status endpoint + local policy pre-check (native worker app, Task 3).
@@ -16,6 +20,11 @@ import { createServer } from 'node:http';
  * - `POST /revoke` asks the worker client to retire this device
  *   (`/v1/worker/revoke-self`) and answers 503 without calling the server when
  *   no session exists yet;
+ * - `POST /chat` proxies one free worker-chat completion (`worker-chat` design,
+ *   Task 2). The browser never sees the worker session: the desktop core holds
+ *   the launch token and the sidecar holds the session token. No session means
+ *   503 `NO_SESSION` before any server call; prompt and reply text are never
+ *   logged;
  * - the bearer token is compared in constant time to the launch token;
  * - no token means 401 and no data; every other path/method is refused;
  * - no persistence: the payload is process memory and dies with the process.
@@ -23,6 +32,12 @@ import { createServer } from 'node:http';
 
 const LOOPBACK_ADDRESS = '127.0.0.1';
 const BEARER_PATTERN = /^Bearer\s+(\S+)$/i;
+/** Request cap for `POST /chat`; a chat history is small and bounded. */
+export const CHAT_BODY_LIMIT_BYTES = 64 * 1024;
+/** Mirrors the server contract (1–32 messages) so oversized input fails fast. */
+const CHAT_MAX_MESSAGES = 32;
+/** Mirrors the server's per-message content cap. */
+const CHAT_MAX_CONTENT_CHARS = 8_000;
 
 /**
  * States the sidecar reports. `IDLE`/`EXECUTING` are produced by the loop in
@@ -88,9 +103,38 @@ export interface RevokeHandler {
   revokeSelf(): Promise<void>;
 }
 
+/** One turn of the in-memory chat transcript. No system role in v1. */
+export interface WorkerChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * The sidecar's answer to `POST /chat`: the assistant text plus the worker's
+ * remaining daily allowance. Nothing else from the upstream body is forwarded.
+ */
+export interface WorkerChatResult {
+  output: string;
+  remaining: number;
+  limit: number;
+}
+
+/**
+ * The sidecar's chat proxy capability. `WorkerClient` satisfies it
+ * structurally; tests inject a stub. `hasSession` is a live flag so the route
+ * answers 503 `NO_SESSION` without a server call (and without a thrown error
+ * that could be mistaken for a proxy failure).
+ */
+export interface ChatHandler {
+  readonly hasSession: boolean;
+  chat(messages: WorkerChatMessage[]): Promise<WorkerChatResult>;
+}
+
 export interface StatusServerOptions {
   /** Absent on a bare CLI run; `POST /revoke` then answers 503. */
   revoke?: RevokeHandler;
+  /** Absent on a bare CLI run; `POST /chat` then answers 503 `NO_SESSION`. */
+  chat?: ChatHandler;
 }
 
 const INITIAL_STATUS: SidecarStatus = {
@@ -133,6 +177,269 @@ function snapshot(status: SidecarStatus): SidecarStatus {
   };
 }
 
+/** Narrow JSON object view; mirrors the client's local helper. */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+function replyJson(
+  response: ServerResponse,
+  statusCode: number,
+  body: unknown,
+): void {
+  response.writeHead(statusCode, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  response.end(JSON.stringify(body));
+}
+
+class ChatBodyTooLarge extends Error {}
+
+/**
+ * Reads at most `limit` bytes. The stream is drained after the cap so the
+ * client still receives an answer instead of a reset mid-request.
+ */
+async function readBoundedBody(
+  request: IncomingMessage,
+  limit: number,
+): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    request.on('data', (chunk: Buffer) => {
+      if (tooLarge) {
+        return;
+      }
+      size += chunk.length;
+      if (size > limit) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      if (tooLarge) {
+        reject(new ChatBodyTooLarge('chat request body exceeds the cap'));
+        return;
+      }
+      resolve(Buffer.concat(chunks));
+    });
+    request.on('error', (error) => {
+      reject(error);
+    });
+  });
+}
+
+/**
+ * Validates the chat body. Mirrors the server's 1–32 messages / 1–8,000 chars
+ * rules so malformed input is refused locally. Message text never leaves this
+ * function: validation errors carry no payload.
+ */
+function parseChatMessages(body: Buffer): WorkerChatMessage[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body.toString('utf8'));
+  } catch {
+    throw new Error('chat body is not valid JSON');
+  }
+  const record = asRecord(parsed);
+  if (record === null || !Array.isArray(record.messages)) {
+    throw new Error('chat body is missing messages');
+  }
+  if (
+    record.messages.length === 0 ||
+    record.messages.length > CHAT_MAX_MESSAGES
+  ) {
+    throw new Error('chat body has an invalid message count');
+  }
+  return record.messages.map((entry) => {
+    const message = asRecord(entry);
+    const role = message?.role;
+    const content = message?.content;
+    if (role !== 'user' && role !== 'assistant') {
+      throw new Error('chat body has an invalid role');
+    }
+    if (
+      typeof content !== 'string' ||
+      content.length === 0 ||
+      content.length > CHAT_MAX_CONTENT_CHARS
+    ) {
+      throw new Error('chat body has invalid content');
+    }
+    return { role, content };
+  });
+}
+
+/** Upstream codes the sidecar may safely forward verbatim. */
+const SAFE_CHAT_CODES = new Set([
+  'NO_SESSION',
+  'NO_CAPACITY',
+  'WORKER_NOT_ONLINE',
+  'WORKER_CHAT_UNAVAILABLE',
+  'WORKER_CHAT_LIMIT_REACHED',
+  'EMPTY_RESPONSE',
+  'STAGE_TIMEOUT',
+]);
+
+function safeChatCode(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^[A-Z0-9_]{1,64}$/.test(value)) {
+    return null;
+  }
+  return SAFE_CHAT_CODES.has(value) ? value : null;
+}
+
+/**
+ * The control plane's `{error:{message}}` is human copy, never prompt/token
+ * text. It is length-capped and control-character-free before crossing the
+ * loopback so the webview can show it as text without a surprise payload.
+ */
+function safeChatMessage(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 300) {
+    return null;
+  }
+  return [...trimmed].some((character) => character.charCodeAt(0) < 0x20)
+    ? null
+    : trimmed;
+}
+
+/**
+ * Maps a proxy failure to a local status/code/message. The Chat tab needs the
+ * upstream distinction: a spent daily allowance (429), no capacity / offline
+ * worker (503), or a slow reply (504) each get honest copy. Only a malformed
+ * or unrecognised failure collapses into 502 `CHAT_FAILED`.
+ *
+ * No request or reply text is ever forwarded: only the server's own error
+ * sentence, when it has one.
+ */
+function mapChatFailure(error: unknown): {
+  statusCode: number;
+  code: string;
+  message: string;
+} {
+  const record = asRecord(error);
+  const statusCode =
+    typeof record?.statusCode === 'number' ? record.statusCode : 0;
+  const upstream = safeChatCode(record?.code);
+  const upstreamMessage = safeChatMessage(record?.upstreamMessage);
+  const withMessage = (code: string, fallback: string) => ({
+    statusCode,
+    code,
+    message: upstreamMessage ?? fallback,
+  });
+
+  switch (statusCode) {
+    case 401:
+      return withMessage(
+        'UNAUTHORIZED',
+        "This worker's session is not valid. Restart the worker and try again.",
+      );
+    case 403:
+      return withMessage(
+        'WORKER_NOT_ACTIVE',
+        'This worker is not active on the network. Start contributing, then try again.',
+      );
+    case 429:
+      return withMessage(
+        upstream ?? 'WORKER_CHAT_LIMIT_REACHED',
+        "Today's free messages are used up. It resets at midnight UTC.",
+      );
+    case 400:
+    case 413:
+      return {
+        statusCode: 400,
+        code: 'VALIDATION_FAILED',
+        message:
+          upstreamMessage ??
+          'That message could not be sent. Start a new chat and try again.',
+      };
+    case 502:
+      return withMessage(
+        upstream ?? 'CHAT_FAILED',
+        'The reply failed. Try again in a moment.',
+      );
+    case 503:
+      return withMessage(
+        upstream ?? 'WORKER_CHAT_UNAVAILABLE',
+        'Free chat is not available right now. Try again in a moment.',
+      );
+    case 504:
+      return withMessage(
+        upstream ?? 'STAGE_TIMEOUT',
+        'The reply took too long. Try again in a moment.',
+      );
+    default:
+      return {
+        statusCode: 502,
+        code: 'CHAT_FAILED',
+        message: 'The reply failed. Try again in a moment.',
+      };
+  }
+}
+
+async function handleChatRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  handler: ChatHandler | undefined,
+): Promise<void> {
+  // No handler on a bare CLI run, and no session before enrollment/resume:
+  // both are local answers. Never call the server in this state.
+  if (handler === undefined || !handler.hasSession) {
+    replyJson(response, 503, {
+      error: { code: 'NO_SESSION', message: 'Start the worker first.' },
+    });
+    return;
+  }
+
+  let body: Buffer;
+  try {
+    body = await readBoundedBody(request, CHAT_BODY_LIMIT_BYTES);
+  } catch (error) {
+    const tooLarge = error instanceof ChatBodyTooLarge;
+    replyJson(response, tooLarge ? 413 : 400, {
+      error: {
+        code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_FAILED',
+        message: tooLarge
+          ? 'That conversation is too long. Start a new chat.'
+          : 'That request could not be read. Try again.',
+      },
+    });
+    return;
+  }
+
+  let messages: WorkerChatMessage[];
+  try {
+    messages = parseChatMessages(body);
+  } catch {
+    replyJson(response, 400, {
+      error: {
+        code: 'VALIDATION_FAILED',
+        message: 'That message could not be sent. Check the text and try again.',
+      },
+    });
+    return;
+  }
+
+  try {
+    const result = await handler.chat(messages);
+    replyJson(response, 200, result);
+  } catch (error) {
+    const failure = mapChatFailure(error);
+    replyJson(response, failure.statusCode, {
+      error: { code: failure.code, message: failure.message },
+    });
+  }
+}
+
 /**
  * Starts the loopback status server. Rejects when the listener cannot bind or
  * the token is empty: a status endpoint with no credential is never served.
@@ -154,7 +461,11 @@ export async function startStatusServer(
       `http://${LOOPBACK_ADDRESS}`,
     ).pathname;
 
-    if (pathname !== '/status' && pathname !== '/revoke') {
+    if (
+      pathname !== '/status' &&
+      pathname !== '/revoke' &&
+      pathname !== '/chat'
+    ) {
       response.writeHead(404, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: { code: 'NOT_FOUND' } }));
       return;
@@ -168,7 +479,10 @@ export async function startStatusServer(
       response.end(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED' } }));
       return;
     }
-    if (pathname === '/revoke' && request.method !== 'POST') {
+    if (
+      (pathname === '/revoke' || pathname === '/chat') &&
+      request.method !== 'POST'
+    ) {
       response.writeHead(405, {
         'content-type': 'application/json',
         allow: 'POST',
@@ -188,6 +502,15 @@ export async function startStatusServer(
         'cache-control': 'no-store',
       });
       response.end(JSON.stringify(latest));
+      return;
+    }
+
+    if (pathname === '/chat') {
+      // The promise is contained: every branch answers the response, and a
+      // rejected body read (client reset) simply stops here.
+      void handleChatRequest(request, response, options.chat).catch(() => {
+        // The caller went away mid-request; nothing to answer.
+      });
       return;
     }
 

@@ -10,6 +10,7 @@ import {
   type CapabilitiesReport,
   type HardwareSample,
   WorkerClient,
+  WorkerHttpError,
 } from '../src/client.js';
 import { type WorkerConfig } from '../src/config.js';
 import {
@@ -18,10 +19,14 @@ import {
   type WorkerLoopClient,
 } from '../src/index.js';
 import {
+  CHAT_BODY_LIMIT_BYTES,
   isAssignmentWithinPolicy,
   startStatusServer,
+  type ChatHandler,
   type SidecarStatus,
+  type StatusServer,
   type WalletSnapshot,
+  type WorkerChatMessage,
 } from '../src/status.js';
 
 /**
@@ -444,6 +449,449 @@ describe('POST /revoke', () => {
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe('POST /chat', () => {
+  const CHAT_PATH = '/chat';
+  const CHAT_MESSAGES: WorkerChatMessage[] = [
+    { role: 'user', content: 'Why do leases expire?' },
+  ];
+  const CHAT_RESULT = { output: 'Because the worker may vanish.', remaining: 9, limit: 10 };
+
+  function chatServer(
+    chat: ChatHandler,
+  ): Promise<StatusServer> {
+    return startStatusServer('tok', { chat });
+  }
+
+  function workerError(
+    statusCode: number,
+    code: string,
+    upstreamMessage?: string,
+  ): Error {
+    return Object.assign(new Error('upstream failure'), {
+      statusCode,
+      code,
+      upstreamMessage,
+    });
+  }
+
+  async function postChat(
+    port: number,
+    body: unknown,
+    authorization = 'Bearer tok',
+  ): Promise<Response> {
+    return fetch(`http://127.0.0.1:${port}${CHAT_PATH}`, {
+      method: 'POST',
+      headers: {
+        authorization,
+        'content-type': 'application/json',
+      },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+  }
+
+  it('requires the launch token', async () => {
+    const chat = vi.fn(async () => CHAT_RESULT);
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const response = await postChat(
+        srv.port,
+        { messages: CHAT_MESSAGES },
+        'Bearer nope',
+      );
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({
+        error: { code: 'UNAUTHORIZED' },
+      });
+      expect(chat).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('refuses a non-POST /chat', async () => {
+    const chat = vi.fn(async () => CHAT_RESULT);
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const response = await fetch(`http://127.0.0.1:${srv.port}${CHAT_PATH}`, {
+        headers: { authorization: 'Bearer tok' },
+      });
+      expect(response.status).toBe(405);
+      expect(response.headers.get('allow')).toBe('POST');
+      expect(chat).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('answers 503 NO_SESSION without a session and never proxies', async () => {
+    const chat = vi.fn(async () => CHAT_RESULT);
+    const srv = await chatServer({ hasSession: false, chat });
+    try {
+      const response = await postChat(srv.port, { messages: CHAT_MESSAGES });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: { code: 'NO_SESSION', message: 'Start the worker first.' },
+      });
+      expect(chat).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('answers 503 NO_SESSION when no chat handler is configured', async () => {
+    const srv = await startStatusServer('tok');
+    try {
+      const response = await postChat(srv.port, { messages: CHAT_MESSAGES });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: { code: 'NO_SESSION', message: 'Start the worker first.' },
+      });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('returns the handler result and passes the transcript through', async () => {
+    const chat = vi.fn(async (_messages: WorkerChatMessage[]) => CHAT_RESULT);
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const response = await postChat(srv.port, { messages: CHAT_MESSAGES });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(CHAT_RESULT);
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(chat).toHaveBeenCalledWith(CHAT_MESSAGES);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('keeps a spent daily allowance as 429 with its message', async () => {
+    const chat = vi.fn(async () => {
+      throw workerError(
+        429,
+        'WORKER_CHAT_LIMIT_REACHED',
+        "Today's free messages are used up. It resets at midnight UTC.",
+      );
+    });
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const response = await postChat(srv.port, { messages: CHAT_MESSAGES });
+      expect(response.status).toBe(429);
+      expect(await response.json()).toEqual({
+        error: {
+          code: 'WORKER_CHAT_LIMIT_REACHED',
+          message:
+            "Today's free messages are used up. It resets at midnight UTC.",
+        },
+      });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('keeps no-capacity as 503 with its code and message', async () => {
+    const chat = vi.fn(async () => {
+      throw workerError(
+        503,
+        'NO_CAPACITY',
+        'No contributor is online right now. Your free message was not used.',
+      );
+    });
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const response = await postChat(srv.port, { messages: CHAT_MESSAGES });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: {
+          code: 'NO_CAPACITY',
+          message:
+            'No contributor is online right now. Your free message was not used.',
+        },
+      });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('collapses an unknown proxy failure to 502 CHAT_FAILED', async () => {
+    const chat = vi.fn(async () => {
+      throw new Error('socket hang up');
+    });
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const response = await postChat(srv.port, { messages: CHAT_MESSAGES });
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({
+        error: {
+          code: 'CHAT_FAILED',
+          message: 'The reply failed. Try again in a moment.',
+        },
+      });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('rejects malformed JSON with 400', async () => {
+    const chat = vi.fn(async () => CHAT_RESULT);
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const response = await postChat(srv.port, '{"messages":');
+      expect(response.status).toBe(400);
+      expect((await response.json()) as { error: { code: string } }).toMatchObject({
+        error: { code: 'VALIDATION_FAILED' },
+      });
+      expect(chat).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('rejects a body over 64 KiB with 413', async () => {
+    const chat = vi.fn(async () => CHAT_RESULT);
+    const srv = await chatServer({ hasSession: true, chat });
+    try {
+      const huge = JSON.stringify({
+        messages: [{ role: 'user', content: 'x'.repeat(CHAT_BODY_LIMIT_BYTES) }],
+      });
+      const response = await postChat(srv.port, huge);
+      expect(response.status).toBe(413);
+      expect((await response.json()) as { error: { code: string } }).toMatchObject({
+        error: { code: 'PAYLOAD_TOO_LARGE' },
+      });
+      expect(chat).not.toHaveBeenCalled();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('never logs the prompt text', async () => {
+    const chat = vi.fn(async () => CHAT_RESULT);
+    const srv = await chatServer({ hasSession: true, chat });
+    const spies = [
+      vi.spyOn(console, 'info'),
+      vi.spyOn(console, 'warn'),
+      vi.spyOn(console, 'error'),
+      vi.spyOn(console, 'log'),
+    ];
+    try {
+      await postChat(srv.port, {
+        messages: [{ role: 'user', content: 'secret-prompt-marker' }],
+      });
+      for (const spy of spies) {
+        for (const call of spy.mock.calls) {
+          expect(JSON.stringify(call)).not.toContain('secret-prompt-marker');
+        }
+      }
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
+      await srv.close();
+    }
+  });
+});
+
+describe('WorkerClient.chat', () => {
+  const CHAT_RESULT = { output: 'hello', remaining: 9, limit: 10 };
+  const CHAT_BODY = {
+    id: 'chatcmpl-job-1',
+    object: 'chat.completion',
+    model: 'lfm3/r1',
+    choices: [{ message: { role: 'assistant', content: 'hello' } }],
+    output: 'hello',
+    workerChat: { limit: 10, remaining: 9, used: 1 },
+  };
+
+  function chatClient(
+    handler: (
+      url: string,
+      init: RequestInit | undefined,
+    ) => Promise<Response>,
+    overrides: Partial<WorkerConfig> = {},
+  ): WorkerClient {
+    return new WorkerClient(
+      testConfig({ controlPlaneUrl: 'https://control.test', ...overrides }),
+      { requestTimeoutMs: 1_000, fetch: handler as unknown as typeof fetch },
+    );
+  }
+
+  it('posts the transcript with the session token and a 180s budget', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+    const client = chatClient(async (url, init) => {
+      if (url.endsWith('/v1/worker/session/refresh')) {
+        return jsonResponse({
+          sessionToken: 'session-1',
+          refreshToken: 'refresh-2',
+        });
+      }
+      calls.push({ url, init: init ?? {} });
+      return jsonResponse(CHAT_BODY);
+    });
+
+    try {
+      await client.resumeSession('refresh-1');
+      const result = await client.chat([{ role: 'user', content: 'hi' }]);
+
+      expect(result).toEqual(CHAT_RESULT);
+      expect(calls).toHaveLength(1);
+      const call = calls[0]!;
+      expect(call.url).toBe(
+        'https://control.test/v1/worker/chat/completions',
+      );
+      expect(call.init.method).toBe('POST');
+      expect(
+        (call.init.headers as Record<string, string>).authorization,
+      ).toBe('Bearer session-1');
+      expect(JSON.parse(String(call.init.body))).toEqual({
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      // The configured 1 s default stays for every other call; chat alone
+      // gets 180 s.
+      expect(timeoutSpy).toHaveBeenCalledWith(1_000);
+      expect(timeoutSpy).toHaveBeenCalledWith(180_000);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it('preserves the upstream status, code, and message', async () => {
+    const client = chatClient(async (url) => {
+      if (url.endsWith('/v1/worker/session/refresh')) {
+        return jsonResponse({
+          sessionToken: 'session-1',
+          refreshToken: 'refresh-2',
+        });
+      }
+      return jsonResponse(
+        {
+          error: {
+            code: 'WORKER_CHAT_LIMIT_REACHED',
+            message:
+              "Today's free messages are used up. It resets at midnight UTC.",
+          },
+        },
+        429,
+      );
+    });
+
+    await client.resumeSession('refresh-1');
+    const error = await client
+      .chat([{ role: 'user', content: 'hi' }])
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(WorkerHttpError);
+    const httpError = error as WorkerHttpError;
+    expect(httpError.statusCode).toBe(429);
+    expect(httpError.code).toBe('WORKER_CHAT_LIMIT_REACHED');
+    expect(httpError.upstreamMessage).toBe(
+      "Today's free messages are used up. It resets at midnight UTC.",
+    );
+  });
+
+  it('rejects malformed replies without echoing them', async () => {
+    const malformed: unknown[] = [
+      {},
+      { output: 42, workerChat: { remaining: 9, limit: 10 } },
+      { output: 'hi' },
+      { output: 'hi', workerChat: { remaining: 11, limit: 10 } },
+      { output: 'hi', workerChat: { remaining: '9', limit: 10 } },
+      { output: 'hi', workerChat: { remaining: 9, limit: 0 } },
+    ];
+
+    for (const body of malformed) {
+      let chatCalls = 0;
+      const client = chatClient(async (url) => {
+        if (url.endsWith('/v1/worker/session/refresh')) {
+          return jsonResponse({
+            sessionToken: 'session-1',
+            refreshToken: 'refresh-2',
+          });
+        }
+        chatCalls += 1;
+        return jsonResponse(body);
+      });
+
+      await client.resumeSession('refresh-1');
+      await expect(
+        client.chat([{ role: 'user', content: 'hi' }]),
+      ).rejects.toThrow('chat response is invalid');
+      expect(chatCalls).toBe(1);
+    }
+  });
+
+  it('does not retry a transport failure or a 429', async () => {
+    // A lost response may already have consumed one daily message: a replay
+    // would spend the allowance twice.
+    let chatCalls = 0;
+    const transport = chatClient(async (url) => {
+      if (url.endsWith('/v1/worker/session/refresh')) {
+        return jsonResponse({
+          sessionToken: 'session-1',
+          refreshToken: 'refresh-2',
+        });
+      }
+      chatCalls += 1;
+      throw new TypeError('network down');
+    });
+    await transport.resumeSession('refresh-1');
+    await expect(
+      transport.chat([{ role: 'user', content: 'hi' }]),
+    ).rejects.toThrow('worker request failed: POST /v1/worker/chat/completions');
+    expect(chatCalls).toBe(1);
+
+    chatCalls = 0;
+    const limited = chatClient(async (url) => {
+      if (url.endsWith('/v1/worker/session/refresh')) {
+        return jsonResponse({
+          sessionToken: 'session-1',
+          refreshToken: 'refresh-2',
+        });
+      }
+      chatCalls += 1;
+      return jsonResponse(
+        { error: { code: 'WORKER_CHAT_LIMIT_REACHED' } },
+        429,
+      );
+    });
+    await limited.resumeSession('refresh-1');
+    await expect(
+      limited.chat([{ role: 'user', content: 'hi' }]),
+    ).rejects.toBeInstanceOf(WorkerHttpError);
+    expect(chatCalls).toBe(1);
+  });
+
+  it('refreshes once on a 401 and retries the chat', async () => {
+    let chatCalls = 0;
+    const client = chatClient(async (url) => {
+      if (url.endsWith('/v1/worker/session/refresh')) {
+        return jsonResponse({
+          sessionToken: 'session-2',
+          refreshToken: 'refresh-3',
+        });
+      }
+      chatCalls += 1;
+      if (chatCalls === 1) {
+        return jsonResponse({ error: { code: 'UNAUTHORIZED' } }, 401);
+      }
+      return jsonResponse(CHAT_BODY);
+    });
+
+    await client.resumeSession('refresh-1');
+    await expect(
+      client.chat([{ role: 'user', content: 'hi' }]),
+    ).resolves.toEqual(CHAT_RESULT);
+    // One rejected attempt plus the single post-refresh retry.
+    expect(chatCalls).toBe(2);
+  });
+
+  it('satisfies the sidecar chat handler structurally', () => {
+    const handler: ChatHandler = new WorkerClient(testConfig());
+    expect(handler.hasSession).toBe(false);
   });
 });
 

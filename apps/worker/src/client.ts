@@ -3,7 +3,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { TokenChunk } from './backend.js';
 import { advertisedBackend, type WorkerConfig } from './config.js';
-import type { WalletEvent, WalletSnapshot } from './status.js';
+import type {
+  WalletEvent,
+  WalletSnapshot,
+  WorkerChatMessage,
+  WorkerChatResult,
+} from './status.js';
 
 /**
  * Worker-side HTTP client for the control-plane protocol
@@ -12,12 +17,15 @@ import type { WalletEvent, WalletSnapshot } from './status.js';
  * Rules baked in here:
  * - every request carries `x-protocol-version: 1.0`;
  * - an expired session token triggers exactly one refresh + retry. This is the
- *   only automatic retry: `/tokens` is not idempotent, so a transport failure
- *   on a token POST is surfaced to the caller and never replayed;
+ *   only automatic retry: `/tokens` and `/v1/worker/chat/completions` are not
+ *   idempotent, so a transport failure is surfaced to the caller and never
+ *   replayed; a lost chat response may already have consumed a daily message;
  * - token batches are capped at 128 chunks (server contract) and never posted
  *   concurrently by this client;
- * - errors carry status/code/path only. Prompt and token text are never logged
- *   and never included in error messages.
+ * - errors carry status/code/path plus the server's own `{error:{code,message}}`
+ *   sentence (worker chat forwards the daily-limit / no-capacity reason to the
+ *   UI); prompt and token text are never logged and never included in error
+ *   messages.
  */
 
 /** Exact wire protocol version; a mismatch yields 410 from the server. */
@@ -27,6 +35,13 @@ export const PROTOCOL_VERSION = '1.0';
 export const TOKEN_BATCH_MAX = 128;
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
+/**
+ * Budget for one worker chat completion (design §"Sidecar and Rust"): the
+ * server job deadline is 120 s and a pipeline plan may take longer, so chat is
+ * the only request allowed past the 15 s default.
+ */
+export const CHAT_TIMEOUT_MS = 180_000;
 
 export interface HardwareSample {
   availableRamMb: number;
@@ -189,12 +204,18 @@ export interface WorkerClientOptions {
   onRefreshToken?: (refreshToken: string) => void | Promise<void>;
 }
 
-/** Non-2xx response; body contents never leave this module. */
+/** Non-2xx response; the code and the server's own error sentence are kept. */
 export class WorkerHttpError extends Error {
   constructor(
     readonly statusCode: number,
     readonly code: string,
     message: string,
+    /**
+     * The control plane's `{ error: { message } }` copy. It is server-generated
+     * user copy (never a prompt or token), forwarded so the sidecar can answer
+     * 429/503 with the honest reason instead of a generic failure.
+     */
+    readonly upstreamMessage?: string,
   ) {
     super(message);
     this.name = 'WorkerHttpError';
@@ -208,15 +229,26 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-async function readErrorCode(response: Response): Promise<string> {
+interface WorkerErrorBody {
+  code: string;
+  message?: string;
+}
+
+async function readErrorBody(response: Response): Promise<WorkerErrorBody> {
   try {
     const body = asRecord(await response.json());
     const error = asRecord(body?.error);
-    return typeof error?.code === 'string' && error.code.length > 0
-      ? error.code
-      : 'UNKNOWN';
+    const code =
+      typeof error?.code === 'string' && error.code.length > 0
+        ? error.code
+        : 'UNKNOWN';
+    const message =
+      typeof error?.message === 'string' && error.message.trim().length > 0
+        ? error.message.trim()
+        : undefined;
+    return message === undefined ? { code } : { code, message };
   } catch {
-    return 'UNKNOWN';
+    return { code: 'UNKNOWN' };
   }
 }
 
@@ -424,6 +456,54 @@ export function parseWalletSnapshot(value: unknown): WalletSnapshot {
     lifetimeEarnedUnits: walletUnits(record, 'lifetimeEarnedUnits'),
     recent,
   };
+}
+
+/**
+ * Malformed chat responses are rejected whole. Like the wallet parser, the
+ * error never echoes the payload (the reply text is the user's content).
+ */
+function invalidChat(): Error {
+  return new Error('chat response is invalid');
+}
+
+function chatAllowance(
+  record: Record<string, unknown> | null,
+  key: string,
+): number {
+  const value = record?.[key];
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    throw invalidChat();
+  }
+  return value;
+}
+
+/**
+ * Strict parser for `POST /v1/worker/chat/completions` (worker-chat design,
+ * Task 2). The server returns a normal `chat.completion` with a non-billable
+ * `workerChat` quota block; the sidecar only forwards `output`, `remaining`,
+ * and `limit`, so those three are required and everything else is dropped.
+ *
+ * A flat `{ output, remaining, limit }` body is also accepted: the sidecar's
+ * own contract is exactly that shape, and the proxy must not invent a wrapper
+ * the worker chat route does not send.
+ */
+export function parseWorkerChatResult(value: unknown): WorkerChatResult {
+  const record = asRecord(value);
+  if (record === null || typeof record.output !== 'string') {
+    throw invalidChat();
+  }
+  const quota = asRecord(record.workerChat);
+  const source = quota ?? record;
+  const remaining = chatAllowance(source, 'remaining');
+  const limit = chatAllowance(source, 'limit');
+  if (limit === 0 || remaining > limit) {
+    throw invalidChat();
+  }
+  return { output: record.output, remaining, limit };
 }
 
 /**
@@ -690,6 +770,28 @@ export class WorkerClient {
   }
 
   /**
+   * One free worker-chat completion (`POST /v1/worker/chat/completions`,
+   * worker-chat design). Authenticated with the in-memory worker session; the
+   * reply is reduced to `{ output, remaining, limit }` for the sidecar proxy.
+   *
+   * The 180 s budget is this call's own: the shared 15 s default is far too
+   * short for a scheduled inference job. There is deliberately no retry here:
+   * a lost response may already have consumed one daily message, so replaying
+   * it automatically would spend the allowance twice. The existing 401
+   * refresh-and-retry path is fine because the server rejects the request
+   * before consuming quota.
+   */
+  async chat(messages: WorkerChatMessage[]): Promise<WorkerChatResult> {
+    const result = await this.request<unknown>(
+      '/v1/worker/chat/completions',
+      { method: 'POST', body: JSON.stringify({ messages }) },
+      { authenticated: true, allowRefresh: true },
+      CHAT_TIMEOUT_MS,
+    );
+    return parseWorkerChatResult(result);
+  }
+
+  /**
    * Accepts an assignment. 409/404 are protocol-level outcomes ("not mine, no
    * longer current, or not ready") and are returned, not thrown, so the loop
    * can reject. Any other failure is an exception.
@@ -854,6 +956,7 @@ export class WorkerClient {
     pathname: string,
     init: RequestInit,
     options: RequestOptions,
+    timeoutMs = this.requestTimeoutMs,
   ): Promise<T> {
     const headers: Record<string, string> = {
       accept: 'application/json',
@@ -874,7 +977,7 @@ export class WorkerClient {
     try {
       response = await this.fetchImpl(
         `${this.config.controlPlaneUrl}${pathname}`,
-        { ...init, headers, signal: AbortSignal.timeout(this.requestTimeoutMs) },
+        { ...init, headers, signal: AbortSignal.timeout(timeoutMs) },
       );
     } catch (error) {
       throw new Error(`worker request failed: ${method} ${pathname}`, {
@@ -884,18 +987,24 @@ export class WorkerClient {
 
     if (response.status === 401 && options.authenticated && options.allowRefresh) {
       await this.refreshSession();
-      return this.request<T>(pathname, init, {
-        authenticated: true,
-        allowRefresh: false,
-      });
+      return this.request<T>(
+        pathname,
+        init,
+        {
+          authenticated: true,
+          allowRefresh: false,
+        },
+        timeoutMs,
+      );
     }
 
     if (!response.ok) {
-      const code = await readErrorCode(response);
+      const failure = await readErrorBody(response);
       throw new WorkerHttpError(
         response.status,
-        code,
-        `worker request failed: ${method} ${pathname} -> ${response.status} ${code}`,
+        failure.code,
+        `worker request failed: ${method} ${pathname} -> ${response.status} ${failure.code}`,
+        failure.message,
       );
     }
 
