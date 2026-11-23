@@ -1,13 +1,13 @@
 # KONX public site — Caddy site snippet.
 #
 # Production roadmap Slice B owns DNS, TLS, provisioning, and the full Caddy
-# config. Include this block from that config; do not run it as a second Caddy
-# instance. Replace example.com with the approved hostname at deployment time.
+# config. Include these blocks from that config; do not run them as a second
+# Caddy instance. The apex serves the site; www redirects to the apex.
 #
 # The API listens on loopback:3000. Keep that port firewalled so clients cannot
 # bypass Caddy and spoof X-Forwarded-For for the waitlist rate limit.
 
-example.com {
+konx.ai {
 	encode zstd gzip
 
 	# API paths must be matched before the static catch-all. Caddy `handle`
@@ -70,4 +70,8 @@ example.com {
 
 	@static path /fonts/* /images/* /favicon.svg /og-image.png
 	header @static Cache-Control "public, max-age=604800"
+}
+
+www.konx.ai {
+	redir https://konx.ai{uri} permanent
 }

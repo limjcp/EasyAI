@@ -65,7 +65,7 @@ export const BACKENDS: readonly BackendKind[] = [
 
 export const CONTROL_PLANE_DEFAULT = import.meta.env.DEV
   ? 'http://localhost:3000'
-  : 'https://easyai.easyportal.live';
+  : 'https://konx.ai';
 
 const BYTES_PER_GIB = 1024 ** 3;
 

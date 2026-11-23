@@ -3,7 +3,7 @@
 Operational notes for the static KONX public site in `apps/web`. The site is
 built with Astro, served by Caddy from `/srv/easyai/web`, and calls the Fastify
 API on the same origin. It is live for the public worker beta at
-`https://easyai.easyportal.live`; the control plane is deleted on 30 November
+`https://konx.ai`; the control plane is deleted on 30 November
 2026, 11:59 PM ET (1 December 2026, 04:59 UTC). The public flow is `/download`:
 the page links the hosted Windows installer and both macOS DMGs, publishes their
 SHA-256 values, and issues one-time worker enrollment tokens. The inference API
@@ -88,7 +88,7 @@ Build the installer and DMGs as described in
 the remote deploy gate from the repository root:
 
 ```bash
-SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
 The gate hashes each served download and fails on a checksum mismatch. The
@@ -97,11 +97,11 @@ Windows installer is unsigned; the macOS DMGs are signed and notarized.
 ## Caddy snippet and cache headers
 
 Use the committed snippet at `deploy/Caddyfile.site`; include it from the
-production Caddyfile and replace `example.com` with the approved hostname. The
-essential routing:
+production Caddyfile. It already targets `konx.ai` and redirects
+`www.konx.ai` to the apex. The essential routing:
 
 ```caddy
-example.com {
+konx.ai {
 	encode zstd gzip
 
 	handle /v1/* {
@@ -150,6 +150,10 @@ example.com {
 	@static path /fonts/* /images/* /favicon.svg /og-image.png
 	header @static Cache-Control "public, max-age=604800"
 }
+
+www.konx.ai {
+	redir https://konx.ai{uri} permanent
+}
 ```
 
 Cache behavior:
@@ -177,7 +181,7 @@ node scripts/smoke-site.mjs
 **Deploy gate.** After every deploy or rollback of the hosted site, run:
 
 ```bash
-SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
 This is the deploy gate for the hosted installer, both DMGs, and their
@@ -292,7 +296,7 @@ no automated email provider, and no website endpoint for issuing API keys.
 **Contributor requests (`audience = 'contributor'`):**
 
 1. Review the pending row and confirm the tier and hardware context.
-2. Point the contributor to `https://easyai.easyportal.live/download`; the
+2. Point the contributor to `https://konx.ai/download`; the
    token panel is the `#token` section of that page. They self-issue their own
    one-time enrollment token there. The raw token is shown once and never
    stored, so do not create, email, or ask for an enrollment token.
@@ -332,7 +336,7 @@ assets are immutable; old HTML and new assets can coexist because asset names
 change per build. Re-run the deploy gate after either direction:
 
 ```bash
-SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
 ## C1-first launch gate (pre-launch record)

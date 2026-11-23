@@ -300,7 +300,7 @@ deploy must exclude it from `rsync` (`--exclude=/downloads`; see
 artifacts, run the remote deploy gate from the repository root:
 
 ```bash
-SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
 The gate streams each served artifact (the installer and both DMGs), hashes the

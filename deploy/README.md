@@ -2,7 +2,7 @@
 
 This directory contains the Caddy snippet and artifact-copy notes for the
 public website. The site and API are live for the public worker beta at
-`https://easyai.easyportal.live`; the control plane is deleted on
+`https://konx.ai`; the control plane is deleted on
 30 November 2026, 11:59 PM ET (1 December 2026, 04:59 UTC). Treat this
 deployment as temporary and do not present it as long-lived support.
 
@@ -82,15 +82,15 @@ described in
 run the post-deploy gate from the repository root:
 
 ```bash
-SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
 The gate hashes each served download and fails on a checksum mismatch.
 
 ## Include the Caddy snippet
 
-`Caddyfile.site` is a standalone site block. The production Caddyfile includes
-it and replaces `example.com` with the approved hostname:
+`Caddyfile.site` is a standalone snippet that already targets `konx.ai` and
+redirects `www.konx.ai` to the apex. The production Caddyfile includes it:
 
 ```caddy
 import /etc/caddy/sites/easyai.caddy
@@ -130,7 +130,7 @@ SITE_BASE_URL=http://localhost:8080 node scripts/smoke-site.mjs
 site:
 
 ```bash
-SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
+SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
 This is the deploy gate for the hosted installer, both DMGs, and their checksums

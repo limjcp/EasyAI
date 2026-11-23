@@ -35,7 +35,7 @@ test('every public page speaks KONX', async ({ page }) => {
     '/404',
   ]) {
     await page.goto(path);
-    const text = (await bodyText(page)).replaceAll('easyai.easyportal.live', '');
+    const text = await bodyText(page);
     expect(text).toContain('KONX');
     expect(text).not.toContain('EasyAI');
     expect(text).not.toContain('EASYAI');

@@ -40,7 +40,7 @@ export function mountEnroll(controller: Controller): void {
     }
     if (!isValidControlPlaneUrl(urlInput.value)) {
       result.textContent =
-        'Enter the full address of your KONX server, for example https://easyai.easyportal.live.';
+        'Enter the full address of your KONX server, for example https://konx.ai.';
       urlInput.focus();
       return;
     }
