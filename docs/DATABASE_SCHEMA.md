@@ -77,6 +77,19 @@ Keep hardware history rather than overwriting all measurements.
 -   `client_ip_prefix INET` (only if justified and covered by privacy
     policy)
 
+### worker_recovery_codes
+
+-   `id UUID PRIMARY KEY`
+-   `worker_id UUID REFERENCES workers ON DELETE CASCADE`
+-   `code_hash TEXT UNIQUE` (peppered SHA-256; raw `krc_` code never stored)
+-   `code_prefix TEXT` (display only)
+-   `created_at TIMESTAMPTZ`
+-   `last_used_at TIMESTAMPTZ`
+-   `revoked_at TIMESTAMPTZ`
+
+Recovery rebinds the same `workers` row, and therefore the same credit wallet,
+to a new install; every open `worker_sessions` row is closed first.
+
 ### models
 
 -   `id UUID PRIMARY KEY`
@@ -192,6 +205,7 @@ compensating entries.
 
 -   `api_keys(key_hash)` unique.
 -   `workers(status, last_seen_at)`.
+-   `worker_recovery_codes(code_hash)` unique, `(worker_id, revoked_at)`.
 -   `hardware_profiles(worker_id, observed_at DESC)`.
 -   `models(model_key, revision)` unique.
 -   `model_shards(model_id, shard_key)` unique.
