@@ -250,7 +250,7 @@ jobs:
             echo "::error::signed sidecar exited 0 without an enrollment token"
             exit 1
           fi
-          if ! grep -q "ENROLL_TOKEN is required for the first run" "$OUTPUT_FILE"; then
+          if ! grep -q "ENROLL_TOKEN or RECOVERY_CODE is required for the first run" "$OUTPUT_FILE"; then
             echo "::error::signed sidecar did not reach the first-run credential error (exit $SIDECAR_EXIT); check the hardened-runtime JIT entitlements in entitlements.macos.plist"
             exit 1
           fi
