@@ -831,6 +831,9 @@ pub fn build_child_env(
 /// supervisor. The token is single-use on the control plane, so replaying it
 /// on a restart or a resume would register-fail and burn the backoff budget;
 /// the sidecar instead resumes the session with its persisted refresh token.
+/// `RECOVERY_CODE` is likewise first-launch-only: after a successful recovery
+/// the sidecar has a refresh token, and replaying the code would end the new
+/// session and issue another one on every crash/restart.
 #[must_use]
 fn build_child_env_for_attempt(
     data_dir: &Path,
@@ -841,6 +844,7 @@ fn build_child_env_for_attempt(
     let mut env = input.clone();
     if !include_enroll_token {
         env.remove("ENROLL_TOKEN");
+        env.remove("RECOVERY_CODE");
     }
     env.insert("SIDECAR_STATUS_TOKEN".to_string(), token.to_string());
     env.insert(
@@ -1063,15 +1067,21 @@ mod tests {
         let data_dir = Path::new(r"C:\Users\vol\AppData\Roaming\EasyAI");
         let mut input = BTreeMap::new();
         input.insert("ENROLL_TOKEN".to_string(), "seed-enroll-once".to_string());
+        input.insert("RECOVERY_CODE".to_string(), "krc_recover-once".to_string());
         input.insert("BACKEND".to_string(), "canned".to_string());
 
         let first = build_child_env_for_attempt(data_dir, &input, "aa", true);
         let restart = build_child_env_for_attempt(data_dir, &input, "bb", false);
 
         assert_eq!(first["ENROLL_TOKEN"], "seed-enroll-once");
+        assert_eq!(first["RECOVERY_CODE"], "krc_recover-once");
         assert!(
             !restart.contains_key("ENROLL_TOKEN"),
             "a restart must not replay the consumed enroll token"
+        );
+        assert!(
+            !restart.contains_key("RECOVERY_CODE"),
+            "a restart must not replay the recovery code"
         );
         // Everything else the launch needs is still injected.
         assert_eq!(restart["BACKEND"], "canned");
