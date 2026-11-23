@@ -29,6 +29,9 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
   await expect(page.locator('body')).toContainText('KONX Worker');
   await expect(page.locator('body')).toContainText('30 November 2026');
   await expect(page.locator('body')).not.toContainText('22 November 2026');
+  await expect(
+    page.getByText('How do I keep my credits after reinstalling?'),
+  ).toBeVisible();
 
   const beta = page.getByRole('complementary', {
     name: /control plane is deleted on 30 November 2026/i,

@@ -51,6 +51,11 @@ const faqs = [
       'No. There is no public account or signup. Download the app, get a one-time token on this page, and enroll the machine.',
   },
   {
+    question: 'How do I keep my credits after reinstalling?',
+    answer:
+      'After enrolling, the KONX tab shows a recovery code beginning with krc_. Copy it and keep it private. To restore, tick Restore an existing wallet with a recovery code on the Enroll tab and paste the code. On Windows, a reinstall on the same account restores automatically because the uninstaller keeps the recovery-code file. Delete %APPDATA%\\KONX\\recovery-code before handing the computer to someone else. Credits are internal beta units, not $KONX.',
+  },
+  {
     question: 'Why does Windows warn about the installer?',
     answer:
       'The Windows build is unsigned, so SmartScreen may show “Windows protected your PC”. Verify the SHA-256, then choose More info → Run anyway. A signed build is planned, not available.',
