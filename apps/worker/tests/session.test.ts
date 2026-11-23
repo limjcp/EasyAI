@@ -5,11 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkerClient } from '../src/client.js';
 import { loadConfig } from '../src/config.js';
 import {
+  RECOVERY_CODE_FILE_NAME,
   REFRESH_TOKEN_FILE_NAME,
   establishSession,
+  readStoredRecoveryCode,
   readStoredRefreshToken,
+  recoveryCodePath,
   refreshTokenPath,
   refreshTokenWriter,
+  writeStoredRecoveryCode,
   writeStoredRefreshToken,
 } from '../src/session.js';
 
@@ -118,6 +122,31 @@ describe('refresh token file', () => {
   });
 });
 
+describe('recovery code file', () => {
+  it('lives next to the refresh token and round-trips one code', async () => {
+    const dir = await tempDir();
+    const storePath = recoveryCodePath(path.join(dir, 'device-key.json'));
+    expect(storePath).toBe(path.join(dir, RECOVERY_CODE_FILE_NAME));
+
+    await writeStoredRecoveryCode(storePath, 'krc_abc123');
+    expect((await readFile(storePath, 'utf8')).trim()).toBe('krc_abc123');
+    await expect(readStoredRecoveryCode(storePath)).resolves.toBe('krc_abc123');
+    if (process.platform !== 'win32') {
+      const mode = (await stat(storePath)).mode & 0o777;
+      expect(mode).toBe(0o600);
+    }
+  });
+
+  it('reads a missing code as none and rejects empty values', async () => {
+    const dir = await tempDir();
+    const storePath = recoveryCodePath(path.join(dir, 'device-key.json'));
+    await expect(readStoredRecoveryCode(storePath)).resolves.toBeNull();
+    await expect(writeStoredRecoveryCode(storePath, '   ')).rejects.toThrow(
+      /recovery code/i,
+    );
+  });
+});
+
 describe('establishSession', () => {
   it('enrolls when ENROLL_TOKEN is present and persists the refresh token', async () => {
     const dir = await tempDir();
@@ -158,6 +187,108 @@ describe('establishSession', () => {
     );
     expect(stored.trim()).toBe('refresh-1');
     expect(stored).not.toContain('seed-enroll-local');
+  });
+
+  it('recovers an existing wallet, persists the session, and keeps the code', async () => {
+    const dir = await tempDir();
+    const config = loadConfig({
+      RECOVERY_CODE: 'krc_recoverme',
+      DEVICE_KEY_PATH: path.join(dir, 'device-key.json'),
+      CONTROL_PLANE_URL: 'http://127.0.0.1:1',
+    });
+    const { fetch, calls } = fakeFetch(() =>
+      jsonResponse(
+        {
+          workerId: 'worker-old',
+          sessionToken: 'session-recovered',
+          refreshToken: 'refresh-recovered',
+        },
+        200,
+      ),
+    );
+    const client = new WorkerClient(config, { fetch });
+
+    await expect(establishSession({ config, client })).resolves.toEqual({
+      mode: 'recovered',
+      workerId: 'worker-old',
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe('http://127.0.0.1:1/v1/worker/recover');
+    expect(calls[0]!.body).toMatchObject({
+      protocolVersion: '1.0',
+      recoveryCode: 'krc_recoverme',
+    });
+    expect(
+      await readStoredRefreshToken(refreshTokenPath(config.deviceKeyPath)),
+    ).toBe('refresh-recovered');
+    await expect(
+      readStoredRecoveryCode(recoveryCodePath(config.deviceKeyPath)),
+    ).resolves.toBe('krc_recoverme');
+    expect(await readStoredRefreshToken(refreshTokenPath(config.deviceKeyPath))).not.toContain(
+      'krc_recoverme',
+    );
+  });
+
+  it('saves the recovery code returned by a fresh enrollment', async () => {
+    const dir = await tempDir();
+    const config = loadConfig({
+      ENROLL_TOKEN: 'seed-enroll-local',
+      DEVICE_KEY_PATH: path.join(dir, 'device-key.json'),
+      CONTROL_PLANE_URL: 'http://127.0.0.1:1',
+    });
+    const { fetch } = fakeFetch(() =>
+      jsonResponse(
+        {
+          workerId: 'worker-1',
+          sessionToken: 'session-1',
+          refreshToken: 'refresh-1',
+          recoveryCode: 'krc_newcode',
+        },
+        201,
+      ),
+    );
+    const client = new WorkerClient(config, { fetch });
+
+    await expect(establishSession({ config, client })).resolves.toEqual({
+      mode: 'enrolled',
+      workerId: 'worker-1',
+    });
+
+    await expect(
+      readStoredRecoveryCode(recoveryCodePath(config.deviceKeyPath)),
+    ).resolves.toBe('krc_newcode');
+  });
+
+  it('auto-recovers from a saved recovery code after the live credentials are gone', async () => {
+    const dir = await tempDir();
+    const config = loadConfig({
+      DEVICE_KEY_PATH: path.join(dir, 'device-key.json'),
+      CONTROL_PLANE_URL: 'http://127.0.0.1:1',
+    });
+    await writeStoredRecoveryCode(
+      recoveryCodePath(config.deviceKeyPath),
+      'krc_survived',
+    );
+    const { fetch, calls } = fakeFetch(() =>
+      jsonResponse({
+        workerId: 'worker-old',
+        sessionToken: 'session-recovered',
+        refreshToken: 'refresh-recovered',
+      }),
+    );
+    const client = new WorkerClient(config, { fetch });
+
+    await expect(establishSession({ config, client })).resolves.toEqual({
+      mode: 'recovered',
+      workerId: 'worker-old',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe('http://127.0.0.1:1/v1/worker/recover');
+    expect(calls[0]!.body).toMatchObject({ recoveryCode: 'krc_survived' });
+    expect(
+      await readStoredRefreshToken(refreshTokenPath(config.deviceKeyPath)),
+    ).toBe('refresh-recovered');
   });
 
   it('re-authenticates with the stored refresh token when ENROLL_TOKEN is absent', async () => {
@@ -249,7 +380,7 @@ describe('establishSession', () => {
     const client = new WorkerClient(config, { fetch });
 
     await expect(establishSession({ config, client })).rejects.toThrow(
-      /ENROLL_TOKEN is required for the first run/i,
+      /ENROLL_TOKEN or RECOVERY_CODE is required for the first run/i,
     );
     await expect(establishSession({ config, client })).rejects.toThrow(
       /KONX Worker app/,

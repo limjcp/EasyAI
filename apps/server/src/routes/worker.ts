@@ -13,6 +13,8 @@ import {
 } from '../workers/registry.js';
 import { HEARTBEAT_TTL_SECONDS } from '../redis/keys.js';
 import { checkWorkerRegisterRateLimit } from '../workers/registerRateLimit.js';
+import { checkWorkerRecoverRateLimit } from '../workers/recoverRateLimit.js';
+import { recoverWorker } from '../workers/recovery.js';
 import {
   assignmentParamsSchema,
   correlationId,
@@ -32,6 +34,16 @@ const registerSchema = z
     protocol_version: z.unknown().optional(),
     devicePublicKey: z.string().min(1).max(4096),
     enrollToken: z.string().min(1).max(256).optional(),
+    requestId: requestIdField,
+  })
+  .passthrough();
+
+const recoverySchema = z
+  .object({
+    protocolVersion: z.unknown().optional(),
+    protocol_version: z.unknown().optional(),
+    recoveryCode: z.string().min(1).max(128),
+    devicePublicKey: z.string().min(1).max(4096),
     requestId: requestIdField,
   })
   .passthrough();
@@ -128,6 +140,52 @@ export function registerWorkerRoutes(app: FastifyInstance): void {
               enrollToken: body.enrollToken,
             });
             return reply.code(201).send(result);
+          } catch (error) {
+            return handleRouteError(request, reply, error);
+          }
+        },
+      );
+
+      scope.post(
+        '/recover',
+        {
+          // Public and unauthenticated: keep request bodies and client IPs
+          // out of the default request log.
+          logLevel: 'warn',
+          onRequest: async (request, reply) => {
+            if (!checkWorkerRecoverRateLimit(request.ip)) {
+              return reply.code(429).send({ error: { code: 'RATE_LIMITED' } });
+            }
+          },
+        },
+        async (request, reply) => {
+          try {
+            const body = parse(recoverySchema, request.body, reply);
+            if (!body) {
+              return reply;
+            }
+
+            const protocolVersion =
+              body.protocolVersion ??
+              body.protocol_version ??
+              headerValue(request, 'x-protocol-version');
+            if (!protocolVersion) {
+              return sendError(reply, 400, 'VALIDATION_FAILED');
+            }
+            if (protocolVersion !== PROTOCOL_VERSION) {
+              return reply.code(410).send({
+                error: {
+                  code: 'PROTOCOL_INCOMPATIBLE',
+                  message: `expected protocol_version ${PROTOCOL_VERSION}`,
+                },
+              });
+            }
+
+            const result = await recoverWorker({
+              recoveryCode: body.recoveryCode,
+              devicePublicKey: body.devicePublicKey,
+            });
+            return reply.code(200).send(result);
           } catch (error) {
             return handleRouteError(request, reply, error);
           }

@@ -73,7 +73,7 @@ const categories: FaqCategory[] = [
         id: 'how-do-i-uninstall',
         question: 'How do I uninstall?',
         answer:
-          'Uninstall the app from Windows Settings → Apps, or drag the KONX Worker app to the Trash on macOS. Uninstalling removes local data from that PC but does not remove the worker from the network. Choose Revoke in the app while it is running to remove the worker; if the app cannot reach the server, pause it and retry revoke later. Upgrading from EasyAI Worker? The old EasyAI uninstaller removes the legacy wallet data in %APPDATA%\\EasyAI, so open KONX first: install KONX while EasyAI is still installed, open KONX once, confirm the KONX Credits tab shows the same balance and worker, and only then uninstall EasyAI.',
+          'Uninstall the app from Windows Settings → Apps, or drag the KONX Worker app to the Trash on macOS. Uninstalling removes the live local credentials from that PC but keeps the wallet recovery code on Windows, so a reinstall on the same account can restore the same wallet. Delete %APPDATA%\\KONX\\recovery-code manually before handing the computer to someone else. Uninstalling does not remove the worker from the network; choose Revoke in the app while it is running. If the app cannot reach the server, pause it and retry revoke later. Upgrading from EasyAI Worker? The old EasyAI uninstaller removes the legacy wallet data in %APPDATA%\\EasyAI, so open KONX first: install KONX while EasyAI is still installed, open KONX once, confirm the KONX tab shows the same balance and worker, and only then uninstall EasyAI.',
         links: [{ href: '/docs/worker/limits', label: 'Pause, resume, and revoke' }],
       },
     ],
@@ -165,7 +165,7 @@ const categories: FaqCategory[] = [
         id: 'are-credits-live',
         question: 'Are credits live?',
         answer:
-          'KONX credits are visible in the worker app’s KONX Credits tab, but they are internal accounting units: they cannot be spent, transferred, or cashed out, and they are not $KONX or any cryptocurrency. There are no published rates, no payout balance, and no public balance page.',
+          'KONX credits are visible in the worker app’s KONX tab, but they are internal accounting units: they cannot be spent, transferred, or cashed out, and they are not $KONX or any cryptocurrency. There are no published rates, no payout balance, and no public balance page.',
       },
       {
         id: 'how-much-does-electricity-cost',

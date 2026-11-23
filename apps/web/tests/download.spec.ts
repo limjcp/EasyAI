@@ -107,7 +107,7 @@ test('download page warns EasyAI users to migrate before uninstalling', async ({
   await expect(upgrade).toContainText(/do not delete %APPDATA%\\EasyAI manually/i);
   await expect(upgrade).toContainText(/Close EasyAI Worker/i);
   await expect(upgrade).toContainText(
-    /KONX Credits tab shows the same balance and worker/i,
+    /KONX tab shows the same balance and worker/i,
   );
   await expect(upgrade).toContainText(/Only then uninstall EasyAI Worker/i);
   await expect(upgrade).toContainText(/macOS: install the KONX DMG/i);

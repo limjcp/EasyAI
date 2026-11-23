@@ -23,6 +23,7 @@ import {
   lockWorkerEnrollToken,
   type WorkerEnrollTransaction,
 } from './enrollTokens.js';
+import { createWorkerRecoveryCode } from './recoveryCodes.js';
 import { getRedis } from '../redis/client.js';
 import {
   CAPACITY_TTL_SECONDS,
@@ -130,6 +131,8 @@ export interface RegisteredWorker {
   workerId: string;
   sessionToken: string;
   refreshToken: string;
+  /** Returned once on fresh registration; absent when resuming/recovering. */
+  recoveryCode?: string;
 }
 
 /**
@@ -196,7 +199,7 @@ async function insertWorkerAndSession(
     devicePublicKey: string;
     protocolVersion: string;
   },
-): Promise<{ workerId: string; sessionId: string }> {
+): Promise<{ workerId: string; sessionId: string; recoveryCode: string }> {
   const [worker] = await tx
     .insert(workers)
     .values({
@@ -229,7 +232,15 @@ async function insertWorkerAndSession(
   // account and a failed registration never leaves an orphan wallet behind.
   await ensureWorkerCreditAccount(tx, worker.id);
 
-  return { workerId: worker.id, sessionId: session.id };
+  // One recovery code per fresh enrollment. The plaintext is returned to the
+  // sidecar exactly once; only its peppered hash is stored.
+  const recovery = await createWorkerRecoveryCode(tx, worker.id);
+
+  return {
+    workerId: worker.id,
+    sessionId: session.id,
+    recoveryCode: recovery.code,
+  };
 }
 
 /**
@@ -244,7 +255,7 @@ async function registerPublicWorker(
   protocolVersion: string,
   devicePublicKey: string,
 ): Promise<RegisteredWorker> {
-  const { workerId, sessionId } = await db.transaction(async (tx) => {
+  const { workerId, sessionId, recoveryCode } = await db.transaction(async (tx) => {
     const locked = await lockWorkerEnrollToken(tx, token);
     if (locked.status === 'used') {
       throw new WorkerRegistryError(
@@ -277,6 +288,7 @@ async function registerPublicWorker(
     workerId,
     sessionToken: await mintSessionToken(workerId, sessionId),
     refreshToken: await mintRefreshToken(workerId, sessionId),
+    recoveryCode,
   };
 }
 
@@ -335,7 +347,7 @@ export async function registerWorker(
   // Consume before writing so a crash cannot leave a replayable token.
   consumedEnrollTokens.add(token);
 
-  const { workerId, sessionId } = await db.transaction(async (tx) => {
+  const { workerId, sessionId, recoveryCode } = await db.transaction(async (tx) => {
     // Same transaction-aware owner path as public tokens: no second pool
     // client while this transaction is open.
     const ownerUserId = await resolveSeedOwnerId(tx);
@@ -350,6 +362,7 @@ export async function registerWorker(
     workerId,
     sessionToken: await mintSessionToken(workerId, sessionId),
     refreshToken: await mintRefreshToken(workerId, sessionId),
+    recoveryCode,
   };
 }
 

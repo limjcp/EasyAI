@@ -1,8 +1,11 @@
 ; KONX Worker NSIS uninstall hooks (native worker app, Task 6).
 ;
 ; Product promise documented in README.md:
-; - device credentials are ALWAYS removed on uninstall (device key + refresh
-;   token + policy); a stale credential must never survive the app;
+; - live device credentials are ALWAYS removed on uninstall (device key +
+;   refresh token + policy); a stale live session must never survive the app;
+; - `recovery-code` is deliberately kept so a reinstall on the same Windows
+;   account can restore the same wallet. Delete it manually before handing the
+;   computer to someone else;
 ; - the downloaded model cache is large and optional, so an interactive
 ;   uninstall asks before deleting it. A silent uninstall keeps the cache.
 ;

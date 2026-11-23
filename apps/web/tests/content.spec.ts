@@ -17,7 +17,7 @@ test('worker install docs explain the EasyAI upgrade order', async ({ page }) =>
   expect(text).toContain('Install KONX while EasyAI Worker is still installed');
   expect(text).toMatch(/do\s+not delete %APPDATA%\\EasyAI manually/);
   expect(text).toContain('Close EasyAI Worker, then open KONX once');
-  expect(text).toContain('KONX Credits tab shows the same balance and worker');
+  expect(text).toContain('KONX tab shows the same balance and worker');
   expect(text).toContain('Only then uninstall EasyAI Worker');
   expect(text).toContain('macOS, install the KONX DMG');
   expect(text).toContain('old EasyAI uninstaller removes its local wallet data');
@@ -37,7 +37,7 @@ test('FAQ describes KONX credits as internal and non-spendable', async ({ page }
   await page.goto('/faq');
   const credits = page.locator('#are-credits-live');
   await credits.getByText('Are credits live?').click();
-  await expect(credits).toContainText(/visible in the worker app’s KONX Credits tab/i);
+  await expect(credits).toContainText(/visible in the worker app’s KONX tab/i);
   await expect(credits).toContainText(/cannot be spent, transferred, or cashed out/i);
   await expect(credits).toContainText(/not \$KONX/i);
 });

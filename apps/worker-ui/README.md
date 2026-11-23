@@ -63,9 +63,12 @@ installer (Slice E). The build script smoke-runs the packaged executable
 (first-run credential error) and the installer is renamed to
 `KONX-Worker-Setup.exe` by `scripts/name-installer.mjs`.
 
-Uninstall removes `%APPDATA%\KONX\device-key.json`, `refresh-token`, and
-`policy.json`; `src-tauri/windows/hooks.nsh` asks before deleting the model
-cache (silent uninstall keeps it).
+Uninstall removes the live credentials `%APPDATA%\KONX\device-key.json`,
+`refresh-token`, and `policy.json`, but deliberately keeps `recovery-code` so a
+reinstall on the same Windows account can restore the same wallet. Delete
+`recovery-code` manually before handing the computer to someone else.
+`src-tauri/windows/hooks.nsh` asks before deleting the model cache (silent
+uninstall keeps it).
 
 The old EasyAI app is a separate install with its own uninstaller, which
 deletes legacy files under `%APPDATA%\EasyAI` (including `device-key.json`,
@@ -157,16 +160,17 @@ apps/worker-ui/
 ## Core contract (frozen for Task 5)
 
 - Data dir: `%APPDATA%/KONX` with `policy.json`, `device-key.json`,
-  `model-cache/`, `logs/`, and `refresh-token` (written by the sidecar after
-  enrollment; owner-only, never an enroll token). On first launch the three
-  session files are copied from `%APPDATA%/EasyAI` when missing; if the copy
-  fails the app runs from the legacy folder and `dataDirStatus` reports
-  `legacyFallback: true`.
+  `model-cache/`, `logs/`, `refresh-token`, and `recovery-code` (both written
+  by the sidecar; owner-only). The uninstaller removes the live credentials
+  but keeps `recovery-code` so a reinstall can restore the same wallet. On
+  first launch the three session files are copied from `%APPDATA%/EasyAI` when
+  missing; if the copy fails the app runs from the legacy folder and
+  `dataDirStatus` reports `legacyFallback: true`.
 - Commands: `spawnSidecar(env) → handle`, `killSidecar(handle, graceMs=5000)`,
   `sidecarStatus(handle)`, plus `pauseSidecar`/`resumeSidecar` (tray),
-  `coreStatus`, `dataDir`, `dataDirStatus`, `loadPolicy`, `savePolicy`, and
-  `readLogTail(path, maxBytes)` for the diagnostics bundle (path is restricted
-  to `logs/`).
+  `coreStatus`, `dataDir`, `dataDirStatus`, `readRecoveryCode`, `loadPolicy`,
+  `savePolicy`, and `readLogTail(path, maxBytes)` for the diagnostics bundle
+  (path is restricted to `logs/`).
 - `policy.json` fields: `enabled`, `backend`, `ollamaModel`, `ollamaHost`,
   `vramBudgetMiB`, `modelStorageQuotaBytes`, `idleOnlyMinutes`, `activeHours?`,
   `autostart`. `activeHours` is

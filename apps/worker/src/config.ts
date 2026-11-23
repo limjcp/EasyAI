@@ -26,6 +26,11 @@ export interface WorkerConfig {
    * refresh token persisted next to the device key (R-1).
    */
   enrollToken?: string;
+  /**
+   * Backup code for an existing worker/wallet. Used only when re-installing on
+   * a new device; a normal restart resumes the saved refresh token instead.
+   */
+  recoveryCode?: string;
   /** JSON file holding this device's Ed25519 keypair. */
   deviceKeyPath: string;
   /**
@@ -169,6 +174,7 @@ export function advertisedBackend(
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
   const enrollToken = env.ENROLL_TOKEN?.trim() || undefined;
+  const recoveryCode = env.RECOVERY_CODE?.trim() || undefined;
 
   const role = readRole(env);
 
@@ -214,6 +220,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
   return {
     controlPlaneUrl: readControlPlaneUrl(env),
     ...(enrollToken === undefined ? {} : { enrollToken }),
+    ...(recoveryCode === undefined ? {} : { recoveryCode }),
     deviceKeyPath,
     backend,
     role,

@@ -100,6 +100,8 @@ export interface RegisteredWorker {
   workerId: string;
   sessionToken: string;
   refreshToken: string;
+  /** Present on a fresh registration; absent on recovery/resume responses. */
+  recoveryCode?: string;
 }
 
 /**
@@ -631,6 +633,45 @@ export class WorkerClient {
       typeof result.refreshToken !== 'string'
     ) {
       throw protocolError('malformed register response');
+    }
+
+    this.workerId = result.workerId;
+    this.sessionToken = result.sessionToken;
+    this.refreshToken = result.refreshToken;
+    return result;
+  }
+
+  /**
+   * Restores an existing worker/wallet on a new install using its one-time
+   * backup code. The server rotates the device key, ends old sessions, and
+   * returns a fresh session/refresh pair. The recovery code itself is written
+   * by `establishSession`, not by the client.
+   */
+  async recover(recoveryCode: string): Promise<RegisteredWorker> {
+    const code = recoveryCode.trim();
+    if (code.length === 0) {
+      throw new Error('RECOVERY_CODE is required to restore a saved worker');
+    }
+    const devicePublicKey = await this.ensureDevicePublicKey();
+    const result = await this.request<RegisteredWorker>(
+      '/v1/worker/recover',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          protocolVersion: PROTOCOL_VERSION,
+          devicePublicKey,
+          recoveryCode: code,
+        }),
+      },
+      { authenticated: false, allowRefresh: false },
+    );
+
+    if (
+      typeof result?.workerId !== 'string' ||
+      typeof result.sessionToken !== 'string' ||
+      typeof result.refreshToken !== 'string'
+    ) {
+      throw protocolError('malformed recover response');
     }
 
     this.workerId = result.workerId;

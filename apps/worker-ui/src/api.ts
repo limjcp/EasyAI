@@ -155,6 +155,10 @@ export const api = {
   dataDirStatus(): Promise<DataDirStatus> {
     return invoke<DataDirStatus>('dataDirStatus');
   },
+  /** Saved wallet recovery code, or null before this install has enrolled. */
+  readRecoveryCode(): Promise<string | null> {
+    return invoke<string | null>('readRecoveryCode');
+  },
   loadPolicy(): Promise<Policy | null> {
     return invoke<Policy | null>('loadPolicy');
   },

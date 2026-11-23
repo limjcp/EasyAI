@@ -256,6 +256,30 @@ fn dataDir(state: State<'_, AppState>) -> String {
     state.data_dir.display().to_string()
 }
 
+/// The saved wallet recovery code, written by the sidecar after enrollment or
+/// recovery. Reading it never creates one; `None` means this install has not
+/// enrolled yet (or the code file was removed).
+#[allow(non_snake_case)]
+#[tauri::command]
+fn readRecoveryCode(state: State<'_, AppState>) -> Result<Option<String>, CoreError> {
+    let path = state.data_dir.join("recovery-code");
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => {
+            let code = raw.trim();
+            if code.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(code.to_string()))
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(CoreError::new(
+            "RECOVERY_CODE_READ",
+            format!("cannot read the wallet recovery code: {error}"),
+        )),
+    }
+}
+
 /// `dataDirStatus` → resolved data directory plus the safety-critical legacy
 /// fallback notice. The frontend must keep the warning visible until it clears.
 #[derive(Serialize)]
@@ -493,6 +517,7 @@ pub fn run() {
             coreStatus,
             dataDir,
             dataDirStatus,
+            readRecoveryCode,
             loadPolicy,
             savePolicy,
             checkWorkerSetup,

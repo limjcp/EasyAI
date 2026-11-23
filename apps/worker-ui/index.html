@@ -186,15 +186,38 @@
         <p id="enroll-existing" class="hint" hidden></p>
 
         <form id="enroll-form" class="stack" novalidate>
-          <label for="enroll-token">Enrollment token</label>
-          <input
-            id="enroll-token"
-            name="enroll-token"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="enr_…"
-          />
+          <label class="check">
+            <input id="enroll-restore" type="checkbox" />
+            Restore an existing wallet with a recovery code
+          </label>
+
+          <div id="enroll-token-field" class="stack">
+            <label for="enroll-token">Enrollment token</label>
+            <input
+              id="enroll-token"
+              name="enroll-token"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="enr_…"
+            />
+          </div>
+
+          <div id="enroll-recovery-field" class="stack" hidden>
+            <label for="enroll-recovery-code">Wallet recovery code</label>
+            <input
+              id="enroll-recovery-code"
+              name="enroll-recovery-code"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="krc_…"
+            />
+            <p class="hint">
+              Use the recovery code shown on the KONX credits screen before you
+              uninstalled or moved to this computer.
+            </p>
+          </div>
 
           <label for="control-plane-url">KONX server address</label>
           <input
@@ -528,8 +551,30 @@
 
         <p class="hint credits-note">
           Your balance belongs to the saved worker session on this device.
-          Clearing app data or re-enrolling creates a new worker and wallet.
+          Keep the recovery code below to restore it after a reinstall or on
+          another computer. Clearing app data without that code creates a new
+          worker and wallet.
         </p>
+
+        <section class="credits-recovery" aria-labelledby="credits-recovery-title">
+          <h3 id="credits-recovery-title">Wallet recovery code</h3>
+          <p class="hint">
+            Keep this code private. It restores this wallet if you reinstall
+            KONX or move to another computer.
+          </p>
+          <div class="credits-recovery-row">
+            <code id="credits-recovery-code">Not available yet</code>
+            <button id="credits-recovery-copy" type="button" class="secondary" hidden>
+              Copy
+            </button>
+          </div>
+          <p
+            id="credits-recovery-status"
+            class="hint"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </section>
       </section>
 
       <section

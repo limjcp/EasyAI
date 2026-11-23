@@ -123,7 +123,7 @@ function smokeTest(executable) {
   } catch (error) {
     output = `${error.stdout ?? ''}${error.stderr ?? ''}`;
   }
-  if (!output.includes('ENROLL_TOKEN is required for the first run')) {
+  if (!output.includes('ENROLL_TOKEN or RECOVERY_CODE is required for the first run')) {
     fail(
       `packaged sidecar smoke test failed: expected the first-run credential error, got:\n${output}`,
     );

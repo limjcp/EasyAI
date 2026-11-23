@@ -23,12 +23,12 @@ those session files on first launch. Keep the old app installed until that copy 
 1. Install KONX while EasyAI Worker is still installed. Do not uninstall EasyAI first, and do
    not delete `%APPDATA%\EasyAI` manually.
 2. Close EasyAI Worker, then open KONX once.
-3. Confirm the KONX Credits tab shows the same balance and worker. If it does not, stop and
+3. Confirm the KONX tab shows the same balance and worker. If it does not, stop and
    retry before removing anything.
 4. Only then uninstall EasyAI Worker.
 
 On macOS, install the KONX DMG while the old EasyAI app is still installed, open KONX once,
-confirm the balance in the KONX Credits tab, then remove the old EasyAI app.
+confirm the balance in the KONX tab, then remove the old EasyAI app.
 
 The old EasyAI uninstaller removes its local wallet data. If it runs before KONX copies the
 wallet, the balance can be lost.
@@ -122,6 +122,17 @@ LFM3, then choose **Check again**.
 The token is used once and discarded; it is never written to disk. The app stores a rotating
 device session instead, so later starts do not need the enrollment token.
 
+## Save your wallet recovery code
+
+After enrollment, the **KONX credits** tab shows a recovery code beginning with `krc_`. It restores
+the same worker and wallet after a reinstall or on another computer. Copy it and keep it private:
+anyone with the code can recover that wallet.
+
+To use it, tick **Restore an existing wallet with a recovery code** on the Enroll tab and paste the
+code. On Windows, a normal reinstall on the same account restores automatically because the
+uninstaller keeps the local recovery-code file while removing the live device credentials. Delete
+that file manually if you are handing the computer to someone else.
+
 ## Run real inference
 
 The Setup tab leaves the app on the Ollama runner with the `lfm3` model. That is the real inference
@@ -138,6 +149,7 @@ The app keeps local state under `%APPDATA%\KONX` on Windows and
 | `policy.json` | The contributor limits written by the Limits screen. |
 | `device-key.json` | Ed25519 device keypair; only the public key is sent. |
 | `refresh-token` | Rotating device session; never the enrollment token. |
+| `recovery-code` | Wallet recovery code, kept by the Windows uninstaller. |
 | `logs\sidecar-*.log` | Per-launch sidecar logs used by diagnostics. |
 | `model-cache\` | Content-addressed GGUF cache for the llama.cpp backend. |
 

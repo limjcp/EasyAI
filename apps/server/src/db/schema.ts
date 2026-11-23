@@ -141,6 +141,35 @@ export const workerSessions = pgTable('worker_sessions', {
 });
 
 /**
+ * Reusable wallet-recovery codes. Only the peppered SHA-256 hash is stored;
+ * the `krc_` code is returned once at registration and written to the
+ * worker's owner-only data directory by the sidecar.
+ */
+export const workerRecoveryCodes = pgTable(
+  'worker_recovery_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workerId: uuid('worker_id')
+      .notNull()
+      .references(() => workers.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    codePrefix: text('code_prefix').notNull(),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    lastUsedAt: tz('last_used_at'),
+    revokedAt: tz('revoked_at'),
+  },
+  (table) => ({
+    codeHashUnique: uniqueIndex(
+      'worker_recovery_codes_code_hash_unique',
+    ).on(table.codeHash),
+    workerIdx: index('worker_recovery_codes_worker_idx').on(
+      table.workerId,
+      table.revokedAt,
+    ),
+  }),
+);
+
+/**
  * Single-use public enrollment tokens. Only the peppered SHA-256 hash is
  * stored; the raw `enr_` token is returned once and never persisted. A token
  * is redeemable while `consumed_at` is null and `expires_at` is in the future.

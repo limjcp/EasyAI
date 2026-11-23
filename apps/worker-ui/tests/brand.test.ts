@@ -27,4 +27,13 @@ describe('KONX worker branding', () => {
     expect(STATE_HINT.IDLE).not.toContain('EasyAI');
     expect(diagnosticsFileName(new Date('2026-11-21T12:34:56.789Z'))).toMatch(/^konx-worker-diagnostics-/);
   });
+
+  it('offers wallet recovery on Enroll and shows the saved code on Credits', () => {
+    expect(html).toContain('id="enroll-restore"');
+    expect(html).toContain('id="enroll-recovery-code"');
+    expect(html).toContain('id="credits-recovery-code"');
+    expect(html).toContain('id="credits-recovery-copy"');
+    expect(html).toContain('Wallet recovery code');
+    expect(html).toContain('Keep this code private');
+  });
 });

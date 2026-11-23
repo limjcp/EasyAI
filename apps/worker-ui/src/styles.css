@@ -620,6 +620,41 @@ progress {
   border-top: 1px solid var(--line);
 }
 
+.credits-recovery {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.credits-recovery h3 {
+  margin: 0 0 8px;
+}
+
+.credits-recovery-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.credits-recovery-row code {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.credits-recovery-row button {
+  min-height: 44px;
+}
+
 .chat-header {
   display: flex;
   flex-wrap: wrap;

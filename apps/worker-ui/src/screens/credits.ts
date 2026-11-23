@@ -1,4 +1,4 @@
-import type { WalletEvent } from '../api';
+import { api, errorMessage, type WalletEvent } from '../api';
 import type { Controller, StatusSnapshot } from '../controller';
 import { element } from '../dom';
 
@@ -157,6 +157,72 @@ export function mountCredits(controller: Controller): void {
   const list = element<HTMLUListElement>(document, '#credits-list');
   const emptyLine = element<HTMLElement>(document, '#credits-empty');
   const errorLine = element<HTMLElement>(document, '#credits-error');
+  const recoveryCode = element<HTMLElement>(document, '#credits-recovery-code');
+  const recoveryCopy = element<HTMLButtonElement>(
+    document,
+    '#credits-recovery-copy',
+  );
+  const recoveryStatus = element<HTMLElement>(
+    document,
+    '#credits-recovery-status',
+  );
+
+  let savedRecoveryCode: string | null = null;
+  let recoveryLoadInFlight = false;
+
+  const loadRecoveryCode = async (): Promise<void> => {
+    if (recoveryLoadInFlight) {
+      return;
+    }
+    recoveryLoadInFlight = true;
+    try {
+      const code = await api.readRecoveryCode();
+      if (code === null || code.length === 0) {
+        savedRecoveryCode = null;
+        recoveryCode.textContent = 'Available after this computer enrolls.';
+        recoveryCopy.hidden = true;
+        recoveryStatus.textContent = '';
+        return;
+      }
+      savedRecoveryCode = code;
+      recoveryCode.textContent = code;
+      recoveryCopy.hidden = false;
+      recoveryStatus.textContent =
+        'Anyone with this code can restore this wallet. Keep it private.';
+    } catch (error) {
+      recoveryStatus.textContent = `The recovery code could not be read: ${errorMessage(error)}`;
+    } finally {
+      recoveryLoadInFlight = false;
+    }
+  };
+
+  recoveryCopy.addEventListener('click', () => {
+    if (savedRecoveryCode === null) {
+      return;
+    }
+    const clipboard = navigator.clipboard;
+    if (clipboard === undefined) {
+      recoveryStatus.textContent =
+        'Copying is unavailable here. Select the code and copy it manually.';
+      return;
+    }
+    void clipboard.writeText(savedRecoveryCode).then(
+      () => {
+        recoveryStatus.textContent = 'Recovery code copied.';
+      },
+      () => {
+        recoveryStatus.textContent =
+          'Copying failed. Select the code and copy it manually.';
+      },
+    );
+  });
+
+  void loadRecoveryCode();
+  window.setInterval(() => {
+    if (savedRecoveryCode === null) {
+      void loadRecoveryCode();
+    }
+  }, 10_000);
 
   const render = (snapshot: StatusSnapshot): void => {
     const view = buildCreditsView(snapshot);
