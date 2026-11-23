@@ -56,7 +56,8 @@ current desktop policy. Do not assume they are active.
   sidecar. If the server call fails, nothing local is removed, so you can
   retry.
 
-Uninstalling removes local data from this PC but does not unenroll the worker.
+Uninstalling removes the live local credentials from this PC but keeps the
+wallet recovery code on Windows, so a reinstall can restore the same wallet.
 Choose **Revoke** in the app while it is running to remove the worker from the
 network.
 
