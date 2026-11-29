@@ -27,17 +27,18 @@ test('download page shows both platforms, ongoing beta, and unsigned warnings', 
     page.getByRole('heading', { level: 1, name: 'Run KONX Worker on your PC.' }),
   ).toBeVisible();
   await expect(page.locator('body')).toContainText('KONX Worker');
-  await expect(page.locator('body')).toContainText('not scheduled for deletion');
+  await expect(page.locator('body')).toContainText('This is a public beta');
   await expect(page.locator('body')).not.toContainText('deleted on');
+  await expect(page.locator('body')).not.toContainText('shutdown date');
   await expect(
     page.getByText('How do I keep my credits after reinstalling?'),
   ).toBeVisible();
 
   const beta = page.getByRole('complementary', {
-    name: /not scheduled for deletion/i,
+    name: /this is a public beta/i,
   });
   await expect(beta).toBeVisible();
-  await expect(beta).toContainText(/public beta with no shutdown date/i);
+  await expect(beta).toContainText(/Workers can connect/i);
   await expect(beta).toContainText(/Unsigned — SmartScreen will warn/i);
 
   await expect(

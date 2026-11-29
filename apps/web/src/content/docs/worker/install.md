@@ -10,8 +10,7 @@ beta, download the installer and get a one-time enrollment token from the
 [download page](/download). Worker contribution is open during the beta; the inference API
 stays invite-only, and contributing does not create an API key.
 
-The public beta is ongoing. The hosted control plane is not scheduled for deletion, so workers can
-keep connecting and the download page can keep issuing enrollment tokens.
+This is a public beta. Workers can connect, and the download page can issue enrollment tokens.
 
 ## Upgrading from EasyAI Worker
 
@@ -154,11 +153,6 @@ The app keeps local state under `%APPDATA%\KONX` on Windows and
 
 The worker connects outbound to the control plane. Contributors do not need to open inbound
 firewall ports.
-
-## Availability
-
-There is no scheduled shutdown date. The control plane remains available for the public beta, and
-the worker can keep connecting while the beta is open.
 
 ## Next steps
 

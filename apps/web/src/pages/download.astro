@@ -60,11 +60,7 @@ const faqs = [
     answer:
       'The Windows build is unsigned, so SmartScreen may show “Windows protected your PC”. Verify the SHA-256, then choose More info → Run anyway. A signed build is planned, not available.',
   },
-  {
-    question: 'Is there a shutdown date?',
-    answer:
-      'No. The control plane is not scheduled for deletion. The public beta remains open, workers can keep connecting, and this page can keep issuing enrollment tokens.',
-  },
+
 ];
 ---
 
@@ -92,14 +88,13 @@ const faqs = [
       <aside class="beta" aria-labelledby="beta-title">
         <div class="beta__head">
           <p class="beta__label">Beta notice</p>
-          <span class="beta__tag">Ongoing</span>
+          <span class="beta__tag">Beta</span>
         </div>
         <h2 class="beta__title" id="beta-title">
-          The control plane is live and not scheduled for deletion.
+          This is a public beta.
         </h2>
         <p class="beta__body">
-          This is a public beta with no shutdown date. Workers can keep connecting, and this page
-          can keep issuing enrollment tokens.
+          Workers can connect, and this page can issue enrollment tokens.
         </p>
         <dl class="beta__facts">
           <div>
