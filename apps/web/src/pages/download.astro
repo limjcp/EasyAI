@@ -61,16 +61,16 @@ const faqs = [
       'The Windows build is unsigned, so SmartScreen may show “Windows protected your PC”. Verify the SHA-256, then choose More info → Run anyway. A signed build is planned, not available.',
   },
   {
-    question: 'What happens on 30 November 2026?',
+    question: 'Is there a shutdown date?',
     answer:
-      'The control plane is deleted at 11:59 PM ET (1 December 2026, 04:59 UTC). Workers stop connecting, and this page can no longer issue enrollment tokens. Treat this public beta as temporary.',
+      'No. The control plane is not scheduled for deletion. The public beta remains open, workers can keep connecting, and this page can keep issuing enrollment tokens.',
   },
 ];
 ---
 
 <BaseLayout
   title="Download the worker"
-  description="Download the KONX Worker for Windows or macOS, get a one-time enrollment token, and contribute spare GPU or CPU time. The public beta ends 30 November 2026, 11:59 PM ET (1 December 2026, 04:59 UTC). The API stays invite-only."
+  description="Download the KONX Worker for Windows or macOS, get a one-time enrollment token, and contribute spare GPU or CPU time. The API stays invite-only."
   canonicalPath="/download"
 >
   <section class="hero" aria-labelledby="download-title">
@@ -92,15 +92,14 @@ const faqs = [
       <aside class="beta" aria-labelledby="beta-title">
         <div class="beta__head">
           <p class="beta__label">Beta notice</p>
-          <span class="beta__tag">Temporary</span>
+          <span class="beta__tag">Ongoing</span>
         </div>
         <h2 class="beta__title" id="beta-title">
-          This control plane is deleted on 30 November 2026, 11:59 PM ET (1 December 2026, 04:59
-          UTC).
+          The control plane is live and not scheduled for deletion.
         </h2>
         <p class="beta__body">
-          This is a temporary public beta. After that date, workers stop connecting and this page
-          can no longer issue enrollment tokens.
+          This is a public beta with no shutdown date. Workers can keep connecting, and this page
+          can keep issuing enrollment tokens.
         </p>
         <dl class="beta__facts">
           <div>

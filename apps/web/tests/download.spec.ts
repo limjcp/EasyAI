@@ -18,7 +18,7 @@ async function mockEnrollment(
   );
 }
 
-test('download page shows both platforms, beta expiry, and unsigned warnings', async ({
+test('download page shows both platforms, ongoing beta, and unsigned warnings', async ({
   page,
 }) => {
   await page.goto('/download');
@@ -27,17 +27,17 @@ test('download page shows both platforms, beta expiry, and unsigned warnings', a
     page.getByRole('heading', { level: 1, name: 'Run KONX Worker on your PC.' }),
   ).toBeVisible();
   await expect(page.locator('body')).toContainText('KONX Worker');
-  await expect(page.locator('body')).toContainText('30 November 2026');
-  await expect(page.locator('body')).not.toContainText('22 November 2026');
+  await expect(page.locator('body')).toContainText('not scheduled for deletion');
+  await expect(page.locator('body')).not.toContainText('deleted on');
   await expect(
     page.getByText('How do I keep my credits after reinstalling?'),
   ).toBeVisible();
 
   const beta = page.getByRole('complementary', {
-    name: /control plane is deleted on 30 November 2026/i,
+    name: /not scheduled for deletion/i,
   });
   await expect(beta).toBeVisible();
-  await expect(beta).toContainText(/temporary public beta/i);
+  await expect(beta).toContainText(/public beta with no shutdown date/i);
   await expect(beta).toContainText(/Unsigned — SmartScreen will warn/i);
 
   await expect(
