@@ -5,8 +5,8 @@ import { element } from '../dom';
 /**
  * First-run setup. The Rust core owns the download/install/pull work and
  * exposes a small status snapshot; this screen only starts it and renders
- * progress. The Ollama installer is verified against a pinned SHA-256 before
- * it is executed.
+ * progress. The pinned Ollama package is verified against its SHA-256 before
+ * it is installed.
  */
 export function mountSetup(controller: Controller): void {
   const stateLine = element<HTMLElement>(document, '#setup-state');

@@ -43,7 +43,7 @@ const faqs = [
   {
     question: 'Do I need to install Ollama?',
     answer:
-      'No, not on Windows. Open the app’s Setup tab and choose Set up automatically. The app downloads a pinned Ollama installer, verifies its SHA-256, installs it, starts the local server, and pulls LFM3. The download is about 3 GB. On macOS, install Ollama manually and then choose Check again.',
+      'No. Open the app’s Setup tab and choose Set up automatically. The app downloads a pinned Ollama package, verifies its SHA-256, installs it, starts the local server, and pulls LFM3. The download is about 3 GB on Windows and about 1.5 GB on macOS.',
   },
   {
     question: 'Do I need an account?',
@@ -225,8 +225,7 @@ const faqs = [
 
           <p class="platform__note">
             Open the DMG and drag KONX Worker to Applications. The app is signed and notarized.
-            Automatic Ollama setup is Windows-only for now; on macOS, install Ollama, pull LFM3,
-            then choose Check again in the app.
+            The Setup tab installs Ollama and pulls LFM3 automatically.
           </p>
         </article>
       </div>
@@ -308,10 +307,9 @@ const faqs = [
             <div>
               <h3>Set up Ollama and LFM3</h3>
               <p>
-                Windows: open the Setup tab and choose <strong>Set up automatically</strong>. The
-                app downloads the pinned Ollama installer, verifies its checksum, installs it, and
-                pulls LFM3. macOS: install Ollama, run <code>ollama pull lfm3</code>, then choose
-                <strong>Check again</strong> in the app.
+                Open the Setup tab and choose <strong>Set up automatically</strong>. The app
+                downloads the pinned Ollama package, verifies its checksum, installs it, and pulls
+                LFM3 on Windows and macOS.
               </p>
             </div>
           </li>

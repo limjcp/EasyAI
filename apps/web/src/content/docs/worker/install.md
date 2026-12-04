@@ -95,17 +95,15 @@ The app installs the engine and model for you:
 
 1. Open the **Setup** tab.
 2. Choose **Set up automatically**.
-3. Keep the app open while it downloads about 3 GB. It downloads the pinned Ollama installer,
-   verifies its SHA-256 before running it, starts the local Ollama server, and pulls
+3. Keep the app open while it downloads Ollama and LFM3. On Windows the app runs the pinned Ollama
+   installer; on macOS it extracts the pinned Ollama package into the KONX data folder. Both
+   platforms verify the SHA-256 before installing, start the local Ollama server, and pull
    `lfm3:latest`.
 4. Wait for **Ready for work**, then choose **Continue to enrollment**.
 
 You do not need to install Ollama separately or run `ollama pull`. The app only starts an Ollama
 server it launched itself and stops that server when the app exits. If setup fails, use **Check
 again** and read the error shown in the app.
-
-The automatic installer is Windows-only in this release. On macOS, install Ollama yourself, pull
-LFM3, then choose **Check again**.
 
 ## Enroll
 

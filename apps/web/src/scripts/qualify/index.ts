@@ -318,7 +318,7 @@ function otherOsView(hardware: HardwareEstimate): ResultView {
     meter: null,
     meterLabel: '',
     specs: detectedSpecs(hardware, null, false),
-    note: 'The worker app runs on Windows 10/11 64-bit and macOS 11 Big Sur or later. Automatic Ollama setup is Windows-only; on macOS, install Ollama and pull LFM3. Linux and other systems cannot contribute today.',
+    note: 'The worker app runs on Windows 10/11 64-bit and macOS 11 Big Sur or later. Automatic Ollama setup works on both; Linux and other systems cannot contribute today.',
     fine: 'Nothing was uploaded. The native worker app is authoritative.',
     actions: [
       { label: 'Request API access', href: '#invite', primary: true },

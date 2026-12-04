@@ -1,9 +1,13 @@
-//! One-click worker setup for Windows.
+//! One-click worker setup for Windows and macOS.
 //!
 //! The user should only have to install KONX Worker. This module detects
 //! whether Ollama and the LFM3 model are present, downloads the pinned Ollama
-//! installer when needed, verifies its SHA-256, runs it silently, starts the
-//! local Ollama server, and pulls `lfm3:latest` while reporting progress.
+//! package when needed, verifies its SHA-256, installs it, starts the local
+//! Ollama server, and pulls `lfm3:latest` while reporting progress.
+//!
+//! On Windows the pinned installer runs silently. On macOS the pinned
+//! `ollama-darwin.tgz` is extracted into the app data directory, so setup does
+//! not need an administrator password or an app install.
 //!
 //! The network and process work happens on a background thread. The Tauri shell
 //! only reads a shared status snapshot, so the webview never blocks.
@@ -21,11 +25,22 @@ use std::time::{Duration, Instant};
 
 /// Pinned Ollama release used by the one-click setup.
 pub const OLLAMA_VERSION: &str = "0.40.16";
+#[cfg(windows)]
 pub const OLLAMA_SETUP_URL: &str =
     "https://github.com/ollama/ollama/releases/download/v0.40.16/OllamaSetup.exe";
+#[cfg(windows)]
 pub const OLLAMA_SETUP_SHA256: &str =
     "84db4f756ddc9e091142a85cdc0f7ae5db68bc9b3e075f114388b326f8ed912d";
+#[cfg(windows)]
 pub const OLLAMA_SETUP_BYTES: u64 = 1_857_663_944;
+#[cfg(target_os = "macos")]
+pub const OLLAMA_DARWIN_URL: &str =
+    "https://github.com/ollama/ollama/releases/download/v0.40.16/ollama-darwin.tgz";
+#[cfg(target_os = "macos")]
+pub const OLLAMA_DARWIN_SHA256: &str =
+    "a743717494315da7cd352982b805f6b992d4b4452ca117fd5fbf86c4ee46fca0";
+#[cfg(target_os = "macos")]
+pub const OLLAMA_DARWIN_BYTES: u64 = 186_116_182;
 pub const OLLAMA_MODEL: &str = "lfm3:latest";
 pub const OLLAMA_API: &str = "http://127.0.0.1:11434";
 
@@ -236,14 +251,35 @@ fn detect() -> Detection {
 
 fn find_ollama() -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join("Programs").join("Ollama"));
+
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join("Programs").join("Ollama"));
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles") {
+            candidates.push(PathBuf::from(program_files).join("Ollama"));
+        }
+        if let Some(program_files_x86) = std::env::var_os("ProgramFiles(x86)") {
+            candidates.push(PathBuf::from(program_files_x86).join("Ollama"));
+        }
     }
-    if let Some(program_files) = std::env::var_os("ProgramFiles") {
-        candidates.push(PathBuf::from(program_files).join("Ollama"));
-    }
-    if let Some(program_files_x86) = std::env::var_os("ProgramFiles(x86)") {
-        candidates.push(PathBuf::from(program_files_x86).join("Ollama"));
+
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(managed_ollama_dir());
+        if let Some(home) = std::env::var_os("HOME") {
+            candidates.push(
+                PathBuf::from(home)
+                    .join("Applications")
+                    .join("Ollama.app")
+                    .join("Contents")
+                    .join("Resources"),
+            );
+        }
+        candidates.push(PathBuf::from("/Applications/Ollama.app/Contents/Resources"));
+        candidates.push(PathBuf::from("/usr/local/bin"));
+        candidates.push(PathBuf::from("/opt/homebrew/bin"));
     }
 
     for directory in candidates {
@@ -269,6 +305,13 @@ fn ollama_exe_name() -> &'static str {
     } else {
         "ollama"
     }
+}
+
+#[cfg(target_os = "macos")]
+fn managed_ollama_dir() -> PathBuf {
+    crate::paths::data_dir()
+        .join("ollama-bin")
+        .join(OLLAMA_VERSION)
 }
 
 fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
@@ -323,8 +366,8 @@ pub fn model_in_tags(body: &str, model: &str) -> bool {
 /// Lowercase hex SHA-256 for a file, streamed so a 1.8 GB installer does not
 /// have to fit in memory.
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path)
-        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let mut file =
+        File::open(path).map_err(|error| format!("Could not read {}: {error}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; CHUNK_BYTES];
     loop {
@@ -358,13 +401,6 @@ fn run_setup(shared: &SetupShared) -> Result<(), String> {
     check_cancel(shared)?;
 
     if !detection.installed {
-        #[cfg(not(windows))]
-        {
-            return Err(
-                "Automatic Ollama setup is available on Windows only. Install Ollama manually, then choose Check again."
-                    .to_string(),
-            );
-        }
         #[cfg(windows)]
         {
             let installer = download_installer(shared)?;
@@ -384,6 +420,17 @@ fn run_setup(shared: &SetupShared) -> Result<(), String> {
             set_phase(shared, "installing", "Installing Ollama…");
             run_installer(&installer)?;
             wait_for_ollama(shared)?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            install_macos(shared)?;
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            return Err(
+                "Automatic Ollama setup is available on Windows and macOS only. Install Ollama manually, then choose Check again."
+                    .to_string(),
+            );
         }
     }
 
@@ -501,7 +548,142 @@ fn run_installer(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+fn download_macos_archive(shared: &SetupShared) -> Result<PathBuf, String> {
+    let directory = std::env::temp_dir().join("easyai-worker-setup");
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    let destination = directory.join(format!("ollama-darwin-{OLLAMA_VERSION}.tgz"));
+
+    if destination.is_file() {
+        if let Ok(existing) = sha256_file(&destination) {
+            if existing.eq_ignore_ascii_case(OLLAMA_DARWIN_SHA256) {
+                return Ok(destination);
+            }
+        }
+        let _ = fs::remove_file(&destination);
+    }
+
+    set_phase(
+        shared,
+        "downloading",
+        "Downloading Ollama (about 186 MB). Keep this window open…",
+    );
+    let client = http_client(DOWNLOAD_TIMEOUT)?;
+    let mut response = client
+        .get(OLLAMA_DARWIN_URL)
+        .send()
+        .map_err(|error| format!("Could not download Ollama: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Could not download Ollama: the server returned HTTP {}.",
+            response.status()
+        ));
+    }
+    let total = response.content_length().or(Some(OLLAMA_DARWIN_BYTES));
+    {
+        let mut status = lock(&shared.status);
+        status.downloaded_bytes = Some(0);
+        status.total_bytes = total;
+    }
+
+    let mut file = File::create(&destination)
+        .map_err(|error| format!("Could not create {}: {error}", destination.display()))?;
+    let mut downloaded = 0_u64;
+    let mut buffer = [0_u8; CHUNK_BYTES];
+    loop {
+        check_cancel(shared)?;
+        let read = response
+            .read(&mut buffer)
+            .map_err(|error| format!("Could not download Ollama: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        file.write_all(&buffer[..read])
+            .map_err(|error| format!("Could not write the Ollama download: {error}"))?;
+        downloaded += read as u64;
+        let mut status = lock(&shared.status);
+        status.downloaded_bytes = Some(downloaded);
+    }
+    file.flush()
+        .map_err(|error| format!("Could not finish the Ollama download: {error}"))?;
+    Ok(destination)
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos(shared: &SetupShared) -> Result<(), String> {
+    let archive = download_macos_archive(shared)?;
+    check_cancel(shared)?;
+    set_phase(
+        shared,
+        "verifying",
+        "Verifying the Ollama download checksum…",
+    );
+    let actual = sha256_file(&archive)?;
+    if !actual.eq_ignore_ascii_case(OLLAMA_DARWIN_SHA256) {
+        return Err(format!(
+            "The Ollama download checksum did not match. Expected {OLLAMA_DARWIN_SHA256}, got {actual}."
+        ));
+    }
+    check_cancel(shared)?;
+    set_phase(shared, "installing", "Installing Ollama…");
+
+    let directory = managed_ollama_dir();
+    if directory.exists() {
+        fs::remove_dir_all(&directory)
+            .map_err(|error| format!("Could not replace {}: {error}", directory.display()))?;
+    }
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+
+    let archive_path = archive
+        .to_str()
+        .ok_or_else(|| "The Ollama download path is not valid UTF-8.".to_string())?;
+    let target = directory
+        .to_str()
+        .ok_or_else(|| "The Ollama install path is not valid UTF-8.".to_string())?;
+    let status = Command::new("tar")
+        .args(["-xzf", archive_path, "-C", target])
+        .status()
+        .map_err(|error| format!("Could not unpack Ollama: {error}"))?;
+    if !status.success() {
+        return Err(format!(
+            "Could not unpack Ollama: tar exited with code {}.",
+            status.code().unwrap_or(-1)
+        ));
+    }
+
+    let binary = directory.join("ollama");
+    if !binary.is_file() {
+        return Err("Ollama was unpacked, but its executable is missing.".to_string());
+    }
+    for name in ["ollama", "llama-server", "llama-quantize"] {
+        let executable = directory.join(name);
+        if executable.is_file() {
+            set_executable(&executable)?;
+        }
+    }
+
+    // The download is written by this app, so it normally has no quarantine
+    // attribute. Clear one anyway in case the file was copied from elsewhere.
+    let _ = Command::new("xattr")
+        .args(["-dr", "com.apple.quarantine", target])
+        .status();
+
+    wait_for_ollama(shared)
+}
+
+#[cfg(target_os = "macos")]
+fn set_executable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() | 0o755);
+    fs::set_permissions(path, permissions)
+        .map_err(|error| format!("Could not make {} executable: {error}", path.display()))
+}
+
 fn wait_for_ollama(shared: &SetupShared) -> Result<(), String> {
     let deadline = Instant::now() + INSTALL_TIMEOUT;
     while Instant::now() < deadline {
@@ -511,7 +693,7 @@ fn wait_for_ollama(shared: &SetupShared) -> Result<(), String> {
         }
         thread::sleep(Duration::from_millis(500));
     }
-    Err("Ollama was installed, but ollama.exe could not be found. Restart Windows and try Check again."
+    Err("Ollama was installed, but its executable could not be found. Restart the app and try Check again."
         .to_string())
 }
 
@@ -533,9 +715,29 @@ fn start_ollama(shared: &SetupShared) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn start_ollama(shared: &SetupShared) -> Result<(), String> {
+    let executable = find_ollama()
+        .ok_or_else(|| "The Ollama executable was not found after installation.".to_string())?;
+    let directory = executable
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| managed_ollama_dir());
+    let child = Command::new(executable)
+        .arg("serve")
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not start Ollama: {error}"))?;
+    *lock(&shared.child) = Some(child);
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn start_ollama(_shared: &SetupShared) -> Result<(), String> {
-    Err("Automatic Ollama setup is available on Windows only.".to_string())
+    Err("Automatic Ollama setup is available on Windows and macOS only.".to_string())
 }
 
 fn wait_for_server(shared: &SetupShared) -> Result<(), String> {
@@ -547,8 +749,10 @@ fn wait_for_server(shared: &SetupShared) -> Result<(), String> {
         }
         thread::sleep(Duration::from_millis(500));
     }
-    Err("Ollama did not start listening on 127.0.0.1:11434. Try again, or start Ollama manually."
-        .to_string())
+    Err(
+        "Ollama did not start listening on 127.0.0.1:11434. Try again, or start Ollama manually."
+            .to_string(),
+    )
 }
 
 fn pull_model(shared: &SetupShared) -> Result<(), String> {
@@ -620,10 +824,8 @@ mod tests {
 
     #[test]
     fn sha256_file_matches_a_known_digest() {
-        let path = std::env::temp_dir().join(format!(
-            "easyai-bootstrap-test-{}.txt",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("easyai-bootstrap-test-{}.txt", std::process::id()));
         {
             let mut file = File::create(&path).expect("create test file");
             file.write_all(b"easyai").expect("write test file");

@@ -93,9 +93,9 @@ test('download page shows both platforms, ongoing beta, and unsigned warnings', 
   const setup = page.getByRole('heading', { name: 'Set up Ollama and LFM3' });
   await expect(setup).toBeVisible();
   await expect(
-    page.getByText(/app downloads the pinned Ollama installer/i),
+    page.getByText(/downloads the pinned Ollama package/i),
   ).toBeVisible();
-  await expect(page.getByText(/macOS: install Ollama/i)).toBeVisible();
+  await expect(page.getByText(/Windows and macOS/i).last()).toBeVisible();
 });
 
 test('download page warns EasyAI users to migrate before uninstalling', async ({ page }) => {
