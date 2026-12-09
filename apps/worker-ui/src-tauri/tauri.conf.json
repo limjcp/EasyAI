@@ -25,6 +25,15 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "PLACEHOLDER_NOT_A_REAL_PUBKEY_REPLACE_BEFORE_RELEASE",
+      "endpoints": ["https://konx.ai/updates/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "publisher": "KONX",

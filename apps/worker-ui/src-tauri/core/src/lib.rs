@@ -24,6 +24,7 @@ pub mod policy;
 pub mod revoke;
 pub mod status;
 pub mod supervisor;
+pub mod update;
 
 pub use paths::{
     data_dir, data_dir_from, device_key_path, ensure_layout, legacy_data_dir, legacy_data_dir_from,
@@ -44,4 +45,8 @@ pub use status::{SidecarStatus, StatusView};
 pub use supervisor::{
     build_child_env, parse_status_port_line, ControlStatus, IdleSource, SpawnError, Supervisor,
     SupervisorOptions,
+};
+pub use update::{
+    install_blocked, should_auto_resume, take_update_resume_marker, write_update_resume_marker,
+    UPDATE_RESUME_FILE,
 };

@@ -10,9 +10,10 @@
 //! policy/data-dir helpers the screens need.
 
 use easyai_worker_core::{
-    ensure_layout, read_log_tail, read_policy, resolve_data_dir, write_policy, ChatError,
-    ControlStatus, DataDirResolution, Policy, PolicyError, RevokeError, SetupManager, SetupStatus,
-    SpawnError, StatusView, Supervisor, SupervisorOptions, WorkerChatMessage, WorkerChatResult,
+    ensure_layout, install_blocked, read_log_tail, read_policy, resolve_data_dir,
+    take_update_resume_marker, write_policy, write_update_resume_marker, ChatError, ControlStatus,
+    DataDirResolution, Policy, PolicyError, RevokeError, SetupManager, SetupStatus, SpawnError,
+    StatusView, Supervisor, SupervisorOptions, WorkerChatMessage, WorkerChatResult,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -360,6 +361,72 @@ fn readLogTail(
     .map_err(|error| CoreError::new("LOG_READ", format!("cannot read the worker log: {error}")))
 }
 
+/// Outcome of [`prepare_for_update`]; camelCase on the wire.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareForUpdateResult {
+    was_running: bool,
+}
+
+/// `prepareForUpdate()` → authoritative pre-install stop.
+///
+/// Runs immediately before `update.install()`: re-checks the live worker state
+/// (a job may have started during the download), refuses while a job is in
+/// flight, then stops every supervisor and the setup-started Ollama child, and
+/// records whether the worker was running so the next launch can resume it.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn prepareForUpdate(state: State<'_, AppState>) -> Result<PrepareForUpdateResult, CoreError> {
+    let active = supervisor_for(&state, None);
+    let was_running = match &active {
+        Some(supervisor) => {
+            let status = supervisor.status();
+            if install_blocked(&status.state) {
+                return Err(CoreError::new(
+                    "UPDATE_BUSY",
+                    "Finish the current job before updating.",
+                ));
+            }
+            status.state != "DOWN"
+        }
+        None => false,
+    };
+
+    // Stop every supervisor, not just the active handle: Windows locks the
+    // sidecar executable while any child is alive.
+    let supervisors = {
+        let mut supervisors = lock(&state.supervisors);
+        supervisors
+            .drain()
+            .map(|(_, supervisor)| supervisor)
+            .collect::<Vec<_>>()
+    };
+    for supervisor in supervisors {
+        supervisor.kill(DEFAULT_GRACE_MS);
+    }
+    state.setup.shutdown();
+
+    write_update_resume_marker(&state.data_dir, was_running).map_err(|error| {
+        CoreError::new(
+            "UPDATE_MARKER",
+            format!("cannot record the update resume state: {error}"),
+        )
+    })?;
+    Ok(PrepareForUpdateResult { was_running })
+}
+
+/// `takeUpdateResumeMarker()` → consume the pre-install marker once.
+#[allow(non_snake_case)]
+#[tauri::command]
+fn takeUpdateResumeMarker(state: State<'_, AppState>) -> Result<bool, CoreError> {
+    take_update_resume_marker(&state.data_dir).map_err(|error| {
+        CoreError::new(
+            "UPDATE_MARKER",
+            format!("cannot read the update resume state: {error}"),
+        )
+    })
+}
+
 #[cfg(debug_assertions)]
 fn default_launch() -> Result<(PathBuf, Vec<String>, Option<PathBuf>), CoreError> {
     let worker = find_worker_dir().ok_or_else(|| {
@@ -505,6 +572,8 @@ pub fn run() {
         eprintln!("[konx] {warning}");
     }
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(AppState::new(resolution))
         .invoke_handler(tauri::generate_handler![
             spawnSidecar,
@@ -524,7 +593,9 @@ pub fn run() {
             startWorkerSetup,
             workerSetupStatus,
             cancelWorkerSetup,
-            readLogTail
+            readLogTail,
+            prepareForUpdate,
+            takeUpdateResumeMarker
         ])
         .setup(|app| {
             let state = app.state::<AppState>();

@@ -80,6 +80,12 @@ export interface ControlStatus {
   logPath?: string;
 }
 
+/** Outcome of stopping the worker for an install. */
+export interface UpdatePrepareResult {
+  /** Whether a worker was running and should auto-resume after restart. */
+  wasRunning: boolean;
+}
+
 /** Serialized Rust `CoreError` (`{ code, message }`). */
 export interface CoreErrorShape {
   code?: string;
@@ -213,5 +219,18 @@ export const api = {
   /** Reads a tail of a log file inside `<data dir>/logs` (Rust-path guarded). */
   readLogTail(path: string, maxBytes?: number): Promise<string> {
     return invoke<string>('readLogTail', { path, maxBytes });
+  },
+  /**
+   * Stops the worker and records whether it should auto-resume, immediately
+   * before the updater installs. Rejects with `UPDATE_BUSY` while a job is
+   * reserved/loading/executing; `UPDATE_MARKER` if the resume marker cannot be
+   * persisted.
+   */
+  prepareForUpdate(): Promise<UpdatePrepareResult> {
+    return invoke<UpdatePrepareResult>('prepareForUpdate');
+  },
+  /** Reads and clears the post-update auto-resume marker (true = resume). */
+  takeUpdateResumeMarker(): Promise<boolean> {
+    return invoke<boolean>('takeUpdateResumeMarker');
   },
 };
