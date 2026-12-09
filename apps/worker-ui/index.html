@@ -122,6 +122,40 @@
       <p id="boot-error" class="error" role="alert" hidden></p>
 
       <section
+        id="update-banner"
+        class="notice update-banner"
+        aria-labelledby="update-version"
+        hidden
+      >
+        <p
+          id="update-version"
+          class="update-title"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        ></p>
+        <p id="update-notes" class="hint update-notes" hidden></p>
+        <progress
+          id="update-progress"
+          max="100"
+          value="0"
+          aria-label="Update download progress"
+          hidden
+        ></progress>
+        <p
+          id="update-message"
+          class="update-message"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></p>
+        <div class="actions update-actions">
+          <button id="update-now" type="button" class="primary">Update now</button>
+          <button id="update-later" type="button">Later</button>
+        </div>
+      </section>
+
+      <section
         id="panel-setup"
         class="panel"
         role="tabpanel"
@@ -427,8 +461,16 @@
           <button id="status-pause" type="button">Pause</button>
           <button id="status-resume" type="button" class="primary">Resume</button>
           <button id="status-stop" type="button">Stop</button>
+          <button id="update-check" type="button">Check for updates</button>
           <button id="status-revoke" type="button">Revoke</button>
         </div>
+        <p
+          id="update-check-status"
+          class="hint"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        ></p>
       </section>
 
       <section

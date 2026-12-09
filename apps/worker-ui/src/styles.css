@@ -452,6 +452,49 @@ button:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
+.update-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-title {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.update-notes {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.update-banner progress {
+  margin-top: 2px;
+}
+
+.update-banner .actions {
+  margin-top: 2px;
+}
+
+.update-message {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.update-message[data-kind='warning'] {
+  color: var(--warning-ink);
+}
+
+.update-banner .actions button,
+#update-check {
+  min-height: 44px;
+}
+
 .chip {
   flex: none;
   border-radius: 999px;

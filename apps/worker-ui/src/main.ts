@@ -22,6 +22,11 @@ import { mountEnroll } from './screens/enroll';
 import { mountLimits } from './screens/limits';
 import { mountSetup } from './screens/setup';
 import { mountStatus } from './screens/status';
+import {
+  mountUpdate,
+  shouldAutoResume,
+  startupUpdateCheck,
+} from './screens/update';
 import { stateLabel } from './statusText';
 
 /**
@@ -170,6 +175,7 @@ async function start(): Promise<void> {
     mountChat(controller);
     mountCredits(controller);
     mountDiagnostics(controller);
+    mountUpdate(controller);
 
     const chip = element<HTMLElement>(document, '#app-state-chip');
     controller.subscribe(({ status }) => {
@@ -182,6 +188,26 @@ async function start(): Promise<void> {
     setupTabs(savedPolicy === null ? 'setup' : 'status');
 
     await controller.refreshStatus();
+    startupUpdateCheck();
+
+    // After an update install, Rust records whether a worker was running.
+    // Consume the marker exactly once; never prompt, and only restart when the
+    // saved policy still allows contribution. A failure uses the existing
+    // warning notice and is not retried (the marker is already gone).
+    const resumeAfterUpdate = await api
+      .takeUpdateResumeMarker()
+      .catch(() => false);
+    if (shouldAutoResume(resumeAfterUpdate, savedPolicy?.enabled)) {
+      try {
+        await controller.startWithEnv();
+      } catch (error) {
+        notify(
+          'warning',
+          `The worker could not resume after the update: ${errorMessage(error)}`,
+        );
+      }
+    }
+
     window.setInterval(() => {
       if (!document.hidden) {
         void controller.refreshStatus();
