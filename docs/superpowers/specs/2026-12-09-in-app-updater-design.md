@@ -28,6 +28,9 @@ downloads, verifies, installs, and restarts itself.
   macOS DMGs) and the existing static host (same VM/Caddy at konx.ai).
 - Allow a manual "Check for updates" action so users are not dependent on
   restart timing.
+- Never break a running worker: an update must not install over a locked
+  sidecar binary, kill a job mid-flight, orphan the sidecar/Ollama child, or
+  silently leave the worker offline after restart (see §5.3).
 
 ## 3. Non-goals
 
@@ -79,14 +82,30 @@ running-sidecar file locks), and restart semantics. Strictly worse than A.
   (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) for CI
   release signing, plus one offline backup held by the operator (see §7).
   They never enter git, the webview, logs, or the VM web root.
-- Set `bundle.createUpdaterArtifacts: true` in the Windows and macOS Tauri
-  configs so `tauri build` emits, next to each installer/DMG:
-  - Windows: `KONX-Worker-Setup.exe` + `KONX-Worker-Setup.exe.sig`
+- **`createUpdaterArtifacts` stays `false` in the committed configs.**
+  With a pubkey configured but no private key in the environment, Tauri's
+  bundler hard-errors ("public key found, but no private key"), which would
+  break every ordinary local/CI build. Release builds instead merge a
+  dedicated release config (`tauri.updater.release.conf.json`, via
+  `tauri build --config ...`) that sets `bundle.createUpdaterArtifacts: true`
+  and exports the real `TAURI_SIGNING_PRIVATE_KEY` /
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` environment variables (Tauri does not
+  read `.env` files). A `package:app:release` script wraps that path for the
+  operator; everyday `package:app` builds are unaffected. `--no-sign` is the
+  only skip and must never be used for a published release.
+- Release signing happens in CI (`worker-release.yml`), which is the
+  preferred release path: the production key never needs to live on a dev
+  machine except for the one offline backup in §7. A local release build is
+  permitted only with the key exported from the operator's secret store —
+  a keyless local build produces no updater artifacts and must not be
+  published as an update.
+- A signed release build emits, next to each installer/DMG:
+  - Windows: the versioned `KONX Worker_<version>_x64-setup.exe` plus its
+    sibling `.sig` (Tauri does **not** emit a stable-named `.sig`; pairing
+    and renaming is the publish step's job, §5.2/§6).
   - macOS: the signed/notarized `.app` updater tarball
     (`KONX Worker.app.tar.gz`) + `.sig`, in addition to the existing DMG.
-- CI signs with the env secrets. Local dev builds use a throwaway keypair or
-  are built without updater artifacts; the shipped pubkey always wins at
-  verification time, so local test builds simply won't self-update.
+    The DMG itself is not the updater artifact.
 
 ### 5.2 Update manifest
 
@@ -100,36 +119,50 @@ following the Tauri updater endpoint format:
   "pub_date": "2026-12-09T00:00:00Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "<contents of KONX-Worker-Setup.exe.sig>",
-      "url": "https://konx.ai/updates/KONX-Worker-Setup.exe"
+      "signature": "<contents of the renamed Windows .sig>",
+      "url": "https://konx.ai/updates/KONX-Worker-0.1.1-x64-setup.exe"
     },
     "darwin-aarch64": {
-      "signature": "<contents of the macOS arm64 tarball .sig>",
-      "url": "https://konx.ai/updates/KONX-Worker-arm64.app.tar.gz"
+      "signature": "<contents of the arm64 tarball .sig>",
+      "url": "https://konx.ai/updates/KONX-Worker-0.1.1-arm64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "<contents of the macOS x64 tarball .sig>",
-      "url": "https://konx.ai/updates/KONX-Worker-x64.app.tar.gz"
+      "signature": "<contents of the x64 tarball .sig>",
+      "url": "https://konx.ai/updates/KONX-Worker-0.1.1-x64.app.tar.gz"
     }
   }
 }
 ```
 
 - Static file on the same VM under `/srv/easyai/web/updates/`, served by the
-  existing Caddy site with `Cache-Control: no-cache` (freshness matters more
-  than caching; the file is a few KB). Artifacts use version-pinned file
-  names so they can be cached immutably.
-- The manifest is generated during release publishing from the real `.sig`
-  files and artifact hashes — never hand-edited with placeholder signatures.
+  existing Caddy site. `latest.json` gets `Cache-Control: no-cache`
+  (freshness matters more than caching; the file is a few KB — the existing
+  Caddy `@html` catch-all already does this). The artifact files get
+  explicit Caddy matchers for immutable caching and correct content types
+  (the current MIME pins only cover `/downloads`), so add `/updates`
+  matchers in `deploy/Caddyfile.site`.
+- Artifact URLs in the manifest are **version-pinned and URL-safe**
+  (`KONX-Worker-<version>-x64-setup.exe`, `KONX-Worker-<version>-arm64.app.tar.gz`,
+  `KONX-Worker-<version>-x64.app.tar.gz`). Stable aliases live only under
+  `/downloads/`. Never overwrite a file a published manifest points at —
+  a client mid-download must receive exactly the bytes its signature was
+  made over, or Tauri correctly refuses the install.
+- The manifest is generated during release publishing by a publish script
+  that copies each selected build's exact sibling `.sig`, renames artifacts
+  to the pinned names above, and writes `latest.json` from those files —
+  never hand-edited with placeholder signatures. Remote smoke asserts each
+  platform's manifest `signature` is non-empty and equals the published
+  `.sig` contents, not merely that URLs return 200.
 - Only HTTPS endpoints are configured (`endpoints: ["https://konx.ai/updates/latest.json"]`).
 
 ### 5.3 Runtime behaviour
 
-- Rust: register `tauri_plugin_updater` in the Tauri builder; add the
-  `updater:default` capability (and `process:allow-restart` for relaunch) in
-  `capabilities/default.json`. The webview never receives the private key,
-  the sidecar port/token, or session tokens — the plugin API is the only
-  surface.
+- Rust: register `tauri_plugin_updater` **and** `tauri_plugin_process` in the
+  Tauri builder (the capability alone does nothing); add the
+  `updater:default` capability (check/download/install) and
+  `process:allow-restart` in `capabilities/default.json`. The webview never
+  receives the private key, the sidecar port/token, or session tokens — the
+  plugin API is the only surface.
 - JS: on app start (after first paint, non-blocking), call the updater
   `check()`. Also expose a manual **Check for updates** button (Status tab).
   A periodic re-check while the app stays open is deferred unless trivial
@@ -139,26 +172,65 @@ following the Tauri updater endpoint format:
     + release notes, with **Update** and **Later**.
   - **Later** dismisses it for this session (no nagging, no persistence of
     the dismissal beyond the session; next launch may check again).
-  - **Update** downloads with progress, verifies the signature, installs,
-    then relaunches the app via the process plugin.
-- If the worker sidecar is actively executing a job, the design must not
-  restart it mid-job: the Update action is disabled/deferred with a
-  "finish the current job first" message while state is `EXECUTING`
-  (reuse the existing status snapshot the UI already polls).
+  - **Update** runs the two-phase flow below (never a single
+    `downloadAndInstall()`, so state is re-checked after the download).
 - Errors (offline, endpoint down, signature mismatch) are shown as a calm
   non-blocking message with retry via the manual check. A failed check
   never blocks worker operation.
-- After install + relaunch, shutdown must kill the supervised sidecar
-  cleanly (existing exit path) so the new build starts against the same
-  `%APPDATA%\KONX` data dir, saved session, and wallet. Updater changes no
-  data-dir, session, or wallet behaviour.
+
+**Install sequence (running-worker safety).** On Windows the NSIS installer
+overwrites the bundled sidecar executable, which a *running* sidecar locks —
+even in `IDLE` — and Tauri's Windows `install()` launches the installer then
+calls `std::process::exit(0)`, skipping the app's `RunEvent::Exit` handler
+entirely. Relying on normal exit cleanup would orphan the sidecar (and any
+setup-started Ollama child). So installing is an explicit pre-install step:
+
+1. **Download** (`update.download()`) with progress. No state changes yet;
+   the worker keeps running.
+2. **Re-check worker state authoritatively** in Rust at install time:
+   refuse (with a "finish the current job first" message) while the sidecar
+   is `RESERVED`, `LOADING`, or `EXECUTING` — a job may have started during
+   the download. `IDLE` (or stopped) may proceed.
+3. **Stop cleanly**: a Rust pre-install command stops all supervisors and
+   calls `setup.shutdown()` (kills a self-started Ollama), and records
+   whether the worker was running in a small marker file in the data dir
+   (e.g. `update-resume`), so the post-update launch can restore it.
+4. **Install** (`update.install()`), with NSIS `installMode: passive`
+   chosen explicitly (the per-user installer cannot use `quiet`):
+   - **Windows:** the installer restarts the app itself
+     (`restart_after_install` defaults true). `install()` never returns
+     normally — the process exits inside the plugin — so the JS must treat
+     "installing…" as terminal and never call `relaunch()` afterwards.
+   - **macOS:** after `install()`, call process-plugin `relaunch()`.
+5. **Auto-resume**: on startup, if the `update-resume` marker exists and
+   policy allows contribution, clear the marker and restart the worker the
+   same way the Status-tab Start does (using the saved session; wallet,
+   data dir, and policy untouched). If the worker was stopped before the
+   update, no marker is written and it stays stopped. If auto-resume fails,
+   clear the marker and surface the existing error state — never loop.
+
+Updater changes no data-dir, session, recovery-code, or wallet behaviour;
+the new build starts against the same `%APPDATA%\KONX` state.
 
 ### 5.4 Versioning
 
 - Bump the app version for the first updater-enabled release
-  (0.1.0 → 0.1.1) consistently in `tauri.conf.json`, `tauri.macos.conf.json`
-  (if it pins a version), `Cargo.toml`, and `package.json`. The updater only
-  offers strictly newer versions.
+  (0.1.0 → 0.1.1) in **every** version surface, not just the Tauri configs:
+  `tauri.conf.json`, `tauri.macos.conf.json` (if it pins a version),
+  `Cargo.toml`, `apps/worker-ui/package.json`, the hardcoded
+  `APP_VERSION` in `apps/worker-ui/src/controller.ts` (or switch it to the
+  Tauri `getVersion()` API), the DMG filenames/links in
+  `apps/web/src/pages/download.astro` and
+  `apps/web/src/content/docs/worker/install.md`, `tests/download.spec.ts`,
+  `scripts/smoke-site.mjs`, and both runbooks. The updater only offers
+  strictly newer versions.
+- The manual 0.1.1 download replaces the 0.1.0 artifacts the site links to:
+  Windows keeps the stable `/downloads/KONX-Worker-Setup.exe` name
+  (overwritten); macOS links move to
+  `/downloads/KONX-Worker-0.1.1-arm64.dmg` / `...-x64.dmg` with fresh
+  `.sha256` files. Old 0.1.0 DMGs may remain on the server unlinked; remote
+  smoke validates the 0.1.1 names/hashes, so a stale-file publish fails
+  loudly instead of passing against old builds.
 - **One last manual install:** builds before this feature contain no
   updater, so existing 0.1.0 users cannot be reached automatically. The
   first updater-enabled build (0.1.1) must be published as a normal manual
@@ -168,27 +240,43 @@ following the Tauri updater endpoint format:
 
 ## 6. Release pipeline changes
 
-- `.github/workflows/worker-release.yml`:
-  - Windows job: pass the two `TAURI_SIGNING_*` secrets to the Tauri build so
-    artifacts are signed; upload the `.exe` **and** `.exe.sig`.
-  - macOS jobs: same secrets; upload the `.app.tar.gz` updater artifact and
-    its `.sig` alongside the existing DMG (DMG flow/signing/notarization
-    unchanged).
+- `.github/workflows/worker-release.yml` (the release path — both Windows and
+  macOS releases are built here so the production key lives only in GitHub
+  secrets + the offline backup):
+  - Windows and macOS jobs: export the two `TAURI_SIGNING_*` secrets and build
+    with the merged release config (`createUpdaterArtifacts: true`).
+    Windows uploads the versioned setup exe **and its sibling `.sig`**;
+    macOS uploads the `.app.tar.gz` updater artifact and its `.sig`
+    alongside the existing DMG (DMG flow/signing/notarization unchanged).
+  - The job that currently uploads only the stable-named Windows exe must
+    also surface the versioned exe + `.sig` for the publish step.
   - A publish step (tag or manual, matching how releases are currently
-    published to the VM) that: downloads artifacts, writes
-    `/srv/easyai/web/updates/latest.json` from the real signatures, places
-    artifacts under `/updates/`, and keeps the existing `/downloads/` stable
-    names/checksums untouched.
-- Local Windows release build (`pnpm package:app`) signs with the same
-  secrets from the operator's secret store only when publishing; a plain
-  local build without the key produces an unsigned-updater artifact that
-  must not be published as an update.
+    published to the VM) that: downloads artifacts, copies each build's
+    exact `.sig`, renames artifacts to the version-pinned `/updates/` names
+    (§5.2), writes `/srv/easyai/web/updates/latest.json` from those files,
+    and updates the existing `/downloads/` stable names/checksums to the
+    same 0.1.1 builds.
+  - Before relying on the CI Windows artifact for the updater release,
+    verify it is a complete installer (sidecar included, current size
+    class); earlier CI Windows artifacts were smaller than local builds and
+    the local installer was published instead. If CI's Windows artifact
+    cannot be made correct, the fallback is an operator-local release build
+    (`package:app:release`) with the key exported from the secret store —
+    never a keyless build.
+- **`/updates/` is server state, like `/downloads/`.** The site deploy
+  (`rsync -a --delete --exclude=/downloads`) would otherwise delete it on
+  the next routine deploy and 404 every update check. Add
+  `--exclude=/updates` to every site-deploy path and runbook, and add the
+  Caddy matchers from §5.2. Document this in `deploy/README.md` and
+  `docs/runbooks/public-site.md`.
 - `scripts/smoke-site.mjs`: extend remote checks to fetch
   `/updates/latest.json`, assert all three platforms present with HTTPS
-  URLs, and confirm each URL returns 200. (Full hash verification of
-  downloads stays as-is.)
+  URLs, each URL returns 200, and each manifest `signature` is non-empty
+  and equals the published `.sig` contents. (Full hash verification of
+  `/downloads/` artifacts stays as-is.)
 - Runbooks (`worker-release.md`, `public-site.md`): document the signing
-  secrets, manifest generation, and the "0.1.0 users need one manual
+  secrets, release-config merge, manifest generation/pairing, the
+  `/updates` deploy exclusion, and the "0.1.0 users need one manual
   install" caveat.
 
 ## 7. Signing-key custody (the one irreversible decision)
@@ -219,12 +307,20 @@ The updater private key is the trust root for every future update.
   a small pure state machine if needed, matching existing screen patterns.
 - Rust: `cargo test -p easyai-worker-core` stays green; capability/permission
   names verified against the plugin crates at implementation time.
-- Local end-to-end (the real proof): build 0.1.1 with a **test** keypair,
-  serve a test `latest.json` + artifacts from a local static server,
-  install 0.1.0-with-updater-code locally, confirm: prompt appears → Update
-  → download → install → app relaunches as 0.1.1 with wallet/session intact.
-  Repeat the negative case: tamper one byte of the artifact or signature →
-  install refuses.
+- Local end-to-end (the real proof) needs a **dedicated test config** merged
+  with `--config` — the committed production pubkey cannot verify
+  test-signed artifacts, and Tauri release builds reject plain-HTTP
+  endpoints. The test config sets a throwaway test pubkey, a local endpoint,
+  `dangerousInsecureTransportProtocol: true` (test builds only, never
+  shipped), and `bundle.createUpdaterArtifacts: true`. Then: build the
+  updater-enabled app with the test config, serve a version-bumped test
+  `latest.json` + test-signed artifacts from a local static server, and
+  confirm: prompt appears → Update → download → install → app relaunches
+  on the new version with wallet/session intact and a previously running
+  worker auto-resumed. Repeat the negative cases: tamper one byte of the
+  artifact or signature → install refuses; start a job during download →
+  install refuses at the re-check. The test build/config must never be
+  published; document the test-config path in the runbook.
 - CI: macOS jobs must succeed with updater artifacts produced (this also
   proves the currently-unproven macOS compile path for the new Rust dep).
   No real-Mac GUI test (existing caveat).
@@ -265,7 +361,11 @@ The updater private key is the trust root for every future update.
    relaunches on the new version with the same worker session/wallet.
 2. **Later** dismisses without downloading; manual check re-offers it.
 3. Tampered artifact/signature → install refused, app keeps running.
-4. While a job is executing, Update is deferred with a clear message.
+4. While the worker is `RESERVED`/`LOADING`/`EXECUTING` (including a job
+   that starts during the download), install is refused with a clear
+   message; an `IDLE` running worker is stopped cleanly (no orphaned
+   sidecar/Ollama) and auto-resumed after the update, while a stopped
+   worker stays stopped.
 5. macOS CI produces signed updater artifacts + manifest entries for both
    architectures; DMGs unchanged and still signed/notarized.
 6. `latest.json` over HTTPS passes remote smoke; private key appears in no
