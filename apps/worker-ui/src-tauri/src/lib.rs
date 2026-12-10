@@ -9,6 +9,7 @@
 //! `killSidecar`, `sidecarStatus`, plus pause/resume for the tray and the
 //! policy/data-dir helpers the screens need.
 
+use easyai_worker_core::update::{peek_update_resume_marker, update_resume_intent};
 use easyai_worker_core::{
     ensure_layout, install_blocked, read_log_tail, read_policy, resolve_data_dir,
     take_update_resume_marker, write_policy, write_update_resume_marker, ChatError, ControlStatus,
@@ -370,27 +371,53 @@ struct PrepareForUpdateResult {
 
 /// `prepareForUpdate()` → authoritative pre-install stop.
 ///
-/// Runs immediately before `update.install()`: re-checks the live worker state
-/// (a job may have started during the download), refuses while a job is in
-/// flight, then stops every supervisor and the setup-started Ollama child, and
-/// records whether the worker was running so the next launch can resume it.
+/// Runs immediately before `update.install()`: re-checks every live worker
+/// state (a job may have started during the download), refuses while any job
+/// is in flight, records the resume intent first (a marker failure leaves the
+/// worker untouched), then stops every supervisor and the setup-started
+/// Ollama child and verifies each child was reaped.
 #[allow(non_snake_case)]
 #[tauri::command]
 fn prepareForUpdate(state: State<'_, AppState>) -> Result<PrepareForUpdateResult, CoreError> {
-    let active = supervisor_for(&state, None);
-    let was_running = match &active {
-        Some(supervisor) => {
-            let status = supervisor.status();
-            if install_blocked(&status.state) {
-                return Err(CoreError::new(
-                    "UPDATE_BUSY",
-                    "Finish the current job before updating.",
-                ));
-            }
-            status.state != "DOWN"
-        }
-        None => false,
-    };
+    // Snapshot ALL supervisors first: any blocked state (including STARTING,
+    // which can mask an EXECUTING sidecar) refuses the install before any
+    // kill or marker write.
+    let snapshot = lock(&state.supervisors)
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+    let states = snapshot
+        .iter()
+        .map(|supervisor| supervisor.status().state)
+        .collect::<Vec<_>>();
+    if states.iter().any(|state| install_blocked(state)) {
+        return Err(CoreError::new(
+            "UPDATE_BUSY",
+            "Finish the current job before updating.",
+        ));
+    }
+
+    // Resume intent: IDLE counts as running; PAUSED/ERROR never do and do not
+    // preserve a stale marker. A retry with no live worker (all DOWN / none)
+    // preserves the marker written by the first attempt (peek, not take).
+    let existing_marker = peek_update_resume_marker(&state.data_dir).map_err(|error| {
+        CoreError::new(
+            "UPDATE_MARKER",
+            format!("cannot read the update resume state: {error}"),
+        )
+    })?;
+    let state_refs = states.iter().map(String::as_str).collect::<Vec<_>>();
+    let was_running = update_resume_intent(&state_refs, existing_marker);
+
+    // Record the marker BEFORE stopping anything: if this write fails the
+    // worker is untouched, and if a later step fails the resume intent is
+    // already durable.
+    write_update_resume_marker(&state.data_dir, was_running).map_err(|error| {
+        CoreError::new(
+            "UPDATE_MARKER",
+            format!("cannot record the update resume state: {error}"),
+        )
+    })?;
 
     // Stop every supervisor, not just the active handle: Windows locks the
     // sidecar executable while any child is alive.
@@ -401,17 +428,24 @@ fn prepareForUpdate(state: State<'_, AppState>) -> Result<PrepareForUpdateResult
             .map(|(_, supervisor)| supervisor)
             .collect::<Vec<_>>()
     };
-    for supervisor in supervisors {
+    for supervisor in &supervisors {
         supervisor.kill(DEFAULT_GRACE_MS);
     }
     state.setup.shutdown();
 
-    write_update_resume_marker(&state.data_dir, was_running).map_err(|error| {
-        CoreError::new(
-            "UPDATE_MARKER",
-            format!("cannot record the update resume state: {error}"),
-        )
-    })?;
+    // Verify the stops actually reaped each child before the installer runs.
+    // The marker is already written, so the JS recovery hook can restart the
+    // worker (or leave the marker for the next launch) when this fails.
+    if supervisors
+        .iter()
+        .any(|supervisor| supervisor.control_status().pid.is_some())
+    {
+        return Err(CoreError::new(
+            "UPDATE_STOP_FAILED",
+            "The worker could not be stopped cleanly for this update.",
+        ));
+    }
+
     Ok(PrepareForUpdateResult { was_running })
 }
 

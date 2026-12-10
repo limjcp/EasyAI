@@ -5,9 +5,10 @@
 //!
 //! - [`install_blocked`] decides whether a worker state may be stopped for an
 //!   install. A job in flight must never be killed by an update.
-//! - [`write_update_resume_marker`] / [`take_update_resume_marker`] record
-//!   whether the worker was running right before the installer took over, so
-//!   the next launch can restore it exactly once.
+//! - [`write_update_resume_marker`] / [`peek_update_resume_marker`] /
+//!   [`take_update_resume_marker`] record whether the worker was running
+//!   right before the installer took over, so the next launch can restore it
+//!   exactly once.
 //!
 //! Both are pure filesystem helpers scoped to the resolved KONX data dir: the
 //! marker is the file named [`UPDATE_RESUME_FILE`].
@@ -19,10 +20,29 @@ use std::path::Path;
 /// Name of the marker file inside the data dir.
 pub const UPDATE_RESUME_FILE: &str = "update-resume";
 
-/// True for worker states that must refuse an install. `IDLE` and `DOWN` may
-/// proceed; `STARTING`/`PAUSED`/`ERROR` report no job in flight.
+/// True for worker states that must refuse an install. This is an allowlist:
+/// only `IDLE`, `DOWN`, `PAUSED`, and `ERROR` may proceed. Everything else
+/// blocks — including `STARTING` (which the supervisor reports when the
+/// status endpoint times out on a possibly-`EXECUTING` sidecar) and any
+/// unknown state string. Fail closed.
 pub fn install_blocked(state: &str) -> bool {
-    matches!(state, "RESERVED" | "LOADING" | "EXECUTING")
+    !matches!(state, "IDLE" | "DOWN" | "PAUSED" | "ERROR")
+}
+
+/// Computes the resume intent to record before an install from the live
+/// supervisor states and any marker left by an earlier attempt.
+///
+/// - Any `IDLE` supervisor means a worker was running: resume intent.
+/// - Otherwise an existing marker is preserved only when every supervisor is
+///   `DOWN` (or there are none), i.e. a retry after a failed attempt whose
+///   worker is already stopped.
+/// - `PAUSED`/`ERROR` never create intent and do not preserve an existing
+///   marker: an explicit user stop/pause wins over a stale marker.
+pub fn update_resume_intent(states: &[&str], existing_marker: bool) -> bool {
+    if states.iter().any(|state| *state == "IDLE") {
+        return true;
+    }
+    existing_marker && states.iter().all(|state| *state == "DOWN")
 }
 
 /// Records that the worker should auto-resume after an update. `false` clears
@@ -50,17 +70,23 @@ pub fn write_update_resume_marker(data_dir: &Path, was_running: bool) -> io::Res
     Ok(())
 }
 
-/// Reads and removes the marker. A missing marker means "do not auto-resume".
-pub fn take_update_resume_marker(data_dir: &Path) -> io::Result<bool> {
+/// Reads the marker without removing it. A missing marker means false.
+pub fn peek_update_resume_marker(data_dir: &Path) -> io::Result<bool> {
     let path = data_dir.join(UPDATE_RESUME_FILE);
     match fs::read(&path) {
-        Ok(_) => {
-            fs::remove_file(&path)?;
-            Ok(true)
-        }
+        Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+/// Reads and removes the marker. A missing marker means "do not auto-resume".
+pub fn take_update_resume_marker(data_dir: &Path) -> io::Result<bool> {
+    if !peek_update_resume_marker(data_dir)? {
+        return Ok(false);
+    }
+    fs::remove_file(data_dir.join(UPDATE_RESUME_FILE))?;
+    Ok(true)
 }
 
 /// Auto-resume requires both the marker and an enabled policy.
@@ -104,8 +130,28 @@ mod tests {
         assert!(install_blocked("RESERVED"));
         assert!(install_blocked("LOADING"));
         assert!(install_blocked("EXECUTING"));
+        assert!(install_blocked("STARTING"));
+        assert!(install_blocked("BOGUS"));
         assert!(!install_blocked("IDLE"));
         assert!(!install_blocked("DOWN"));
+        assert!(!install_blocked("PAUSED"));
+        assert!(!install_blocked("ERROR"));
+    }
+
+    #[test]
+    fn resume_intent_requires_idle_or_preserves_marker_only_when_down() {
+        assert!(update_resume_intent(&["IDLE"], false));
+        assert!(update_resume_intent(&["IDLE"], true));
+        assert!(!update_resume_intent(&["PAUSED"], false));
+        assert!(!update_resume_intent(&["PAUSED"], true));
+        assert!(!update_resume_intent(&["ERROR"], false));
+        assert!(!update_resume_intent(&["ERROR"], true));
+        assert!(update_resume_intent(&["DOWN"], true));
+        assert!(update_resume_intent(&[], true));
+        assert!(!update_resume_intent(&["DOWN"], false));
+        assert!(!update_resume_intent(&[], false));
+        assert!(update_resume_intent(&["DOWN", "DOWN"], true));
+        assert!(!update_resume_intent(&["DOWN", "PAUSED"], true));
     }
 
     #[test]
@@ -117,6 +163,18 @@ mod tests {
         write_update_resume_marker(&dir.0, true).unwrap();
         write_update_resume_marker(&dir.0, false).unwrap(); // false clears
         assert!(!take_update_resume_marker(&dir.0).unwrap());
+    }
+
+    #[test]
+    fn peek_does_not_consume_marker() {
+        let dir = TestDir::new("peek");
+        assert!(!peek_update_resume_marker(&dir.0).unwrap());
+        write_update_resume_marker(&dir.0, true).unwrap();
+        assert!(peek_update_resume_marker(&dir.0).unwrap());
+        assert!(peek_update_resume_marker(&dir.0).unwrap()); // still there
+        assert!(take_update_resume_marker(&dir.0).unwrap()); // consumed once
+        assert!(!take_update_resume_marker(&dir.0).unwrap());
+        assert!(!peek_update_resume_marker(&dir.0).unwrap());
     }
 
     #[test]

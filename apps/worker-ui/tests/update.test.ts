@@ -118,8 +118,11 @@ describe('canInstall', () => {
     expect(canInstall('RESERVED')).toBe(false);
     expect(canInstall('LOADING')).toBe(false);
     expect(canInstall('EXECUTING')).toBe(false);
+    expect(canInstall('STARTING')).toBe(false);
     expect(canInstall('IDLE')).toBe(true);
     expect(canInstall('DOWN')).toBe(true);
+    expect(canInstall('PAUSED')).toBe(true);
+    expect(canInstall('ERROR')).toBe(true);
     expect(canInstall(undefined)).toBe(true);
   });
 });
@@ -293,9 +296,127 @@ describe('runUpdateFlow', () => {
       },
     );
 
+    // No recovery hook wired: the worker was stopped for the install and the
+    // marker (written before the kill) resumes it on the next launch.
+    expect(events.at(-1)).toEqual({
+      type: 'fail',
+      message:
+        'Signature verification failed. The worker was stopped for this update and will resume on next launch if policy allows.',
+    });
+  });
+
+  it('restarts the worker after a failed install when recovery succeeds', async () => {
+    const resumeAfterFailedInstall = vi.fn(async () => true);
+    const events: UpdateEvent[] = [];
+    await runUpdateFlow(
+      updateDouble({
+        async install() {
+          throw new Error('Signature verification failed.');
+        },
+      }),
+      (event) => events.push(event),
+      {
+        prepareForUpdate: async () => ({ wasRunning: true }),
+        resumeAfterFailedInstall,
+        relaunch: async () => {},
+        mac: false,
+      },
+    );
+
+    expect(resumeAfterFailedInstall).toHaveBeenCalledTimes(1);
+    expect(resumeAfterFailedInstall).toHaveBeenCalledWith(true);
+    const last = events.at(-1);
+    expect(last?.type).toBe('fail');
+    if (last?.type === 'fail') {
+      expect(last.message).toContain('Signature verification failed.');
+      expect(last.message).toContain('The worker was restarted.');
+    }
+  });
+
+  it('reports next-launch resume when recovery does not restart the worker', async () => {
+    for (const resumeAfterFailedInstall of [
+      vi.fn(async () => false),
+      vi.fn(async () => {
+        throw new Error('restart failed');
+      }),
+    ]) {
+      const events: UpdateEvent[] = [];
+      await runUpdateFlow(
+        updateDouble({
+          async install() {
+            throw new Error('Signature verification failed.');
+          },
+        }),
+        (event) => events.push(event),
+        {
+          prepareForUpdate: async () => ({ wasRunning: true }),
+          resumeAfterFailedInstall,
+          relaunch: async () => {},
+          mac: false,
+        },
+      );
+
+      expect(resumeAfterFailedInstall).toHaveBeenCalledTimes(1);
+      expect(resumeAfterFailedInstall).toHaveBeenCalledWith(true);
+      const last = events.at(-1);
+      expect(last?.type).toBe('fail');
+      if (last?.type === 'fail') {
+        expect(last.message).toContain('will resume on next launch');
+      }
+    }
+  });
+
+  it('does not attempt recovery when the worker was not running', async () => {
+    const resumeAfterFailedInstall = vi.fn(async () => true);
+    const events: UpdateEvent[] = [];
+    await runUpdateFlow(
+      updateDouble({
+        async install() {
+          throw new Error('Signature verification failed.');
+        },
+      }),
+      (event) => events.push(event),
+      {
+        prepareForUpdate: async () => ({ wasRunning: false }),
+        resumeAfterFailedInstall,
+        relaunch: async () => {},
+        mac: false,
+      },
+    );
+
+    expect(resumeAfterFailedInstall).not.toHaveBeenCalled();
     expect(events.at(-1)).toEqual({
       type: 'fail',
       message: 'Signature verification failed.',
+    });
+  });
+
+  it('attempts recovery when prepare could not stop the worker cleanly', async () => {
+    const install = vi.fn(async () => {});
+    const resumeAfterFailedInstall = vi.fn(async () => true);
+    const events: UpdateEvent[] = [];
+    await runUpdateFlow(
+      updateDouble({ install }),
+      (event) => events.push(event),
+      {
+        prepareForUpdate: async () => {
+          throw {
+            code: 'UPDATE_STOP_FAILED',
+            message: 'The worker could not be stopped cleanly for this update.',
+          };
+        },
+        resumeAfterFailedInstall,
+        relaunch: async () => {},
+        mac: false,
+      },
+    );
+
+    expect(install).not.toHaveBeenCalled();
+    expect(resumeAfterFailedInstall).toHaveBeenCalledTimes(1);
+    expect(resumeAfterFailedInstall).toHaveBeenCalledWith(true);
+    expect(events.at(-1)).toEqual({
+      type: 'fail',
+      message: 'The worker could not be stopped cleanly for this update.',
     });
   });
 });

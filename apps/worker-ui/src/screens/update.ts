@@ -43,7 +43,7 @@ export type UpdateEvent =
   | { type: 'checking'; value: boolean };
 
 /** The worker states the Rust install gate refuses (authoritative there). */
-const BLOCKED_STATES = new Set(['RESERVED', 'LOADING', 'EXECUTING']);
+const BLOCKED_STATES = new Set(['RESERVED', 'LOADING', 'EXECUTING', 'STARTING']);
 
 const UP_TO_DATE_MESSAGE = (version: string): string =>
   `You're up to date (${version}).`;
@@ -151,6 +151,13 @@ export interface UpdateLike {
 
 export interface UpdateFlowHooks {
   prepareForUpdate(): Promise<UpdatePrepareResult>;
+  /**
+   * Best-effort restart of a worker stopped for an install that then failed
+   * (or a prepare that could not stop it cleanly). Resolves true when the
+   * worker is running again (or never stopped); false leaves the durable
+   * resume marker for the next launch.
+   */
+  resumeAfterFailedInstall?(wasRunning: boolean): Promise<boolean>;
   relaunch(): Promise<void>;
   /** True on macOS: only then does the flow relaunch after install. */
   mac: boolean;
@@ -198,10 +205,25 @@ export async function runUpdateFlow(
     return;
   }
 
+  // A failed install must not strand the worker that prepare stopped: the
+  // recovery hook restarts it now, or the durable marker resumes it on the
+  // next launch. A throwing/absent hook counts as "not resumed".
+  const attemptResume = async (wasRunning: boolean): Promise<boolean> => {
+    if (!wasRunning || hooks.resumeAfterFailedInstall === undefined) {
+      return false;
+    }
+    try {
+      return await hooks.resumeAfterFailedInstall(wasRunning);
+    } catch {
+      return false;
+    }
+  };
+
   // Never install without this authoritative re-check: a job may have
   // started while the download ran. UPDATE_BUSY returns to "available".
+  let wasRunning = false;
   try {
-    await hooks.prepareForUpdate();
+    wasRunning = (await hooks.prepareForUpdate()).wasRunning;
   } catch (error) {
     if (errorCode(error) === 'UPDATE_BUSY') {
       dispatch({
@@ -209,6 +231,11 @@ export async function runUpdateFlow(
         message: errorMessage(error),
         keepAvailable: true,
       });
+    } else if (errorCode(error) === 'UPDATE_STOP_FAILED') {
+      // The marker is already durable; best-effort restart the worker (it
+      // may still be running) before reporting the failure.
+      await attemptResume(true);
+      dispatch({ type: 'fail', message: errorMessage(error) });
     } else {
       dispatch({ type: 'fail', message: errorMessage(error) });
     }
@@ -219,7 +246,20 @@ export async function runUpdateFlow(
   try {
     await update.install();
   } catch (error) {
-    dispatch({ type: 'fail', message: errorMessage(error) });
+    const message = errorMessage(error);
+    if (!wasRunning) {
+      dispatch({ type: 'fail', message });
+    } else {
+      const resumed = await attemptResume(wasRunning);
+      dispatch({
+        type: 'fail',
+        message:
+          message +
+          (resumed
+            ? ' The worker was restarted.'
+            : ' The worker was stopped for this update and will resume on next launch if policy allows.'),
+      });
+    }
     return;
   }
 
@@ -260,6 +300,7 @@ export function mountUpdate(controller: Controller): void {
   let pending: UpdateLike | null = null;
   let running = false;
   let blockedByWorker = false;
+  let latestWorkerState: string | undefined = undefined;
 
   const render = (): void => {
     const phase = state.phase;
@@ -370,6 +411,30 @@ export function mountUpdate(controller: Controller): void {
     render();
     void runUpdateFlow(update, dispatch, {
       prepareForUpdate: () => api.prepareForUpdate(),
+      // A failed install (or a stop that never completed) must not strand a
+      // worker that was running: restart it from the saved policy when
+      // allowed, consume the resume marker only once it is running again,
+      // and otherwise leave the marker for the next launch's auto-resume.
+      resumeAfterFailedInstall: async (wasRunning) => {
+        if (!wasRunning) {
+          return true;
+        }
+        await controller.refreshStatus();
+        if (latestWorkerState !== undefined && latestWorkerState !== 'DOWN') {
+          return true; // still running: nothing to restart, marker untouched
+        }
+        if (controller.policy?.enabled !== true) {
+          await api.takeUpdateResumeMarker().catch(() => undefined);
+          return false;
+        }
+        const started = await controller.startWithEnv();
+        if (!started) {
+          return false; // gate refused: leave the marker for the next launch
+        }
+        await controller.refreshStatus();
+        await api.takeUpdateResumeMarker().catch(() => undefined);
+        return true;
+      },
       relaunch,
       mac: isMacPlatform(navigator.userAgent),
     })
@@ -398,6 +463,7 @@ export function mountUpdate(controller: Controller): void {
   render();
 
   controller.subscribe((snapshot) => {
+    latestWorkerState = snapshot.status?.state;
     const nextBlocked = !canInstall(snapshot.status?.state);
     if (nextBlocked !== blockedByWorker) {
       blockedByWorker = nextBlocked;
