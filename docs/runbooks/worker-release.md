@@ -35,7 +35,7 @@ Triggers:
   workflow run. This is sufficient to publish to the site: download the
   artifacts and copy them to the host (see "Publish the Windows installer" and
   "Publish the macOS DMGs"). No tag is required.
-- Push a tag matching `worker-v*` (for example `worker-v0.1.0`) — build all
+- Push a tag matching `worker-v*` (for example `worker-v0.1.1`) — build all
   platforms, then attach the available artifacts to the GitHub Release. The tag
   is optional; only use it when a GitHub Release is also wanted.
 
@@ -135,8 +135,8 @@ exported without the private key.
 3. For a tagged release:
 
    ```bash
-   git tag worker-v0.1.0
-   git push origin worker-v0.1.0
+   git tag worker-v0.1.1
+   git push origin worker-v0.1.1
    ```
 
    The tag runs publish Windows and macOS assets independently. A macOS
@@ -277,17 +277,17 @@ the DMGs; the hosted files are server state.
 
 ```bash
 # Run on the deploy host. Copy the built DMGs there first.
-mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
-mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
+mv "KONX Worker_0.1.1_aarch64.dmg" KONX-Worker-0.1.1-arm64.dmg
+mv "KONX Worker_0.1.1_x64.dmg" KONX-Worker-0.1.1-x64.dmg
 
 sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
+sudo install -m 0644 KONX-Worker-0.1.1-arm64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.1-arm64.dmg
+sudo install -m 0644 KONX-Worker-0.1.1-x64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.1-x64.dmg
 
 # Regenerate the published checksums from the renamed files, after the rename.
-for file in KONX-Worker-0.1.0-arm64.dmg KONX-Worker-0.1.0-x64.dmg; do
+for file in KONX-Worker-0.1.1-arm64.dmg KONX-Worker-0.1.1-x64.dmg; do
   sha256sum "/srv/easyai/web/downloads/$file" \
     | awk '{ print $1 }' \
     | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null

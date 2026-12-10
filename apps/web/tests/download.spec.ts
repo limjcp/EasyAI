@@ -68,24 +68,24 @@ test('download page shows both platforms, ongoing beta, and unsigned warnings', 
   await expect(mac).toContainText(/Apple Silicon and Intel/i);
   await expect(mac).toContainText('Signed & notarized');
   await expect(
-    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-arm64.dmg"]'),
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.1-arm64.dmg"]'),
   ).toHaveCount(1);
   await expect(mac.getByRole('link', { name: 'Download Apple Silicon DMG' })).toHaveAttribute(
     'href',
-    '/downloads/KONX-Worker-0.1.0-arm64.dmg',
+    '/downloads/KONX-Worker-0.1.1-arm64.dmg',
   );
   await expect(
-    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-arm64.dmg.sha256"]'),
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.1-arm64.dmg.sha256"]'),
   ).toHaveCount(1);
   await expect(
-    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-x64.dmg"]'),
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.1-x64.dmg"]'),
   ).toHaveCount(1);
   await expect(mac.getByRole('link', { name: 'Download Intel DMG' })).toHaveAttribute(
     'href',
-    '/downloads/KONX-Worker-0.1.0-x64.dmg',
+    '/downloads/KONX-Worker-0.1.1-x64.dmg',
   );
   await expect(
-    mac.locator('a[href="/downloads/KONX-Worker-0.1.0-x64.dmg.sha256"]'),
+    mac.locator('a[href="/downloads/KONX-Worker-0.1.1-x64.dmg.sha256"]'),
   ).toHaveCount(1);
   await expect(mac.getByRole('link', { name: 'SHA-256 checksum' })).toHaveCount(2);
   await expect(page.locator('a[href*=".dmg"]')).toHaveCount(4);

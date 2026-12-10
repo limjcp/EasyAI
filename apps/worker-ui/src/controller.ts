@@ -39,7 +39,7 @@ export interface StatusSnapshot {
 export type StatusListener = (snapshot: StatusSnapshot) => void;
 
 export const CONTROL_PLANE_STORAGE_KEY = 'easyai.worker.controlPlaneUrl';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 
 export interface ControllerOptions {
   dataDir: string;

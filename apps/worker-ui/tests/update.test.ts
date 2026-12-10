@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+
+// The controller talks to the Tauri bridge only on user actions; stub it so
+// the version constant stays importable in the Node test environment.
+vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => undefined }));
+
 import {
   canInstall,
   isMacPlatform,
@@ -10,6 +15,7 @@ import {
   type UpdateLike,
   type UpdateViewState,
 } from '../src/screens/update';
+import { APP_VERSION } from '../src/controller';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
@@ -314,6 +320,12 @@ describe('shouldAutoResume', () => {
     expect(shouldAutoResume(true, undefined)).toBe(false);
     expect(shouldAutoResume(true, null)).toBe(false);
     expect(shouldAutoResume(false, true)).toBe(false);
+  });
+});
+
+describe('app version', () => {
+  it('reports 0.1.1 so the updater offers the release over itself', () => {
+    expect(APP_VERSION).toBe('0.1.1');
   });
 });
 

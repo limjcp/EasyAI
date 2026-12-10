@@ -62,21 +62,21 @@ them from the previous artifact or publish a fresh build:
 
 ```bash
 # CI DMG artifacts use Tauri's names. Rename them before publishing.
-mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
-mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
+mv "KONX Worker_0.1.1_aarch64.dmg" KONX-Worker-0.1.1-arm64.dmg
+mv "KONX Worker_0.1.1_x64.dmg" KONX-Worker-0.1.1-x64.dmg
 
 sudo mkdir -p /srv/easyai/web/downloads
 sudo install -m 0644 KONX-Worker-Setup.exe \
   /srv/easyai/web/downloads/KONX-Worker-Setup.exe
-sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
+sudo install -m 0644 KONX-Worker-0.1.1-arm64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.1-arm64.dmg
+sudo install -m 0644 KONX-Worker-0.1.1-x64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.1-x64.dmg
 
 # Regenerate every checksum after the DMG rename and copy.
 for file in KONX-Worker-Setup.exe \
-  KONX-Worker-0.1.0-arm64.dmg \
-  KONX-Worker-0.1.0-x64.dmg; do
+  KONX-Worker-0.1.1-arm64.dmg \
+  KONX-Worker-0.1.1-x64.dmg; do
   sha256sum "/srv/easyai/web/downloads/$file" \
     | awk '{ print $1 }' \
     | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
@@ -210,10 +210,10 @@ Expected statuses:
 | `POST /v1/chat/completions` without a key | 401 |
 | `GET /downloads/KONX-Worker-Setup.exe` | 200, non-empty body, binary content type |
 | `GET /downloads/KONX-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest that matches the served installer, `text/plain` |
-| `GET /downloads/KONX-Worker-0.1.0-arm64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
-| `GET /downloads/KONX-Worker-0.1.0-arm64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served arm64 DMG, `text/plain` |
-| `GET /downloads/KONX-Worker-0.1.0-x64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
-| `GET /downloads/KONX-Worker-0.1.0-x64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served x64 DMG, `text/plain` |
+| `GET /downloads/KONX-Worker-0.1.1-arm64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
+| `GET /downloads/KONX-Worker-0.1.1-arm64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served arm64 DMG, `text/plain` |
+| `GET /downloads/KONX-Worker-0.1.1-x64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
+| `GET /downloads/KONX-Worker-0.1.1-x64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served x64 DMG, `text/plain` |
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
 
 The installer MIME check accepts `application/octet-stream`,

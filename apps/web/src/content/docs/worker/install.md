@@ -48,8 +48,8 @@ The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not calla
 
 1. Open the [download page](/download).
 2. Windows: download `KONX-Worker-Setup.exe` and its `.sha256` file.
-   macOS: download `KONX-Worker-0.1.0-arm64.dmg` for Apple Silicon or
-   `KONX-Worker-0.1.0-x64.dmg` for Intel, plus its `.sha256` file.
+   macOS: download `KONX-Worker-0.1.1-arm64.dmg` for Apple Silicon or
+   `KONX-Worker-0.1.1-x64.dmg` for Intel, plus its `.sha256` file.
 3. Compare the file hash with the published value.
 
    Windows PowerShell:
@@ -62,9 +62,9 @@ The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not calla
 
    ```bash
    # Apple Silicon
-   shasum -a 256 ~/Downloads/KONX-Worker-0.1.0-arm64.dmg
+   shasum -a 256 ~/Downloads/KONX-Worker-0.1.1-arm64.dmg
    # Intel
-   shasum -a 256 ~/Downloads/KONX-Worker-0.1.0-x64.dmg
+   shasum -a 256 ~/Downloads/KONX-Worker-0.1.1-x64.dmg
    ```
 
 The Windows installer is not code-signed. Windows SmartScreen may show "Windows protected your
