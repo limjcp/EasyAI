@@ -58,6 +58,17 @@ konx.ai {
 	header @downloadsDmg Content-Type application/x-apple-diskimage
 	@downloadsChecksum path /downloads/*.sha256
 	header @downloadsChecksum Content-Type text/plain
+	@updatesInstaller path /updates/*.exe
+	header @updatesInstaller Content-Type application/octet-stream
+	@updatesTar path /updates/*.tar.gz
+	header @updatesTar Content-Type application/octet-stream
+	@updatesSig path /updates/*.sig
+	header @updatesSig Content-Type text/plain
+
+	@updates path /updates/*.exe /updates/*.tar.gz
+	header @updates Cache-Control "public, max-age=31536000, immutable"
+	@updatesManifest path /updates/latest.json
+	header @updatesManifest Cache-Control "no-cache"
 
 	@hashed path /_astro/*
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
@@ -65,7 +76,7 @@ konx.ai {
 	# `header` runs before try_files, so a filename matcher would miss Astro's
 	# extensionless routes (/status, /docs/quickstart, ...). Match every static
 	# path except hashed assets, static media, and the proxied API instead.
-	@html not path /_astro/* /fonts/* /images/* /favicon.svg /og-image.png /v1/* /health
+	@html not path /_astro/* /fonts/* /images/* /favicon.svg /og-image.png /v1/* /health /updates/*
 	header @html Cache-Control "no-cache"
 
 	@static path /fonts/* /images/* /favicon.svg /og-image.png

@@ -18,9 +18,9 @@ The inference API remains invite-only.
 
 | Job | Runner | Output |
 | --- | --- | --- |
-| `windows` | `windows-latest` | Unsigned NSIS installer (`KONX-Worker-Setup.exe`) |
-| `macos` (`arm64`) | `macos-15` (Apple Silicon) | `aarch64` DMG, signed and notarized |
-| `macos` (`x64`) | `macos-15-intel` (Intel) | `x86_64` DMG, signed and notarized |
+| `windows` | `windows-latest` | Unsigned NSIS installer (`KONX-Worker-Setup.exe`) plus its updater `.sig` |
+| `macos` (`arm64`) | `macos-15` (Apple Silicon) | `aarch64` DMG, signed and notarized, plus `.app.tar.gz` updater artifact and `.sig` |
+| `macos` (`x64`) | `macos-15-intel` (Intel) | `x86_64` DMG, signed and notarized, plus `.app.tar.gz` updater artifact and `.sig` |
 | `release-windows` | `ubuntu-latest` | Windows assets on a `worker-v*` release |
 | `release-macos` | `ubuntu-latest` | macOS assets on a `worker-v*` release |
 
@@ -72,6 +72,8 @@ clear `::error::missing repository secret ...` message.
 | `APPLE_PASSWORD` | App-specific password for that Apple ID (not the account password) |
 | `APPLE_TEAM_ID` | Ten-character Apple Developer Team ID |
 | `KEYCHAIN_PASSWORD` | Any random password for the temporary CI keychain |
+| `TAURI_SIGNING_PRIVATE_KEY` | Tauri updater signing private key (secret names only here; never commit or print the value) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for the Tauri updater signing private key (name only; never commit or print the value) |
 
 The workflow passes only `${{ secrets.* }}` values. It never writes credentials
 into the repository and deletes the temporary keychain at the end of the job
@@ -146,6 +148,119 @@ exported without the private key.
    artifacts. Publishing to the site still works from those artifacts, so
    `workflow_dispatch` plus a manual copy to the host is sufficient and no tag
    is required.
+
+## In-app updater releases
+
+Release builds are signed with the Tauri updater key so installed apps can
+verify updates downloaded from `https://konx.ai/updates/latest.json`. The
+production public key is committed in `tauri.conf.json`
+(`plugins.updater.pubkey`; a public key is not secret). The private key and
+its password are never committed, printed, logged, or served as web assets:
+
+- CI secrets (names only): `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Both the Windows and macOS jobs fail
+  fast with a `missing repository secret ...` error naming the absent secret
+  before building when either is unset.
+- Offline backup: one backup alongside the Apple material under
+  `C:\Users\admin\EasyAI-Apple` (path only — never record secret values in
+  this repository, chat, or logs).
+
+### Release-config merge
+
+`createUpdaterArtifacts` stays off in the committed Tauri configs, because a
+configured pubkey with no private key in the environment is a hard bundler
+error for ordinary builds. Release builds merge
+`apps/worker-ui/src-tauri/tauri.updater.release.conf.json` via
+`tauri build --config ...`; it sets only
+`bundle.createUpdaterArtifacts: true` and
+`plugins.updater.windows.installMode: "passive"` — no pubkey or endpoint
+override, so CI embeds the committed production pubkey.
+
+- Windows CI builds with `pnpm --filter @easyai/worker-ui run
+  package:app:release` (`bundle:sidecar`, then `tauri build --config
+  src-tauri/tauri.updater.release.conf.json`, then
+  `scripts/name-installer.mjs`), which also copies the versioned installer's
+  sibling `.sig` to `KONX-Worker-Setup.exe.sig` when present. Ordinary
+  keyless `package:app` builds are unaffected and skip the `.sig` copy.
+- The macOS CI build previously had no `--config`; the release config is now
+  its single `--config` (merged over `tauri.conf.json` in order with any
+  future config listed after it) alongside the existing Apple
+  signing/notarization environment. DMG signing/notarization is unchanged.
+- Never use `--no-sign` for a published release.
+
+### CI Windows artifact completeness check
+
+Before relying on the CI Windows artifact for an updater release, verify it
+is a complete installer: check its size is in the same class as a complete
+local build (earlier CI Windows artifacts were smaller than local builds),
+silent-install it, and confirm the bundled sidecar executable is present in
+the install directory alongside the app (see "Verify installer metadata
+before publishing" below). If the CI artifact is incomplete, fall back to an
+operator-local `package:app:release` build with the signing key exported
+from the secret store — never a keyless build.
+
+### Generate the update manifest
+
+Download the Windows artifact (`KONX-Worker-Setup.exe` and
+`KONX-Worker-Setup.exe.sig`) and both macOS artifacts
+(`*.app.tar.gz` and `*.app.tar.gz.sig`, uploaded alongside each DMG), then
+generate the pinned `/updates/` layout and manifest from those exact files:
+
+```bash
+node scripts/generate-updates-manifest.mjs \
+  --version 0.1.1 --notes "<release summary>" \
+  --windows-exe <downloaded/KONX-Worker-Setup.exe> \
+  --windows-sig <downloaded/KONX-Worker-Setup.exe.sig> \
+  --arm64-tar <downloaded-arm64/<name>.app.tar.gz> \
+  --arm64-sig <downloaded-arm64/<name>.app.tar.gz.sig> \
+  --x64-tar <downloaded-x64/<name>.app.tar.gz> \
+  --x64-sig <downloaded-x64/<name>.app.tar.gz.sig> \
+  --out-dir <updates-out-dir>
+```
+
+The script requires all six inputs (signatures non-empty), copies each
+artifact and its exact `.sig` to the version-pinned names
+(`KONX-Worker-<version>-x64-setup.exe`,
+`KONX-Worker-<version>-arm64.app.tar.gz`,
+`KONX-Worker-<version>-x64.app.tar.gz`, plus matching `.sig` files), and
+writes `latest.json` (`version`, `notes`, `pub_date`, and `windows-x86_64` /
+`darwin-aarch64` / `darwin-x86_64` entries with trimmed signatures and
+`https://konx.ai/updates/<pinned-name>` URLs). It refuses to overwrite an
+existing pinned artifact with different bytes; publish a new version under
+new pinned names and replace only `latest.json` to move users forward.
+
+### Publish layout: `/updates/` (pinned) vs `/downloads/` (stable)
+
+- `/srv/easyai/web/updates/` — version-pinned updater artifacts, their
+  `.sig` files, and `latest.json`. Server state, like `/downloads/`: every
+  site deploy must exclude it (`rsync --exclude=/updates`, see
+  [`public-site.md`](public-site.md)). Never commit the binaries.
+- `/srv/easyai/web/downloads/` — stable manual-download aliases:
+  `KONX-Worker-Setup.exe` (overwritten each release) and the versioned macOS
+  DMGs with `.sha256` files.
+
+Existing 0.1.0 installs contain no updater, so the first updater-enabled
+release (0.1.1) still needs one manual install; later releases can ride the
+updater. The remote smoke gate
+(`SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote`)
+verifies `/updates/latest.json`, each artifact URL, and each manifest
+signature against its published `.sig`.
+
+### Key loss or leak
+
+- **Lose the private key:** no existing install can ever auto-update again;
+  every user must manually reinstall a build containing a new pubkey.
+- **Leak the private key:** anyone can ship a "KONX update" that installed
+  apps will trust. Rotate by shipping a manual release with a new pubkey.
+
+### Local test-config E2E (Task 6)
+
+The local end-to-end proof uses a dedicated *test* config (throwaway test
+keypair, local HTTP endpoint, insecure transport allowed for test builds
+only) merged for a local build only. That procedure and its outcomes are
+recorded with Task 6 of
+`docs/superpowers/plans/2026-12-09-in-app-updater.md`; a test-config build
+or its pubkey must never be published.
 
 ## macOS details
 
@@ -223,9 +338,12 @@ exported without the private key.
 
 - **Runner:** `windows-latest`. Requires Node 22 and pnpm 10.34.9.
 - **Command:** `pnpm --filter @easyai/worker-ui package:app` (sidecar, Tauri
-  NSIS build, then `scripts/name-installer.mjs`).
-- **Output:** `apps/worker-ui/src-tauri/target/release/bundle/nsis/KONX-Worker-Setup.exe`.
-  The workflow uploads only that documented installer, not the raw
+  NSIS build, then `scripts/name-installer.mjs`) for ordinary builds. The
+  release workflow instead runs `package:app:release`, which merges
+  `tauri.updater.release.conf.json` (see "In-app updater releases" above).
+- **Output:** `apps/worker-ui/src-tauri/target/release/bundle/nsis/KONX-Worker-Setup.exe`,
+  plus `KONX-Worker-Setup.exe.sig` on release builds. The workflow uploads
+  that documented installer and its `.sig`, not the raw
   `<productName>_<version>_<arch>-setup.exe` file.
 - **The Windows installer is unsigned.** It is not code-signed and will trigger
   Windows SmartScreen ("Unknown publisher"). Do not describe it as signed. The
@@ -294,8 +412,9 @@ for file in KONX-Worker-0.1.1-arm64.dmg KONX-Worker-0.1.1-x64.dmg; do
 done
 ```
 
-`/srv/easyai/web/downloads/` is not part of `apps/web/dist/`, so every site
-deploy must exclude it from `rsync` (`--exclude=/downloads`; see
+`/srv/easyai/web/downloads/` and `/srv/easyai/web/updates/` are not part of
+`apps/web/dist/`, so every site deploy must exclude both from `rsync`
+(`--exclude=/downloads --exclude=/updates`; see
 [`docs/runbooks/public-site.md`](public-site.md)). After publishing the three
 artifacts, run the remote deploy gate from the repository root:
 
@@ -341,7 +460,9 @@ after every replacement.
 
 - No universal macOS binary in this slice; Apple Silicon and Intel users get
   separate DMGs.
-- No auto-updater and no code signing for Windows.
+- The Windows installer is not Authenticode code-signed; for updater
+  downloads the Tauri updater signature is the trust gate. In-app updates are
+  user-confirmed (no silent installs, forced updates, or downgrades).
 - The macOS pipeline is proven by run `44881360621`, which built, signed,
   notarized, and stapled both DMGs. Each new release run remains the gate for
   its own build; there is no separate Mac GUI test.

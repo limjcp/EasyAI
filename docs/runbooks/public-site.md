@@ -45,14 +45,17 @@ Copy the built artifact; the trailing slash matters:
 
 ```bash
 sudo mkdir -p /srv/easyai/web
-sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
+sudo rsync -a --delete --exclude=/downloads --exclude=/updates apps/web/dist/ /srv/easyai/web/
 ```
 
-`--exclude=/downloads` is required. `/srv/easyai/web/downloads` holds the
-Windows installer, both macOS DMGs, and their `.sha256` files; none are part of
-`apps/web/dist/`, so `--delete` without the exclusion removes the live
-downloads. Keep the previous artifacts before the copy if you want a fast
-rollback (see below).
+`--exclude=/downloads` and `--exclude=/updates` are required.
+`/srv/easyai/web/downloads` holds the Windows installer, both macOS DMGs, and
+their `.sha256` files; `/srv/easyai/web/updates/` is server state alongside
+`/downloads/` and holds the version-pinned updater artifacts, their `.sig`
+files, and `latest.json`. None are part of `apps/web/dist/`, so `--delete`
+without either exclusion removes the live downloads or updater artifacts
+(every update check would 404). Keep the previous artifacts before the copy
+if you want a fast rollback (see below).
 
 ### Restore or publish downloads
 
@@ -140,11 +143,22 @@ konx.ai {
 	header @downloadsDmg Content-Type application/x-apple-diskimage
 	@downloadsChecksum path /downloads/*.sha256
 	header @downloadsChecksum Content-Type text/plain
+	@updatesInstaller path /updates/*.exe
+	header @updatesInstaller Content-Type application/octet-stream
+	@updatesTar path /updates/*.tar.gz
+	header @updatesTar Content-Type application/octet-stream
+	@updatesSig path /updates/*.sig
+	header @updatesSig Content-Type text/plain
+
+	@updates path /updates/*.exe /updates/*.tar.gz
+	header @updates Cache-Control "public, max-age=31536000, immutable"
+	@updatesManifest path /updates/latest.json
+	header @updatesManifest Cache-Control "no-cache"
 
 	@hashed path /_astro/*
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
 
-	@html not path /_astro/* /fonts/* /images/* /favicon.svg /og-image.png /v1/* /health
+	@html not path /_astro/* /fonts/* /images/* /favicon.svg /og-image.png /v1/* /health /updates/*
 	header @html Cache-Control "no-cache"
 
 	@static path /fonts/* /images/* /favicon.svg /og-image.png
@@ -162,6 +176,10 @@ Cache behavior:
   `/docs/quickstart`, is `no-cache`; a deploy or rollback is visible on the next
   request.
 - `_astro/*` hashed assets are `immutable` for one year.
+- Version-pinned `/updates/*.exe` and `/updates/*.tar.gz` updater artifacts are
+  `immutable` for one year; `/updates/latest.json` is explicitly `no-cache`
+  (the `@html` catch-all excludes `/updates/*` so it cannot override the
+  immutable artifact caching, and the manifest keeps its own `no-cache` pin).
 - Fonts, images, the favicon, and the social image are cached for one week.
 - `header` runs before `try_files`, so the HTML matcher excludes hashed assets,
   media, and the proxied API paths instead of matching filenames.
@@ -185,8 +203,12 @@ SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
 This is the deploy gate for the hosted installer, both DMGs, and their
-checksums as well as the public routes, the unauthenticated chat 401, security
-headers, and cache behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is
+checksums, the `/updates/latest.json` updater manifest (exactly
+`windows-x86_64`, `darwin-aarch64`, and `darwin-x86_64`, each artifact URL
+under `/updates/` returning 200 non-empty and each manifest `signature`
+matching the published `<url>.sig`), as well as the public routes, the
+unauthenticated chat 401, security headers, and cache behavior.
+`--require-remote` exits 1 when `SITE_BASE_URL` is
 unset instead of silently skipping the remote half; without the flag the script
 is local-only.
 
@@ -318,10 +340,13 @@ Keep the previous artifact before publishing:
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 sudo mv /srv/easyai/web /srv/easyai/web.$STAMP
 sudo mkdir -p /srv/easyai/web
-sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
-# The previous artifact kept /downloads; restore it into the recreated tree.
+sudo rsync -a --delete --exclude=/downloads --exclude=/updates apps/web/dist/ /srv/easyai/web/
+# The previous artifact kept /downloads and /updates; restore them into the
+# recreated tree.
 sudo mkdir -p /srv/easyai/web/downloads
 sudo cp -a /srv/easyai/web.$STAMP/downloads/. /srv/easyai/web/downloads/
+sudo mkdir -p /srv/easyai/web/updates
+sudo cp -a /srv/easyai/web.$STAMP/updates/. /srv/easyai/web/updates/
 ```
 
 To roll back, restore the previous directory:

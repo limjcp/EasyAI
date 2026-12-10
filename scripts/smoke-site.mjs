@@ -5,8 +5,10 @@
  * Always checks that every required static route exists in `apps/web/dist`.
  * When `SITE_BASE_URL` is set, also checks the routes through a running
  * server (Caddy or an equivalent local static server), verifies the
- * unauthenticated API and cache behavior, and proves each served download
- * (Windows installer and both macOS DMGs) matches its published SHA-256.
+ * unauthenticated API and cache behavior, proves each served download
+ * (Windows installer and both macOS DMGs) matches its published SHA-256, and
+ * verifies `/updates/latest.json` platform entries against their published
+ * artifacts and `.sig` files.
  *
  * Pass `--require-remote` to turn a missing `SITE_BASE_URL` into a failure.
  * Use that form as the post-deploy gate so the hosted downloads, checksums,
@@ -59,14 +61,14 @@ const downloadArtifacts = [
     contentTypes: installerContentTypes,
   },
   {
-    path: '/downloads/KONX-Worker-0.1.0-arm64.dmg',
-    checksumPath: '/downloads/KONX-Worker-0.1.0-arm64.dmg.sha256',
+    path: '/downloads/KONX-Worker-0.1.1-arm64.dmg',
+    checksumPath: '/downloads/KONX-Worker-0.1.1-arm64.dmg.sha256',
     label: 'macOS arm64 DMG',
     contentTypes: dmgContentTypes,
   },
   {
-    path: '/downloads/KONX-Worker-0.1.0-x64.dmg',
-    checksumPath: '/downloads/KONX-Worker-0.1.0-x64.dmg.sha256',
+    path: '/downloads/KONX-Worker-0.1.1-x64.dmg',
+    checksumPath: '/downloads/KONX-Worker-0.1.1-x64.dmg.sha256',
     label: 'macOS x64 DMG',
     contentTypes: dmgContentTypes,
   },
@@ -273,6 +275,108 @@ async function checkDownloadArtifacts(base) {
   }
 }
 
+const updatePlatforms = ['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64'];
+
+async function checkUpdates(base) {
+  console.log('\nUpdate manifest:');
+  const updatesPrefix = `${base.href.replace(/\/+$/, '')}/updates/`;
+
+  let manifest;
+  try {
+    const response = await remoteRequest(base, '/updates/latest.json');
+    if (response.status !== 200) {
+      fail(`/updates/latest.json: expected 200, got ${response.status}`);
+      return;
+    }
+    try {
+      manifest = await response.json();
+    } catch {
+      fail('/updates/latest.json: body is not valid JSON');
+      return;
+    }
+    pass('/updates/latest.json: 200');
+  } catch (error) {
+    fail(`/updates/latest.json: request failed (${error.message})`);
+    return;
+  }
+
+  if (
+    !manifest ||
+    typeof manifest.version !== 'string' ||
+    manifest.version.trim().length === 0
+  ) {
+    fail('/updates/latest.json: version is missing or empty');
+  } else {
+    pass(`/updates/latest.json: version ${manifest.version}`);
+  }
+
+  const platforms =
+    manifest && typeof manifest.platforms === 'object' && manifest.platforms !== null
+      ? manifest.platforms
+      : {};
+  const platformKeys = Object.keys(platforms).sort();
+  const expectedKeys = [...updatePlatforms].sort();
+  if (JSON.stringify(platformKeys) !== JSON.stringify(expectedKeys)) {
+    fail(
+      `/updates/latest.json: platforms expected exactly ${expectedKeys.join(', ')}, got ${platformKeys.join(', ') || 'none'}`,
+    );
+  }
+
+  for (const platform of updatePlatforms) {
+    const entry = platforms[platform];
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const label = `/updates/latest.json ${platform}`;
+
+    if (typeof entry.signature !== 'string' || entry.signature.trim().length === 0) {
+      fail(`${label}: signature is missing or empty`);
+    }
+    if (typeof entry.url !== 'string' || !entry.url.startsWith(updatesPrefix)) {
+      fail(`${label}: url expected under ${updatesPrefix}, got ${entry.url ?? 'missing'}`);
+      continue;
+    }
+    pass(`${label}: url ${entry.url}`);
+
+    try {
+      const response = await remoteRequest(base, entry.url);
+      if (response.status !== 200) {
+        fail(`${entry.url}: expected 200, got ${response.status}`);
+      } else {
+        const { bytes } = await hashResponseBody(response);
+        if (bytes === 0) {
+          fail(`${entry.url}: body is empty`);
+        } else {
+          pass(`${entry.url}: 200, non-empty (${bytes} bytes)`);
+        }
+      }
+    } catch (error) {
+      fail(`${entry.url}: request failed (${error.message})`);
+    }
+
+    const sigUrl = `${entry.url}.sig`;
+    try {
+      const response = await remoteRequest(base, sigUrl);
+      if (response.status !== 200) {
+        fail(`${sigUrl}: expected 200, got ${response.status}`);
+      } else {
+        const publishedSignature = (await response.text()).trim();
+        if (
+          typeof entry.signature === 'string' &&
+          publishedSignature.length > 0 &&
+          publishedSignature === entry.signature.trim()
+        ) {
+          pass(`${sigUrl}: 200, signature matches the manifest`);
+        } else {
+          fail(`${sigUrl}: published signature does not match the manifest signature`);
+        }
+      }
+    } catch (error) {
+      fail(`${sigUrl}: request failed (${error.message})`);
+    }
+  }
+}
+
 async function checkRemote(baseUrl) {
   const base = new URL(baseUrl);
   console.log(`\nRemote check: ${base.href}`);
@@ -297,6 +401,7 @@ async function checkRemote(baseUrl) {
   }
 
   await checkDownloadArtifacts(base);
+  await checkUpdates(base);
   await checkSecurityHeaders(base);
 
   for (const pathname of ['/', '/status', '/docs/quickstart']) {

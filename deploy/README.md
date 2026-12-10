@@ -13,11 +13,16 @@ deployment as temporary and do not present it as long-lived support.
   a local Caddy/static smoke test.
 - The current deployment serves the public site, proxies `/v1` and `/health` to
   the live API, publishes `KONX-Worker-Setup.exe` and the two
-  `KONX-Worker-0.1.0-*.dmg` files with their SHA-256 values, and exposes
+  `KONX-Worker-0.1.1-*.dmg` files with their SHA-256 values, and exposes
   `POST /v1/worker/enroll-token` for the `/download` page. Worker contribution
   is public during the beta; the inference API is invite-only.
 - `/srv/easyai/web/downloads/` is server state, not build output. Exclude it
   from every `rsync --delete` and never commit the binaries.
+- `/srv/easyai/web/updates/` is server state alongside `/downloads/`: it holds
+  the version-pinned updater artifacts, their `.sig` files, and
+  `latest.json`. Exclude it from every `rsync --delete` too
+  (`--exclude=/updates`); without the exclusion the next site deploy deletes
+  the live updater artifacts and every update check 404s.
 
 ## Build
 
@@ -38,14 +43,16 @@ assets under `_astro/`.
 
 ```bash
 sudo mkdir -p /srv/easyai/web
-sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
+sudo rsync -a --delete --exclude=/downloads --exclude=/updates apps/web/dist/ /srv/easyai/web/
 ```
 
 The trailing slash matters: `dist/` contents are copied into
 `/srv/easyai/web/`, not into a nested `dist` directory. `--exclude=/downloads`
-is required because `/srv/easyai/web/downloads` holds the Windows installer,
-both macOS DMGs, and their `.sha256` files, which are not in `apps/web/dist/`.
-Without the exclusion, `--delete` removes the live downloads.
+and `--exclude=/updates` are required because `/srv/easyai/web/downloads`
+holds the Windows installer, both macOS DMGs, and their `.sha256` files, and
+`/srv/easyai/web/updates/` holds the version-pinned updater artifacts, their
+`.sig` files, and `latest.json`; none are in `apps/web/dist/`. Without the
+exclusions, `--delete` removes the live downloads and updater artifacts.
 
 ## Publish or restore downloads
 
@@ -55,21 +62,21 @@ them from the previous artifact or publish a fresh build:
 
 ```bash
 # CI DMG artifacts use Tauri's names. Rename them before publishing.
-mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
-mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
+mv "KONX Worker_0.1.1_aarch64.dmg" KONX-Worker-0.1.1-arm64.dmg
+mv "KONX Worker_0.1.1_x64.dmg" KONX-Worker-0.1.1-x64.dmg
 
 sudo mkdir -p /srv/easyai/web/downloads
 sudo install -m 0644 KONX-Worker-Setup.exe \
   /srv/easyai/web/downloads/KONX-Worker-Setup.exe
-sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
+sudo install -m 0644 KONX-Worker-0.1.1-arm64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.1-arm64.dmg
+sudo install -m 0644 KONX-Worker-0.1.1-x64.dmg \
+  /srv/easyai/web/downloads/KONX-Worker-0.1.1-x64.dmg
 
 # Regenerate every checksum after the DMG rename and copy.
 for file in KONX-Worker-Setup.exe \
-  KONX-Worker-0.1.0-arm64.dmg \
-  KONX-Worker-0.1.0-x64.dmg; do
+  KONX-Worker-0.1.1-arm64.dmg \
+  KONX-Worker-0.1.1-x64.dmg; do
   sha256sum "/srv/easyai/web/downloads/$file" \
     | awk '{ print $1 }' \
     | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
@@ -133,9 +140,11 @@ site:
 SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote
 ```
 
-This is the deploy gate for the hosted installer, both DMGs, and their checksums
-as well as the public routes, the unauthenticated chat 401, security headers,
-and cache behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset, so
+This is the deploy gate for the hosted installer, both DMGs, and their checksums,
+the `/updates/latest.json` updater manifest (all three platforms, artifact URLs,
+and manifest signatures matching the published `.sig` files), as well as the
+public routes, the unauthenticated chat 401, security headers, and cache
+behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset, so
 a deploy cannot pass on the local artifact check alone; without the flag the
 script is local-only.
 

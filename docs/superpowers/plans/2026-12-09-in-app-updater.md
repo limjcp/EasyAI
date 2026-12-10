@@ -59,7 +59,7 @@
   - `takeUpdateResumeMarker(): Promise<boolean>` — `take_update_resume_marker(&state.data_dir)`.
 - Produces (Tauri builder): `.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init())` registered before `.manage(...)`/`invoke_handler`.
 
-- [ ] **Step 1: Generate a throwaway dev keypair and note its pubkey**
+- [x] **Step 1: Generate a throwaway dev keypair and note its pubkey**
 
 Run (values go only to the temp files; never print the private key):
 ```powershell
@@ -67,7 +67,7 @@ pnpm --filter @easyai/worker-ui exec tauri signer generate -w "$env:TEMP\konx-up
 ```
 Expected: key file created in `%TEMP%`; the command prints the public key — use that exact string in `tauri.conf.json`. (Task 6 replaces it with the production pubkey before any release build.)
 
-- [ ] **Step 2: Write the failing Rust tests for the gate/marker helpers**
+- [x] **Step 2: Write the failing Rust tests for the gate/marker helpers**
 
 In `core/src/update.rs` (create the file with tests first, minimal stubs returning wrong values):
 
@@ -100,16 +100,16 @@ fn auto_resume_requires_marker_and_enabled_policy() {
 }
 ```
 
-- [ ] **Step 3: Run the tests to verify they fail**
+- [x] **Step 3: Run the tests to verify they fail**
 
 Run: `cargo test -p easyai-worker-core --manifest-path apps/worker-ui/src-tauri/Cargo.toml update::`
 Expected: FAIL (helpers missing / assertions fail on stubs).
 
-- [ ] **Step 4: Implement the helpers, commands, and plugin wiring**
+- [x] **Step 4: Implement the helpers, commands, and plugin wiring**
 
 Implement `update.rs` helpers per the Interfaces above; re-export from `core/src/lib.rs`; add the two commands + plugins + capabilities + config per Files. For the `prepareForUpdate` supervisor lookup, reuse the same handle-resolution pattern as `sidecarStatus` (`lib.rs:99` area) rather than inventing a new one. Marker writes go through `state.data_dir` (the resolved KONX dir, fallback handled by existing resolution).
 
-- [ ] **Step 5: Verify**
+- [x] **Step 5: Verify**
 
 Run: `pnpm --filter @easyai/worker-ui bundle:sidecar` (only if the shell crate fails to check for a missing sidecar binary), then:
 - `cargo test -p easyai-worker-core --manifest-path apps/worker-ui/src-tauri/Cargo.toml` → all pass (previous 69 + new).
@@ -117,7 +117,7 @@ Run: `pnpm --filter @easyai/worker-ui bundle:sidecar` (only if the shell crate f
 - `pnpm --filter @easyai/worker-ui typecheck` → pass.
 Expected: ordinary `pnpm --filter @easyai/worker-ui package:app` behavior unchanged (no updater artifacts, no key required).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/worker-ui/src-tauri apps/worker-ui/package.json apps/worker-ui/src/api.ts pnpm-lock.yaml
@@ -147,7 +147,7 @@ git commit -m "feat(worker-ui): wire Tauri updater and install gate"
   - Startup check: fire-and-forget `check()` after first `refreshStatus()`; failures are silent at startup (no error banner), visible only via manual check. Manual check: found → banner; none → status text `You're up to date (<version>).` (version from `APP_VERSION`/getVersion as controller exposes); error → status text with the error message.
   - Auto-resume in `main.ts start()`: after controller creation and first `refreshStatus()`, `const resume = await api.takeUpdateResumeMarker().catch(() => false)`; if `resume && savedPolicy?.enabled`, invoke the same controller start path as `#status-start`; failure → existing notify warning, marker already consumed (never loop). Marker check must run even when the worker was left stopped (`false` → no-op).
 
-- [ ] **Step 1: Write the failing view-model tests**
+- [x] **Step 1: Write the failing view-model tests**
 
 `apps/worker-ui/tests/update.test.ts`:
 - `found` → `available` with version/notes; `dismiss` → `idle` (version cleared).
@@ -156,21 +156,21 @@ git commit -m "feat(worker-ui): wire Tauri updater and install gate"
 - `canInstall`: RESERVED/LOADING/EXECUTING false; IDLE/DOWN/undefined true.
 - Static markup test (read `index.html` like `brand.test.ts` does): contains `id="update-banner"`, `id="update-now"`, `id="update-later"`, `id="update-check"`, and text `Check for updates`; banner has `hidden` initially.
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `pnpm --filter @easyai/worker-ui test:ui -- update`
 Expected: FAIL (module missing).
 
-- [ ] **Step 3: Implement `screens/update.ts`, markup, styles, and main.ts hooks**
+- [x] **Step 3: Implement `screens/update.ts`, markup, styles, and main.ts hooks**
 
 Per Interfaces. Banner is non-modal, dismissible, and uses existing notice styling; the Status-panel button is a normal 44px-min target button. Text is rendered with `textContent` only (release notes are remote data — never `innerHTML`).
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `pnpm --filter @easyai/worker-ui test:ui`, `pnpm --filter @easyai/worker-ui typecheck`, `pnpm --filter @easyai/worker-ui build`
 Expected: all pass (previous 90 UI tests + new).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/worker-ui/src/screens/update.ts apps/worker-ui/tests/update.test.ts apps/worker-ui/index.html apps/worker-ui/src/styles.css apps/worker-ui/src/main.ts
@@ -196,23 +196,23 @@ git commit -m "feat(worker-ui): add in-app update prompt and resume"
 - Consumes: Task 1/2 updater code (version must be newer than any published `latest.json`).
 - Produces: one consistent `0.1.1` everywhere; the download page links the 0.1.1 DMGs; Windows keeps the stable `KONX-Worker-Setup.exe` name.
 
-- [ ] **Step 1: Write/adjust the failing assertions first**
+- [x] **Step 1: Write/adjust the failing assertions first**
 
 Update `download.spec.ts` expectations to the 0.1.1 DMG names, and add a worker-ui assertion in `tests/update.test.ts` (or existing policy/diagnostics test) that `APP_VERSION === '0.1.1'`.
 
 Run: `pnpm --filter @easyai/web exec playwright test tests/download.spec.ts` and `pnpm --filter @easyai/worker-ui test:ui -- update`
 Expected: FAIL on the old 0.1.0 strings.
 
-- [ ] **Step 2: Bump every surface listed under Files**
+- [x] **Step 2: Bump every surface listed under Files**
 
 Use `grep -rn "0\.1\.0"` over `apps/worker-ui`, `apps/web/src`, `apps/web/tests`, `scripts/smoke-site.mjs` (smoke paths are Task 5) and the two runbooks; every user-facing/artifact hit becomes 0.1.1. Historical specs/plans under `docs/superpowers/` stay untouched.
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run: `pnpm --filter @easyai/web typecheck`, `pnpm --filter @easyai/web build`, `pnpm --filter @easyai/web exec playwright test tests/download.spec.ts tests/pages.spec.ts`, `pnpm --filter @easyai/worker-ui test:ui`, `pnpm --filter @easyai/worker-ui typecheck`
 Expected: all pass. `dist/download/index.html` contains `KONX-Worker-0.1.1-arm64.dmg` and no `KONX-Worker-0.1.0` string.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add apps/worker-ui apps/web/src apps/web/tests docs/runbooks
@@ -237,22 +237,22 @@ git commit -m "chore: bump KONX Worker to 0.1.1 for updater release"
 - Consumes: Task 1 pubkey committed; CI env secrets (set by operator in Task 6 — until then, verify locally with the dev key from Task 1 Step 1 exported as env vars).
 - Produces: signed release artifacts + `.sig` pairing; a manifest generator whose output Task 5 smoke and Task 6 publishing consume verbatim.
 
-- [ ] **Step 1: Write the failing generator test**
+- [x] **Step 1: Write the failing generator test**
 
 Create `apps/worker-ui/tests/updater-manifest.test.ts`: the generator is a plain Node script, so the test writes dummy artifact/sig files to a temp dir, runs the script via `node`, and asserts: `latest.json` parses, all three platform keys present, each `signature` equals the dummy sig contents, each `url` ends with the pinned filename, pinned files and `.sig` copies exist; a second run with a modified dummy exe fails (overwrite guard).
 
 Run: `pnpm --filter @easyai/worker-ui test:ui -- updater-manifest`
 Expected: FAIL (script missing).
 
-- [ ] **Step 2: Implement the release config, name-installer sig copy, package script, and generator**
+- [x] **Step 2: Implement the release config, name-installer sig copy, package script, and generator**
 
 Per Files/Interfaces. Keep `createUpdaterArtifacts` out of both committed Tauri configs.
 
-- [ ] **Step 3: Wire the workflow**
+- [x] **Step 3: Wire the workflow**
 
 Per Files. Preserve all existing signing/notarization/publish-job conditions; only add env, the release config flag, the two new upload paths, and the early secrets check.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run:
 - `node --check scripts/generate-updates-manifest.mjs` and the new test → pass.
@@ -261,7 +261,7 @@ Run:
 - Ordinary build still works keyless: with `TAURI_SIGNING_PRIVATE_KEY` unset, `pnpm --filter @easyai/worker-ui package:app` succeeds and produces no `.sig` (name-installer skips sig copy). This is the regression the release-only config exists to prevent — do not skip this check.
 - With the dev key exported as env vars, `pnpm --filter @easyai/worker-ui run package:app:release` produces the versioned exe + `.sig`; feed dummy mac tar/sig files to the generator and confirm a well-formed manifest.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/worker-ui/src-tauri/tauri.updater.release.conf.json apps/worker-ui/scripts/name-installer.mjs apps/worker-ui/package.json apps/worker-ui/tests/updater-manifest.test.ts scripts/generate-updates-manifest.mjs .github/workflows/worker-release.yml
@@ -286,18 +286,18 @@ git commit -m "ci: sign updater artifacts and generate update manifest"
 - Consumes: Task 4 pinned filenames and manifest shape; Task 3's 0.1.1 download names.
 - Produces: hosting rules, deploy commands, and smoke assertions that Task 6's live publish must pass.
 
-- [ ] **Step 1: Write the failing smoke assertions first**
+- [x] **Step 1: Write the failing smoke assertions first**
 
 Extend `scripts/smoke-site.mjs` with `checkUpdates` per Files (it will fail against the current live site — that failure is the RED evidence; capture the output).
 
 Run: `node --check scripts/smoke-site.mjs` (syntax), then `SITE_BASE_URL=https://konx.ai node scripts/smoke-site.mjs --require-remote`
 Expected: FAIL only on the new `/updates/latest.json` checks (404), everything else still passing.
 
-- [ ] **Step 2: Implement Caddy matchers, deploy exclusions, smoke paths, and runbook sections**
+- [x] **Step 2: Implement Caddy matchers, deploy exclusions, smoke paths, and runbook sections**
 
 Per Files. `grep -rn "rsync" deploy docs/runbooks scripts .superpowers` (repo copy) to catch every deploy command; each gains `--exclude=/updates` (and keeps `--exclude=/downloads`).
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run:
 - `node --check scripts/smoke-site.mjs` → ok.
@@ -305,7 +305,7 @@ Run:
 - `git grep -n "exclude=/downloads" deploy docs/runbooks` → every hit also excludes `/updates` (or is a downloads-publish command, which legitimately touches only `/downloads`).
 - Web untouched except Task 3 names: `pnpm --filter @easyai/web typecheck` → pass.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add deploy scripts/smoke-site.mjs docs/runbooks
