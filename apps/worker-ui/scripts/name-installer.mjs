@@ -61,6 +61,23 @@ async function main() {
   }
   console.log(`[name-installer] installer: ${newest.file}`);
   console.log(`[name-installer] documented name: ${destination}`);
+
+  // Release builds (tauri.updater.release.conf.json) also emit the updater
+  // signature next to the versioned installer. Pair it with the stable name
+  // so the publish step can upload exe + .sig together. Ordinary builds
+  // produce no .sig; skip silently in that case.
+  const signatureSource = `${newest.file}.sig`;
+  const signatureDestination = `${destination}.sig`;
+  try {
+    await stat(signatureSource);
+  } catch {
+    return;
+  }
+  if (signatureSource !== signatureDestination) {
+    await copyFile(signatureSource, signatureDestination);
+  }
+  console.log(`[name-installer] signature: ${signatureSource}`);
+  console.log(`[name-installer] documented signature name: ${signatureDestination}`);
 }
 
 main().catch((error) => {

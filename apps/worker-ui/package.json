@@ -17,6 +17,7 @@
     "bundle:sidecar": "node scripts/bundle-sidecar.mjs",
     "icon": "node scripts/generate-konx-icon.mjs",
     "package:app": "pnpm run bundle:sidecar && tauri build && node scripts/name-installer.mjs",
+    "package:app:release": "pnpm run bundle:sidecar && tauri build --config src-tauri/tauri.updater.release.conf.json && node scripts/name-installer.mjs",
     "package:app:mac": "pnpm run bundle:sidecar && tauri build --bundles app,dmg",
     "build:e2e-harness": "cargo build --manifest-path src-tauri/Cargo.toml -p easyai-worker-core --example supervisor_harness",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
