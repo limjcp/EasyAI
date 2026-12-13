@@ -5,9 +5,10 @@ built with Astro, served by Caddy from `/srv/easyai/web`, and calls the Fastify
 API on the same origin. It is live for the public worker beta at
 `https://easyai.easyportal.live`; the control plane is deleted on 30 November
 2026, 11:59 PM ET (1 December 2026, 04:59 UTC). The public flow is `/download`:
-the page links the hosted Windows installer and both macOS DMGs, publishes their
-SHA-256 values, and issues one-time worker enrollment tokens. The inference API
-remains invite-only.
+the page links the Windows installer and both macOS DMGs from GitHub's latest
+release (`https://github.com/limjcp/EasyAI/releases/latest/download/<name>`),
+with their published SHA-256 values, and issues one-time worker enrollment
+tokens. The inference API remains invite-only.
 
 Prerequisites: Node.js 22 or newer, pnpm 10.34.9, and access to the deploy host.
 
@@ -48,40 +49,20 @@ sudo mkdir -p /srv/easyai/web
 sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
 ```
 
-`--exclude=/downloads` is required. `/srv/easyai/web/downloads` holds the
-Windows installer, both macOS DMGs, and their `.sha256` files; none are part of
-`apps/web/dist/`, so `--delete` without the exclusion removes the live
-downloads. Keep the previous artifacts before the copy if you want a fast
-rollback (see below).
+`--exclude=/downloads` is kept only so `--delete` does not touch any legacy
+files under `/srv/easyai/web/downloads/`; installers are no longer published
+there, linked from the site, or updated. Keep the previous artifacts before
+the copy if you want a fast rollback (see below).
 
-### Restore or publish downloads
+### Downloads (GitHub releases)
 
-After a deploy or rollback, confirm `/srv/easyai/web/downloads/` still contains
-the installer, both DMGs, and their checksums. If files are missing, restore
-them from the previous artifact or publish a fresh build:
-
-```bash
-# CI DMG artifacts use Tauri's names. Rename them before publishing.
-mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
-mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
-
-sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 KONX-Worker-Setup.exe \
-  /srv/easyai/web/downloads/KONX-Worker-Setup.exe
-sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
-
-# Regenerate every checksum after the DMG rename and copy.
-for file in KONX-Worker-Setup.exe \
-  KONX-Worker-0.1.0-arm64.dmg \
-  KONX-Worker-0.1.0-x64.dmg; do
-  sha256sum "/srv/easyai/web/downloads/$file" \
-    | awk '{ print $1 }' \
-    | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
-done
-```
+Installers and checksums are published only as stable-named GitHub Release
+assets by `.github/workflows/worker-release.yml` on `worker-v*` tags:
+`KONX-Worker-Setup.exe`, `KONX-Worker-macOS-arm64.dmg`, and
+`KONX-Worker-macOS-x64.dmg`, each with a `.sha256` file. The download page
+links `https://github.com/limjcp/EasyAI/releases/latest/download/<name>`, so
+no VM copy or checksum step is needed anymore. Any legacy files under
+`/srv/easyai/web/downloads/` are no longer linked or updated.
 
 Build the installer and DMGs as described in
 [`worker-release.md`](worker-release.md); do not commit the binaries. Then run
@@ -91,8 +72,9 @@ the remote deploy gate from the repository root:
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-The gate hashes each served download and fails on a checksum mismatch. The
-Windows installer is unsigned; the macOS DMGs are signed and notarized.
+The gate fetches each GitHub latest-release download (following redirects),
+hashes it, and fails on a checksum mismatch. The Windows installer is
+unsigned; the macOS DMGs are signed and notarized.
 
 ## Caddy snippet and cache headers
 
@@ -180,11 +162,11 @@ node scripts/smoke-site.mjs
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-This is the deploy gate for the hosted installer, both DMGs, and their
-checksums as well as the public routes, the unauthenticated chat 401, security
-headers, and cache behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is
-unset instead of silently skipping the remote half; without the flag the script
-is local-only.
+This is the deploy gate for the GitHub latest-release installer, both DMGs,
+and their checksums as well as the public routes, the unauthenticated chat 401,
+security headers, and cache behavior. `--require-remote` exits 1 when
+`SITE_BASE_URL` is unset instead of silently skipping the remote half; without
+the flag the script is local-only.
 
 For a local Caddy, or an equivalent server that reproduces the snippet, omit
 the flag:
@@ -204,26 +186,26 @@ Expected statuses:
 | `GET /health` | 200 |
 | `GET /not-a-page` | 404 with `404.html` |
 | `POST /v1/chat/completions` without a key | 401 |
-| `GET /downloads/KONX-Worker-Setup.exe` | 200, non-empty body, binary content type |
-| `GET /downloads/KONX-Worker-Setup.exe.sha256` | 200 with a 64-hex SHA-256 digest that matches the served installer, `text/plain` |
-| `GET /downloads/KONX-Worker-0.1.0-arm64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
-| `GET /downloads/KONX-Worker-0.1.0-arm64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served arm64 DMG, `text/plain` |
-| `GET /downloads/KONX-Worker-0.1.0-x64.dmg` | 200, non-empty body, `application/x-apple-diskimage` |
-| `GET /downloads/KONX-Worker-0.1.0-x64.dmg.sha256` | 200 with a 64-hex SHA-256 digest that matches the served x64 DMG, `text/plain` |
+| `GET https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-Setup.exe` | 200 after redirects, non-empty body, binary content type |
+| `GET https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-Setup.exe.sha256` | 200 after redirects with a 64-hex SHA-256 digest that matches the installer |
+| `GET https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-arm64.dmg` | 200 after redirects, non-empty body, `application/x-apple-diskimage` or `application/octet-stream` |
+| `GET https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-arm64.dmg.sha256` | 200 after redirects with a 64-hex SHA-256 digest that matches the arm64 DMG |
+| `GET https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-x64.dmg` | 200 after redirects, non-empty body, `application/x-apple-diskimage` or `application/octet-stream` |
+| `GET https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-x64.dmg.sha256` | 200 after redirects with a 64-hex SHA-256 digest that matches the x64 DMG |
 | A hashed `/_astro/*` asset from `index.html` | 200 with `Cache-Control: immutable` |
 
 The installer MIME check accepts `application/octet-stream`,
 `application/x-msdownload`, `application/x-msdos-program`, or
 `application/vnd.microsoft.portable-executable`; an empty or missing
 `Content-Type` fails. The DMG check accepts `application/x-apple-diskimage` or
-`application/octet-stream`. `deploy/Caddyfile.site` pins `/downloads/*.exe` to
-`application/octet-stream`, `/downloads/*.dmg` to
-`application/x-apple-diskimage`, and `/downloads/*.sha256` to `text/plain`
-rather than relying on the host MIME table, so the checksum displays in the
-browser instead of downloading. Each download check streams the response body
-and fails when it is empty; it also hashes the served bytes and compares the
-digest with the first 64-hex value in the served `.sha256`, so a stale
-checksum fails the gate.
+`application/octet-stream`. Each download check fetches the absolute GitHub
+latest-download URL (following redirects, never resolving it against the site
+host), streams the response body, and fails when it is empty; it also hashes
+the downloaded bytes and compares the digest with the first 64-hex value in
+the published `.sha256`, so a stale checksum fails the gate. The `/downloads`
+MIME pins shown in the Caddy snippet above (and in `deploy/Caddyfile.site`)
+no longer affect the linked downloads; they only apply to any legacy files
+still served under `/downloads/`.
 
 The smoke script also checks `Cache-Control: no-cache` on `/`, `/status`, and
 `/docs/quickstart`. It checks `X-Content-Type-Options`, `Referrer-Policy`, and
@@ -315,9 +297,9 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 sudo mv /srv/easyai/web /srv/easyai/web.$STAMP
 sudo mkdir -p /srv/easyai/web
 sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
-# The previous artifact kept /downloads; restore it into the recreated tree.
-sudo mkdir -p /srv/easyai/web/downloads
-sudo cp -a /srv/easyai/web.$STAMP/downloads/. /srv/easyai/web/downloads/
+# No download restore is needed: installers and checksums live on GitHub's
+# latest release, and any legacy /srv/easyai/web/downloads/ files are no
+# longer linked or updated.
 ```
 
 To roll back, restore the previous directory:

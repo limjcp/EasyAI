@@ -32,12 +32,12 @@ manually lipo'd sidecar that is not CI-tested.
 Triggers:
 
 - `workflow_dispatch` — build all platforms and keep the artifacts on the
-  workflow run. This is sufficient to publish to the site: download the
-  artifacts and copy them to the host (see "Publish the Windows installer" and
-  "Publish the macOS DMGs"). No tag is required.
+  workflow run. This does not publish a GitHub Release and does not update the
+  website downloads, which link `releases/latest/download/<name>`.
 - Push a tag matching `worker-v*` (for example `worker-v0.1.0`) — build all
-  platforms, then attach the available artifacts to the GitHub Release. The tag
-  is optional; only use it when a GitHub Release is also wanted.
+  platforms, then attach the available artifacts, under the stable names above
+  and with `.sha256` files, to the GitHub Release. A tag is required to update
+  the website downloads.
 
 The macOS lane is proven: run `44881360621` built, signed, notarized, and
 stapled both the arm64 and x64 DMGs. It is not "never built"; a new run is the
@@ -48,6 +48,12 @@ the Windows build succeeded, even if macOS failed. `release-macos` runs only
 when both matrix legs succeeded. A **complete** release therefore requires all
 seven Apple secrets and both macOS matrix runners; a Windows-only release is
 still produced from a tag when the macOS lane is unavailable.
+
+Release asset names must stay stable and version-free —
+`KONX-Worker-Setup.exe`, `KONX-Worker-macOS-arm64.dmg`, and
+`KONX-Worker-macOS-x64.dmg`, each with a `.sha256` file — because the website's
+`https://github.com/limjcp/EasyAI/releases/latest/download/<name>` links depend
+on them.
 
 ## Before the macOS job can run
 
@@ -143,9 +149,8 @@ exported without the private key.
    failure does not block the Windows installer from being attached, but a
    complete release needs all seven Apple secrets and both matrix legs.
    `workflow_dispatch` runs do not publish a GitHub Release; they only keep
-   artifacts. Publishing to the site still works from those artifacts, so
-   `workflow_dispatch` plus a manual copy to the host is sufficient and no tag
-   is required.
+   artifacts. A `worker-v*` tag is required to update the website downloads,
+   which link the stable-named `releases/latest/download/<name>` assets.
 
 ## macOS details
 
@@ -250,63 +255,29 @@ Both values must be `KONX`. `bundle.publisher` in `tauri.conf.json` drives them;
 the bundle identifier stays `com.easyai.worker`. If either value says `easyai`,
 stop and rebuild before publishing.
 
-### Publish the Windows installer
+### Publish the installers and DMGs
 
-Build the installer on Windows with
-`pnpm --filter @easyai/worker-ui package:app`, then copy the produced
-`apps/worker-ui/src-tauri/target/release/bundle/nsis/KONX-Worker-Setup.exe`
-to the deploy host. Do **not** commit the installer binary; the hosted files
-are server state.
+Publish by pushing a `worker-v*` tag. The release jobs attach the artifacts to
+the GitHub Release under the stable, version-free names
+`KONX-Worker-Setup.exe`, `KONX-Worker-macOS-arm64.dmg`, and
+`KONX-Worker-macOS-x64.dmg`, each with a workflow-generated `.sha256` file; the
+website links those assets via
+`https://github.com/limjcp/EasyAI/releases/latest/download/<name>`. Do not
+rename them to versioned names, commit the binaries, or copy them to the deploy
+host — no VM copy or checksum step is needed anymore. Any legacy files under
+`/srv/easyai/web/downloads/` are no longer linked or updated.
 
-```bash
-# Run on the deploy host. Copy the built installer there first.
-sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 KONX-Worker-Setup.exe \
-  /srv/easyai/web/downloads/KONX-Worker-Setup.exe
-sha256sum /srv/easyai/web/downloads/KONX-Worker-Setup.exe \
-  | awk '{ print $1 }' \
-  | sudo tee /srv/easyai/web/downloads/KONX-Worker-Setup.exe.sha256 >/dev/null
-```
-
-### Publish the macOS DMGs
-
-Build both DMGs on macOS or download them from the release workflow, then copy
-them to the deploy host. The CI artifacts keep Tauri's names, which contain
-spaces; rename them to the documented download names first. Do **not** commit
-the DMGs; the hosted files are server state.
-
-```bash
-# Run on the deploy host. Copy the built DMGs there first.
-mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
-mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
-
-sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
-
-# Regenerate the published checksums from the renamed files, after the rename.
-for file in KONX-Worker-0.1.0-arm64.dmg KONX-Worker-0.1.0-x64.dmg; do
-  sha256sum "/srv/easyai/web/downloads/$file" \
-    | awk '{ print $1 }' \
-    | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
-done
-```
-
-`/srv/easyai/web/downloads/` is not part of `apps/web/dist/`, so every site
-deploy must exclude it from `rsync` (`--exclude=/downloads`; see
-[`docs/runbooks/public-site.md`](public-site.md)). After publishing the three
-artifacts, run the remote deploy gate from the repository root:
+After publishing the three artifacts, run the remote deploy gate from the
+repository root:
 
 ```bash
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-The gate streams each served artifact (the installer and both DMGs), hashes the
-served bytes, and fails unless each digest matches the checksum in the served
-`.sha256`. Publish each artifact and its checksum together and re-run the gate
-after every replacement.
+The gate fetches each GitHub latest-release artifact (the installer and both
+DMGs), hashes the downloaded bytes, and fails unless each digest matches the
+published `.sha256`. Publish each artifact and its checksum together and re-run
+the gate after every replacement.
 
 ## Troubleshooting
 

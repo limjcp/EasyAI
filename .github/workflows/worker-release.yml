@@ -1,6 +1,9 @@
 name: Worker Release
 
 # Builds the Windows NSIS installer and per-arch macOS DMGs.
+# Release asset names must stay version-free/stable (KONX-Worker-Setup.exe,
+# KONX-Worker-macOS-arm64.dmg, KONX-Worker-macOS-x64.dmg) because the website
+# links releases/latest/download/<name>.
 #
 # macOS artifacts require a GitHub remote, an Apple Developer ID certificate,
 # and the repository secrets documented in docs/runbooks/worker-release.md.
@@ -327,10 +330,16 @@ jobs:
           name: konx-worker-windows
           path: dist/windows
 
+      - name: Generate the installer SHA-256 checksum
+        run: |
+          cd dist/windows && sha256sum KONX-Worker-Setup.exe > KONX-Worker-Setup.exe.sha256 && cat KONX-Worker-Setup.exe.sha256
+
       - name: Upload the KONX Worker installer to the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/windows/KONX-Worker-Setup.exe
+          files: |
+            dist/windows/KONX-Worker-Setup.exe
+            dist/windows/KONX-Worker-Setup.exe.sha256
           fail_on_unmatched_files: true
 
   release-macos:
@@ -354,6 +363,18 @@ jobs:
           name: konx-worker-macos-x64
           path: dist/macos-x64
 
+      - name: Prepare stable-named release assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          cp dist/macos-arm64/*.dmg dist/release/KONX-Worker-macOS-arm64.dmg
+          cp dist/macos-x64/*.dmg dist/release/KONX-Worker-macOS-x64.dmg
+          cd dist/release
+          sha256sum KONX-Worker-macOS-arm64.dmg > KONX-Worker-macOS-arm64.dmg.sha256
+          sha256sum KONX-Worker-macOS-x64.dmg > KONX-Worker-macOS-x64.dmg.sha256
+          ls -l
+
       - name: List release files
         run: find dist -maxdepth 2 -type f -print
 
@@ -361,6 +382,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/macos-arm64/*.dmg
-            dist/macos-x64/*.dmg
+            dist/release/KONX-Worker-macOS-arm64.dmg
+            dist/release/KONX-Worker-macOS-arm64.dmg.sha256
+            dist/release/KONX-Worker-macOS-x64.dmg
+            dist/release/KONX-Worker-macOS-x64.dmg.sha256
           fail_on_unmatched_files: true

@@ -5,12 +5,12 @@
  * Always checks that every required static route exists in `apps/web/dist`.
  * When `SITE_BASE_URL` is set, also checks the routes through a running
  * server (Caddy or an equivalent local static server), verifies the
- * unauthenticated API and cache behavior, and proves each served download
- * (Windows installer and both macOS DMGs) matches its published SHA-256.
+ * unauthenticated API and cache behavior, and proves each GitHub latest-release
+ * download (Windows installer and both macOS DMGs) matches its published SHA-256.
  *
  * Pass `--require-remote` to turn a missing `SITE_BASE_URL` into a failure.
- * Use that form as the post-deploy gate so the hosted downloads, checksums,
- * and route checks cannot be skipped silently.
+ * Use that form as the post-deploy gate so the GitHub release downloads,
+ * checksums, and route checks cannot be skipped silently.
  */
 import { access, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -53,21 +53,24 @@ const dmgContentTypes = new Set([
 
 const downloadArtifacts = [
   {
-    path: '/downloads/KONX-Worker-Setup.exe',
-    checksumPath: '/downloads/KONX-Worker-Setup.exe.sha256',
-    label: 'Windows installer',
+    path: 'https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-Setup.exe',
+    checksumPath:
+      'https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-Setup.exe.sha256',
+    label: 'Windows installer (GitHub latest release)',
     contentTypes: installerContentTypes,
   },
   {
-    path: '/downloads/KONX-Worker-0.1.0-arm64.dmg',
-    checksumPath: '/downloads/KONX-Worker-0.1.0-arm64.dmg.sha256',
-    label: 'macOS arm64 DMG',
+    path: 'https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-arm64.dmg',
+    checksumPath:
+      'https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-arm64.dmg.sha256',
+    label: 'macOS arm64 DMG (GitHub latest release)',
     contentTypes: dmgContentTypes,
   },
   {
-    path: '/downloads/KONX-Worker-0.1.0-x64.dmg',
-    checksumPath: '/downloads/KONX-Worker-0.1.0-x64.dmg.sha256',
-    label: 'macOS x64 DMG',
+    path: 'https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-x64.dmg',
+    checksumPath:
+      'https://github.com/limjcp/EasyAI/releases/latest/download/KONX-Worker-macOS-x64.dmg.sha256',
+    label: 'macOS x64 DMG (GitHub latest release)',
     contentTypes: dmgContentTypes,
   },
 ];
@@ -121,6 +124,13 @@ async function remoteRequest(base, pathname, init) {
     ...init,
   });
   return response;
+}
+
+// Download artifacts live on GitHub, not on the site host: fetch the absolute
+// latest/download URLs as-is (never resolve them against SITE_BASE_URL) and
+// follow GitHub's redirect to the release asset.
+async function downloadRequest(url) {
+  return fetch(url, { redirect: 'follow' });
 }
 
 async function expectCacheHeader(base, pathname, expected) {
@@ -207,10 +217,10 @@ function firstSha256(body) {
   return match ? match[0].toLowerCase() : null;
 }
 
-async function checkDownloadArtifact(base, artifact) {
+async function checkDownloadArtifact(artifact) {
   let servedDigest = null;
   try {
-    const response = await remoteRequest(base, artifact.path);
+    const response = await downloadRequest(artifact.path);
     const contentType = (response.headers.get('content-type') ?? '')
       .split(';')[0]
       .trim()
@@ -240,7 +250,7 @@ async function checkDownloadArtifact(base, artifact) {
 
   const checksumPath = artifact.checksumPath;
   try {
-    const response = await remoteRequest(base, checksumPath);
+    const response = await downloadRequest(checksumPath);
     if (response.status !== 200) {
       fail(`${checksumPath}: expected 200, got ${response.status}`);
     } else {
@@ -266,10 +276,10 @@ async function checkDownloadArtifact(base, artifact) {
   }
 }
 
-async function checkDownloadArtifacts(base) {
-  console.log('\nDownload artifacts:');
+async function checkDownloadArtifacts() {
+  console.log('\nDownload artifacts (GitHub latest release):');
   for (const artifact of downloadArtifacts) {
-    await checkDownloadArtifact(base, artifact);
+    await checkDownloadArtifact(artifact);
   }
 }
 
@@ -296,7 +306,7 @@ async function checkRemote(baseUrl) {
     }
   }
 
-  await checkDownloadArtifacts(base);
+  await checkDownloadArtifacts();
   await checkSecurityHeaders(base);
 
   for (const pathname of ['/', '/status', '/docs/quickstart']) {
@@ -344,7 +354,7 @@ const siteBaseUrl = process.env.SITE_BASE_URL;
 
 if (!siteBaseUrl && requireRemote) {
   console.error(
-    'FAIL --require-remote was set but SITE_BASE_URL is unset. The hosted installer, checksum, route, and cache checks cannot run.',
+    'FAIL --require-remote was set but SITE_BASE_URL is unset. The GitHub release installer, checksum, route, and cache checks cannot run.',
   );
   process.exit(1);
 }

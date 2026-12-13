@@ -9,15 +9,18 @@ deployment as temporary and do not present it as long-lived support.
 ## Scope
 
 - The website slice owns the Astro build, the Caddy site snippet, the artifact
-  copy, the hosted Windows installer and both macOS DMGs under `/downloads`, and
-  a local Caddy/static smoke test.
+  copy, and a local Caddy/static smoke test. Installers and checksums are not
+  published on the VM; they are stable-named GitHub Release assets (see below).
 - The current deployment serves the public site, proxies `/v1` and `/health` to
-  the live API, publishes `KONX-Worker-Setup.exe` and the two
-  `KONX-Worker-0.1.0-*.dmg` files with their SHA-256 values, and exposes
-  `POST /v1/worker/enroll-token` for the `/download` page. Worker contribution
-  is public during the beta; the inference API is invite-only.
-- `/srv/easyai/web/downloads/` is server state, not build output. Exclude it
-  from every `rsync --delete` and never commit the binaries.
+  the live API, and exposes `POST /v1/worker/enroll-token` for the `/download`
+  page. Worker contribution is public during the beta; the inference API is
+  invite-only.
+- Installers and their `.sha256` files are published only as stable-named
+  GitHub Release assets by `.github/workflows/worker-release.yml` on `worker-v*`
+  tags. The download page links
+  `https://github.com/limjcp/EasyAI/releases/latest/download/<name>`; no VM copy
+  or checksum step is needed anymore. Any legacy files under
+  `/srv/easyai/web/downloads/` are no longer linked or updated.
 
 ## Build
 
@@ -43,38 +46,19 @@ sudo rsync -a --delete --exclude=/downloads apps/web/dist/ /srv/easyai/web/
 
 The trailing slash matters: `dist/` contents are copied into
 `/srv/easyai/web/`, not into a nested `dist` directory. `--exclude=/downloads`
-is required because `/srv/easyai/web/downloads` holds the Windows installer,
-both macOS DMGs, and their `.sha256` files, which are not in `apps/web/dist/`.
-Without the exclusion, `--delete` removes the live downloads.
+is kept only so `rsync --delete` does not touch any legacy files under
+`/srv/easyai/web/downloads/`; installers are no longer published there, linked
+from the site, or updated.
 
-## Publish or restore downloads
+## Downloads (GitHub releases)
 
-After a deploy or rollback, confirm `/srv/easyai/web/downloads/` still contains
-the installer, both DMGs, and their checksums. If files are missing, restore
-them from the previous artifact or publish a fresh build:
-
-```bash
-# CI DMG artifacts use Tauri's names. Rename them before publishing.
-mv "KONX Worker_0.1.0_aarch64.dmg" KONX-Worker-0.1.0-arm64.dmg
-mv "KONX Worker_0.1.0_x64.dmg" KONX-Worker-0.1.0-x64.dmg
-
-sudo mkdir -p /srv/easyai/web/downloads
-sudo install -m 0644 KONX-Worker-Setup.exe \
-  /srv/easyai/web/downloads/KONX-Worker-Setup.exe
-sudo install -m 0644 KONX-Worker-0.1.0-arm64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-arm64.dmg
-sudo install -m 0644 KONX-Worker-0.1.0-x64.dmg \
-  /srv/easyai/web/downloads/KONX-Worker-0.1.0-x64.dmg
-
-# Regenerate every checksum after the DMG rename and copy.
-for file in KONX-Worker-Setup.exe \
-  KONX-Worker-0.1.0-arm64.dmg \
-  KONX-Worker-0.1.0-x64.dmg; do
-  sha256sum "/srv/easyai/web/downloads/$file" \
-    | awk '{ print $1 }' \
-    | sudo tee "/srv/easyai/web/downloads/$file.sha256" >/dev/null
-done
-```
+Installers and checksums are published only as stable-named GitHub Release
+assets by `.github/workflows/worker-release.yml` on `worker-v*` tags:
+`KONX-Worker-Setup.exe`, `KONX-Worker-macOS-arm64.dmg`, and
+`KONX-Worker-macOS-x64.dmg`, each with a `.sha256` file. The download page
+links `https://github.com/limjcp/EasyAI/releases/latest/download/<name>`, so
+no VM copy or checksum step is needed anymore. Any legacy files under
+`/srv/easyai/web/downloads/` are no longer linked or updated.
 
 Build the unsigned Windows installer and signed/notarized macOS DMGs as
 described in
@@ -85,7 +69,8 @@ run the post-deploy gate from the repository root:
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-The gate hashes each served download and fails on a checksum mismatch.
+The gate fetches each GitHub latest-release download (following redirects),
+hashes it, and fails on a checksum mismatch.
 
 ## Include the Caddy snippet
 
@@ -133,24 +118,24 @@ site:
 SITE_BASE_URL=https://easyai.easyportal.live node scripts/smoke-site.mjs --require-remote
 ```
 
-This is the deploy gate for the hosted installer, both DMGs, and their checksums
-as well as the public routes, the unauthenticated chat 401, security headers,
-and cache behavior. `--require-remote` exits 1 when `SITE_BASE_URL` is unset, so
-a deploy cannot pass on the local artifact check alone; without the flag the
-script is local-only.
+This is the deploy gate for the GitHub latest-release installer, both DMGs, and
+their checksums as well as the public routes, the unauthenticated chat 401,
+security headers, and cache behavior. `--require-remote` exits 1 when
+`SITE_BASE_URL` is unset, so a deploy cannot pass on the local artifact check
+alone; without the flag the script is local-only.
 
-The download checks require a 200 with a non-empty body. The installer accepts
-the common binary content types: `application/octet-stream`,
+The download checks fetch the absolute
+`https://github.com/limjcp/EasyAI/releases/latest/download/<name>` URLs
+(following redirects) and require a 200 with a non-empty body. The installer
+accepts the common binary content types: `application/octet-stream`,
 `application/x-msdownload`, `application/x-msdos-program`, and
 `application/vnd.microsoft.portable-executable`. Both DMGs accept
 `application/x-apple-diskimage` or `application/octet-stream`. An empty or
-missing `Content-Type` still fails. The gate also hashes each served artifact
-and compares the digest with the first 64-hex value in the served `.sha256`, so
-a stale checksum fails. `Caddyfile.site` pins `/downloads/*.exe` to
-`application/octet-stream`, `/downloads/*.dmg` to
-`application/x-apple-diskimage`, and `/downloads/*.sha256` to `text/plain` so
-neither the binaries nor the checksums depend on the host's MIME database and
-the checksum displays instead of downloading.
+missing `Content-Type` still fails. The gate also hashes each downloaded
+artifact and compares the digest with the first 64-hex value in the published
+`.sha256`, so a stale checksum fails. The `/downloads` MIME pins in
+`Caddyfile.site` no longer affect the linked downloads; they only apply to any
+legacy files still served under `/downloads/`.
 
 For local Caddy, keep using `SITE_BASE_URL=http://localhost:8080` without
 `--require-remote`. After any deploy, rollback, or artifact publish, run the
