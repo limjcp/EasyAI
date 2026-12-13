@@ -603,6 +603,7 @@ export function registerWorkerExecRoutes(app: FastifyInstance): void {
                 prompt,
                 maxTokens:
                   accepted.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+                ...(accepted.sampling ? { sampling: accepted.sampling } : {}),
                 pipeline: {
                   role: 'front',
                   rpcPeers,
@@ -625,6 +626,7 @@ export function registerWorkerExecRoutes(app: FastifyInstance): void {
               jobId: accepted.jobId,
               prompt,
               maxTokens: accepted.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+              ...(accepted.sampling ? { sampling: accepted.sampling } : {}),
             });
           } catch (error) {
             return handleRouteError(request, reply, error);

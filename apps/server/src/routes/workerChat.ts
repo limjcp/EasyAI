@@ -53,6 +53,14 @@ const workerChatRequestSchema = z
   .object({
     messages: z.array(workerChatMessageSchema).min(1).max(32),
     maxTokens: z.number().int().min(1).optional(),
+    // Optional sampling, clamped silently downstream by `resolveSampling`
+    // (same contract as the public gateway); still strict about anything else.
+    temperature: z.number().optional(),
+    top_p: z.number().optional(),
+    top_k: z.number().optional(),
+    repetition_penalty: z.number().optional(),
+    repetitionPenalty: z.number().optional(),
+    stop: z.union([z.string(), z.array(z.string())]).optional(),
   })
   .strict();
 
@@ -392,6 +400,20 @@ export function registerWorkerChatRoutes(app: FastifyInstance): void {
                 model,
                 messages: parsed.data.messages,
                 maxTokens: workerChatMaxTokens(parsed.data.maxTokens),
+                sampling: {
+                  temperature: parsed.data.temperature,
+                  top_p: parsed.data.top_p,
+                  top_k: parsed.data.top_k,
+                  repetitionPenalty:
+                    parsed.data.repetitionPenalty ??
+                    parsed.data.repetition_penalty,
+                  stop:
+                    parsed.data.stop === undefined
+                      ? undefined
+                      : Array.isArray(parsed.data.stop)
+                        ? parsed.data.stop
+                        : [parsed.data.stop],
+                },
                 purpose: 'worker_chat',
               },
               {

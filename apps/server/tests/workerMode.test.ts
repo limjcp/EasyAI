@@ -27,7 +27,7 @@ import {
 } from '../src/db/schema.js';
 import { readPromptHold } from '../src/jobs/promptHold.js';
 import {
-  buildPrompt,
+  redactPii,
   submitPreparedJob,
   verificationGuardFor,
 } from '../src/jobs/service.js';
@@ -142,11 +142,13 @@ interface AcceptedAssignment {
   assignmentId: string;
   jobId: string;
   prompt: string;
+  sampling?: unknown;
 }
 
 interface FakeWorkerOutcome {
   accepted: boolean;
   acceptedPrompt: string | null;
+  acceptedSampling: unknown;
   chunksPosted: number;
   completed: boolean;
 }
@@ -176,6 +178,7 @@ async function runFakeWorker(
   const outcome: FakeWorkerOutcome = {
     accepted: false,
     acceptedPrompt: null,
+    acceptedSampling: undefined,
     chunksPosted: 0,
     completed: false,
   };
@@ -225,6 +228,7 @@ async function runFakeWorker(
   }
   outcome.accepted = true;
   outcome.acceptedPrompt = accepted.prompt;
+  outcome.acceptedSampling = accepted.sampling;
 
   const streaming = await waitForStreaming(
     accepted.jobId,
@@ -352,6 +356,7 @@ async function runWorkerModeChat(input: {
   promptText: string;
   chunks: string[];
   stream?: boolean;
+  sampling?: Record<string, unknown>;
 }): Promise<ChatRunResult> {
   const { chatApp, workerApp, scenario, promptText, chunks } = input;
   const sessionToken = await mintSessionToken(scenario.workerIds[0]!);
@@ -368,6 +373,7 @@ async function runWorkerModeChat(input: {
       messages: [{ role: 'user', content: promptText }],
       max_tokens: 64,
       stream: input.stream ?? false,
+      ...(input.sampling === undefined ? {} : input.sampling),
     },
   });
   const worker = await runFakeWorker(workerApp, sessionToken, chunks);
@@ -494,9 +500,11 @@ describe('gateway worker-executed mode', () => {
       expect(result.worker.accepted).toBe(true);
       expect(result.worker.chunksPosted).toBe(2);
       expect(result.worker.completed).toBe(true);
-      // The accept response carries the exact gateway-built prompt.
+      // The accept response carries the exact gateway-built ChatML prompt
+      // (PII-redacted per message, assistant generation cue appended).
       expect(result.worker.acceptedPrompt).toBe(
-        buildPrompt([{ role: 'user', content: promptText }]),
+        `<|startoftext|><|im_start|>user\n${redactPii(promptText)}<|im_end|>\n` +
+          '<|im_start|>assistant\n<think></think>',
       );
 
       expect(jobId).toEqual(expect.any(String));
@@ -541,6 +549,76 @@ describe('gateway worker-executed mode', () => {
 
       // The hold must not survive the settled job: TTL is only the backstop.
       expect(await readPromptHold(jobId!)).toBeNull();
+    } finally {
+      await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+
+  it('forwards per-request sampling overrides to the worker on accept', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    let jobId: string | null = null;
+    try {
+      const result = await runWorkerModeChat({
+        chatApp: app,
+        workerApp: app,
+        scenario,
+        promptText: `sampling override prompt ${randomUUID()}`,
+        chunks: ['Hello', 'worker'],
+        sampling: {
+          temperature: 0.9,
+          repetition_penalty: 1.3,
+          stop: ['CUSTOM_STOP'],
+        },
+      });
+      jobId = result.jobId;
+
+      expect(result.statusCode).toBe(200);
+      expect(result.worker.accepted).toBe(true);
+      expect(result.worker.completed).toBe(true);
+      // Resolved server-side (defaults filled, always-on stops first) and
+      // persisted on the job so the accept response can forward it.
+      expect(result.worker.acceptedSampling).toEqual({
+        temperature: 0.9,
+        top_k: 50,
+        repetitionPenalty: 1.3,
+        stop: ['<|im_end|>', '<|im_start|>', 'CUSTOM_STOP'],
+      });
+    } finally {
+      await cleanupRedis(jobId);
+      await app.close();
+      await scenario.cleanup();
+      delete env[WORKER_MODE_ENV];
+    }
+  }, 20_000);
+
+  it('forwards the resolved sampling defaults on accept when no overrides are sent', async () => {
+    env[WORKER_MODE_ENV] = 'true';
+    const scenario = await createJobsScenario({ workerCount: 1, stageCount: 1 });
+    const app = buildApp();
+    let jobId: string | null = null;
+    try {
+      const result = await runWorkerModeChat({
+        chatApp: app,
+        workerApp: app,
+        scenario,
+        promptText: `sampling defaults prompt ${randomUUID()}`,
+        chunks: ['Hello', 'worker'],
+      });
+      jobId = result.jobId;
+
+      expect(result.statusCode).toBe(200);
+      expect(result.worker.accepted).toBe(true);
+      expect(result.worker.acceptedSampling).toEqual({
+        temperature: 0.1,
+        top_k: 50,
+        repetitionPenalty: 1.1,
+        stop: ['<|im_end|>', '<|im_start|>'],
+      });
     } finally {
       await cleanupRedis(jobId);
       await app.close();

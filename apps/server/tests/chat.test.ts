@@ -245,6 +245,28 @@ describe('POST /v1/chat/completions', () => {
     }
   });
 
+  it('accepts extreme sampling fields and clamps them silently instead of rejecting', async () => {
+    const scenario = await createJobsScenario();
+    try {
+      const response = await postChat(scenario, {
+        ...requestBody(scenario),
+        temperature: 99,
+        top_p: 0,
+        top_k: 999,
+        repetition_penalty: 9,
+        stop: Array.from({ length: 20 }, (_unused, index) => `stop-${index}`),
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json.status).toBe('completed');
+
+      const job = await latestJob(scenario);
+      expect(job.status).toBe('COMPLETED');
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
   it('reports an SSE error event when execution fails mid-stream', async () => {
     const scenario = await createJobsScenario();
     const spy = vi

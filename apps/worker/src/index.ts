@@ -4,12 +4,14 @@ import { pathToFileURL } from 'node:url';
 import {
   CannedBackend,
   DEFAULT_OLLAMA_HOST,
+  DEFAULT_SAMPLING,
   LlamacppBackend,
   OllamaBackend,
   RpcBackendHost,
   SubprocessBackend,
   isAbortError,
   type InferenceBackend,
+  type SamplingOptions,
   type TokenChunk,
 } from './backend.js';
 import {
@@ -91,6 +93,7 @@ export {
   type LlamacppBackendOptions,
   type OllamaBackendOptions,
   type RpcBackendHostOptions,
+  type SamplingOptions,
   type TokenChunk,
   type TokenSink,
 } from './backend.js';
@@ -799,6 +802,7 @@ export async function runWorker(
       activeBackend: InferenceBackend,
       prompt: string,
       maxTokens: number,
+      sampling?: SamplingOptions,
     ): Promise<void> => {
       const generation = new AbortController();
       const onStop = (): void => generation.abort();
@@ -841,7 +845,12 @@ export async function runWorker(
       try {
         await activeBackend.generate(
           prompt,
-          { maxTokens, signal: generation.signal },
+          {
+            maxTokens,
+            signal: generation.signal,
+            // Older servers send no `sampling` block: official defaults.
+            sampling: sampling ?? DEFAULT_SAMPLING,
+          },
           (chunk) => {
             chunks.push(chunk);
             if (chunks.length >= TOKEN_BATCH_MAX) {
@@ -1079,6 +1088,7 @@ export async function runWorker(
               front,
               accepted.prompt,
               accepted.maxTokens,
+              accepted.sampling,
             );
           } finally {
             await front.stop();
@@ -1095,6 +1105,7 @@ export async function runWorker(
           backend,
           accepted.prompt,
           accepted.maxTokens,
+          accepted.sampling,
         );
       } finally {
         endExecution();

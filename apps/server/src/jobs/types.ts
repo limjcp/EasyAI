@@ -71,11 +71,34 @@ export interface ChatMessage {
   content: string;
 }
 
+/**
+ * Caller-supplied sampling knobs. Every field is optional; invalid or
+ * out-of-range values are clamped/dropped by `resolveSampling`, never
+ * rejected, so the public API stays forward-compatible.
+ */
+export interface ChatSampling {
+  temperature?: number;
+  top_p?: number;
+  top_k?: number;
+  repetitionPenalty?: number;
+  stop?: string[];
+}
+
+/** Sampling after defaults and clamps; what `SubmittedJob` always carries. */
+export interface ResolvedSampling {
+  temperature: number;
+  top_k: number;
+  repetitionPenalty: number;
+  top_p?: number;
+  stop: string[];
+}
+
 export interface ChatCompletionInput {
   userId: string;
   model: string;
   messages: ChatMessage[];
   maxTokens?: number;
+  sampling?: ChatSampling;
   /**
    * Job purpose. Defaults to `user`, preserving every existing caller. Only the
    * worker chat route sets `worker_chat`; public HTTP input never carries it.
@@ -127,6 +150,8 @@ export interface SubmittedJob {
   modelKey: string;
   planId: string;
   prompt: string;
+  /** Always resolved by `submitJob` (defaults + clamps + always-on stops). */
+  sampling: ResolvedSampling;
   inputTokens: number;
   holdUnits: number;
   attempt: number;

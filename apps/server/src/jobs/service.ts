@@ -27,6 +27,11 @@ import {
   type AssignmentRow,
   type ReserveStage,
 } from '../scheduler/reserver.js';
+import {
+  renderChatPrompt,
+  resolveSampling,
+  truncateLeakedTurns,
+} from './chatTemplate.js';
 import { MockExecutor } from './mockExecutor.js';
 import {
   FAILURE_CODES,
@@ -39,14 +44,19 @@ import {
   type JobOutcome,
   type JobStatus,
   type ReplanOutcome,
+  type ResolvedSampling,
   type SubmittedJob,
   type TokenChunk,
 } from './types.js';
 
 export { JobError } from './types.js';
+// Redaction now lives with the ChatML render (single site); re-exported here
+// so existing `redactPii` importers keep working.
+export { redactPii } from './chatTemplate.js';
 export type {
   ChatCompletionInput,
   ChatMessage,
+  ChatSampling,
   ExecutorPort,
   JobOutcome,
   ReplanOutcome,
@@ -272,26 +282,14 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
 }
 
-const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const E164_PHONE_PATTERN = /\+\d[\d\s().-]{6,18}\d/g;
-const NANP_PHONE_PATTERN =
-  /\b(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
-
 /**
- * PII redaction stub required by the Task 7 brief. Prompts only ever live in
- * memory; this keeps emails/phones out of the executor and any future trace.
+ * Renders the LFM3 ChatML prompt for `messages`. Thin delegate kept under the
+ * historical name: `renderChatPrompt` redacts PII per message (single
+ * redaction site), thinking-strips prior assistant turns, and appends the
+ * assistant generation cue.
  */
-export function redactPii(text: string): string {
-  return text
-    .replace(EMAIL_PATTERN, '[EMAIL_REDACTED]')
-    .replace(E164_PHONE_PATTERN, '[PHONE_REDACTED]')
-    .replace(NANP_PHONE_PATTERN, '[PHONE_REDACTED]');
-}
-
 export function buildPrompt(messages: readonly ChatMessage[]): string {
-  return messages
-    .map((message) => `${message.role}: ${redactPii(message.content)}`)
-    .join('\n');
+  return renderChatPrompt(messages);
 }
 
 /**
@@ -856,6 +854,13 @@ async function createPendingJob(params: {
   purpose: 'user' | 'worker_chat';
   /** Pipeline override; absent keeps the flat 120 s single-worker deadline. */
   deadlineAt?: Date;
+  /**
+   * Resolved sampling to persist inside `usageMetrics` so `acceptAssignment`
+   * can forward per-request overrides to the executing worker. Optional so
+   * internal callers that don't resolve sampling still work (defaults are
+   * stashed instead).
+   */
+  sampling?: ResolvedSampling;
 }): Promise<CreditHold | null> {
   const holdUnits = holdUnitsFor(
     params.purpose,
@@ -883,6 +888,7 @@ async function createPendingJob(params: {
         inputTokens: params.inputTokens,
         outputTokens: 0,
         holdUnits,
+        sampling: params.sampling ?? resolveSampling(),
       },
       purpose: params.purpose,
     });
@@ -1480,6 +1486,9 @@ export async function submitJob(
   const purpose = assertChatInput(input);
   const context = await loadJobContextForModel(input.model);
   const prompt = buildPrompt(input.messages);
+  // Sampling is clamped silently here (never rejected on the public API) and
+  // always materialized on the submitted job for the worker accept path.
+  const sampling = resolveSampling(input.sampling);
   const inputTokens = estimateTokens(prompt);
   const maxTokens = input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
   // Central billing invariant: only user-submitted jobs move credits.
@@ -1496,6 +1505,7 @@ export async function submitJob(
       maxTokens,
       purpose,
       deadlineAt,
+      sampling,
     });
 
     const scheduled = await dispatchJob(jobId, context, 0);
@@ -1506,6 +1516,7 @@ export async function submitJob(
       modelKey: context.model.modelKey,
       planId: context.plan.id,
       prompt,
+      sampling,
       inputTokens,
       holdUnits,
       attempt: 0,
@@ -1554,6 +1565,9 @@ export async function submitPreparedJob(
       usageMetrics: {
         inputTokens,
         outputTokens: 0,
+        // Shadows have no per-request override; stash the resolved defaults
+        // so an accept can forward the same always-present shape.
+        sampling: resolveSampling(),
       },
       purpose: input.purpose,
       verificationOfJobId: input.verificationOfJobId,
@@ -1576,6 +1590,9 @@ export async function submitPreparedJob(
       modelKey: context.model.modelKey,
       planId: context.plan.id,
       prompt: input.prompt,
+      // Verification shadows reuse the source prompt verbatim; they carry the
+      // resolved defaults so `SubmittedJob.sampling` stays always-present.
+      sampling: resolveSampling(),
       inputTokens,
       holdUnits: 0,
       attempt: 0,
@@ -2036,7 +2053,15 @@ export async function executeJob(
       }
     }
 
-    const output = tokens.map((token) => token.token).join(' ');
+    const joinedOutput = tokens.map((token) => token.token).join(' ');
+    // Chat-scoped output hygiene: only user-facing chat jobs (`user` /
+    // `worker_chat` purposes, read from the loaded job row) get leaked-turn
+    // truncation; verification shadows and any future non-chat purpose keep
+    // their joined output byte-for-byte.
+    const output =
+      job.purpose === 'user' || job.purpose === 'worker_chat'
+        ? truncateLeakedTurns(joinedOutput)
+        : joinedOutput;
     const outputTokens = tokens.length;
     const usageUnits = creditUnitsForTokens(outputTokens);
     await transitionJob(submitted.jobId, 'COMPLETED', {

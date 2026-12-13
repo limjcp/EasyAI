@@ -9,6 +9,13 @@ const CHAT_MODEL = 'lfm3/r1';
 const CHAT_ENDPOINT = '/v1/chat/completions';
 const STATUS_MODEL_KEY = 'lfm3';
 const MAX_TOKENS = 512;
+/**
+ * Outgoing-history token budget, using the server's estimate
+ * (`ceil(content.length / 4)` per message; the server rejects over 2048).
+ * 1500 keeps headroom under that cap. Only the outbound snapshot is
+ * truncated — the displayed transcript is unchanged.
+ */
+const HISTORY_TOKEN_BUDGET = 1500;
 const KEY_STORAGE = 'easyai-chat-key';
 const NEAR_BOTTOM_PX = 96;
 
@@ -49,6 +56,33 @@ const MESSAGE_STATE_COPY: Partial<Record<MessageState, string>> = {
 };
 
 const NO_WORKER_FOR_REQUEST = 'No worker was available for this request.';
+
+/** Server-compatible estimate: `ceil(chars / 4)` per message. */
+function estimateMessageTokens(
+  messages: ReadonlyArray<{ content: string }>,
+): number {
+  return messages.reduce(
+    (total, message) => total + Math.ceil(message.content.length / 4),
+    0,
+  );
+}
+
+/**
+ * Newest suffix of `messages` within `HISTORY_TOKEN_BUDGET`: drop oldest
+ * messages first until the estimate fits. The last message (the final user
+ * turn) is always kept, even if it alone is over budget.
+ */
+function truncateHistoryToTokenBudget<T extends { content: string }>(
+  messages: readonly T[],
+): T[] {
+  let totalTokens = estimateMessageTokens(messages);
+  let start = 0;
+  while (start < messages.length - 1 && totalTokens > HISTORY_TOKEN_BUDGET) {
+    totalTokens -= Math.ceil(messages[start].content.length / 4);
+    start += 1;
+  }
+  return messages.slice(start);
+}
 
 function must<T extends Element>(root: ParentNode, selector: string): T {
   const element = root.querySelector<T>(selector);
@@ -365,9 +399,20 @@ export function startChatPage(root: HTMLElement): () => void {
       return;
     }
 
+    // Resent history = completed turns only (user turns are `done`;
+    // streaming/stopped/interrupted/failed assistant partials never resend).
+    // Truncation applies to this outbound snapshot, not the transcript.
     const history = messages
-      .filter((message) => message.content.length > 0)
+      .filter(
+        (message) =>
+          message.state === 'done' && message.content.length > 0,
+      )
       .map((message) => ({ role: message.role, content: message.content }));
+    const candidates: Array<{ role: MessageRole; content: string }> = [
+      ...history,
+      { role: 'user', content },
+    ];
+    const outgoingMessages = truncateHistoryToTokenBudget(candidates);
 
     const stickToBottom = isNearBottom();
     pushMessage('user', content);
@@ -397,7 +442,7 @@ export function startChatPage(root: HTMLElement): () => void {
         },
         body: JSON.stringify({
           model: CHAT_MODEL,
-          messages: [...history, { role: 'user', content }],
+          messages: outgoingMessages,
           stream: true,
           max_tokens: MAX_TOKENS,
         }),
