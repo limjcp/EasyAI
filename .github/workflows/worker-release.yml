@@ -422,8 +422,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/release
-          cp dist/macos-arm64/*.dmg dist/release/KONX-Worker-macOS-arm64.dmg
-          cp dist/macos-x64/*.dmg dist/release/KONX-Worker-macOS-x64.dmg
+          # The macOS artifact zip preserves subdirectories (dmg/, macos/)
+          # because the upload includes files from several bundle dirs.
+          arm64_dmg="$(find dist/macos-arm64 -name '*.dmg' -type f | head -n 1)"
+          x64_dmg="$(find dist/macos-x64 -name '*.dmg' -type f | head -n 1)"
+          cp "$arm64_dmg" dist/release/KONX-Worker-macOS-arm64.dmg
+          cp "$x64_dmg" dist/release/KONX-Worker-macOS-x64.dmg
           cd dist/release
           sha256sum KONX-Worker-macOS-arm64.dmg > KONX-Worker-macOS-arm64.dmg.sha256
           sha256sum KONX-Worker-macOS-x64.dmg > KONX-Worker-macOS-x64.dmg.sha256
@@ -440,8 +444,4 @@ jobs:
             dist/release/KONX-Worker-macOS-arm64.dmg.sha256
             dist/release/KONX-Worker-macOS-x64.dmg
             dist/release/KONX-Worker-macOS-x64.dmg.sha256
-            dist/macos-arm64/*.app.tar.gz
-            dist/macos-arm64/*.app.tar.gz.sig
-            dist/macos-x64/*.app.tar.gz
-            dist/macos-x64/*.app.tar.gz.sig
           fail_on_unmatched_files: true
