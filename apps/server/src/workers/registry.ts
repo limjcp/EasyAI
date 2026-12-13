@@ -16,7 +16,9 @@ import {
   accrueUptimeBonus,
   ensureWorkerCreditAccount,
 } from '../credits/workerCredits.js';
+import { samplingFromUsageMetrics } from '../jobs/chatTemplate.js';
 import { isPipelinePlan } from '../jobs/service.js';
+import type { ResolvedSampling } from '../jobs/types.js';
 import {
   consumeWorkerEnrollToken,
   isPublicEnrollToken,
@@ -745,6 +747,12 @@ export interface AcceptedAssignment {
   jobId: string;
   /** `inference_jobs.max_output_tokens`; null when the job did not set one. */
   maxOutputTokens: number | null;
+  /**
+   * Resolved sampling persisted on the job at creation (`usageMetrics`),
+   * re-resolved on read. Absent when the stored block is missing/malformed,
+   * so the accept response omits it and the worker applies its own defaults.
+   */
+  sampling?: ResolvedSampling;
 }
 
 export interface ExecutableAssignment {
@@ -1036,15 +1044,20 @@ export async function acceptAssignment(
   }
 
   const [job] = await db
-    .select({ maxOutputTokens: inferenceJobs.maxOutputTokens })
+    .select({
+      maxOutputTokens: inferenceJobs.maxOutputTokens,
+      usageMetrics: inferenceJobs.usageMetrics,
+    })
     .from(inferenceJobs)
     .where(eq(inferenceJobs.id, updated.jobId))
     .limit(1);
 
+  const sampling = samplingFromUsageMetrics(job?.usageMetrics);
   return {
     assignmentId: updated.id,
     jobId: updated.jobId,
     maxOutputTokens: job?.maxOutputTokens ?? null,
+    ...(sampling === undefined ? {} : { sampling }),
   };
 }
 

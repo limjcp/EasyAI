@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_RPC_LISTEN_PORT,
   LlamacppBackend,
+  OllamaBackend,
   RPC_SPAWN_WAIT_MS,
   RpcBackendHost,
   isAbortError,
@@ -240,7 +242,17 @@ describe('LlamacppBackend', () => {
     const controller = new AbortController();
     await backend.generate(
       'alpha beta',
-      { maxTokens: 10, signal: controller.signal },
+      {
+        maxTokens: 10,
+        signal: controller.signal,
+        // Official defaults, no top_p (chat-template fix, Task 2 step 1e).
+        sampling: {
+          temperature: 0.1,
+          top_k: 50,
+          repetitionPenalty: 1.1,
+          stop: ['<|im_end|>', '<|im_start|>'],
+        },
+      },
       (chunk) => tokens.push(chunk),
     );
 
@@ -257,10 +269,16 @@ describe('LlamacppBackend', () => {
       n_predict?: unknown;
       stream?: unknown;
     };
+    // Sampling lands at the top level; `top_p` is omitted entirely when the
+    // caller did not supply it (never sent as undefined).
     expect(requestBody).toEqual({
       prompt: 'alpha beta',
       n_predict: 10,
       stream: true,
+      temperature: 0.1,
+      top_k: 50,
+      repeat_penalty: 1.1,
+      stop: ['<|im_end|>', '<|im_start|>'],
     });
   });
 
@@ -377,6 +395,81 @@ describe('LlamacppBackend', () => {
       verifyGgufModel({ modelDir: dir, ggufSha256: '../../escape.gguf' }),
     ).rejects.toThrow(/ggufSha256/);
     expect(state.calls).toHaveLength(0);
+  });
+});
+
+describe('OllamaBackend (chat-template fix)', () => {
+  it('drops `thinking` and <think> blocks, cuts at stop markers, and sends sampling in options', async () => {
+    let requestBody: unknown = null;
+    const server = createHttpServer((request, response) => {
+      let body = '';
+      request.setEncoding('utf8');
+      request.on('data', (chunk: string) => {
+        body += chunk;
+      });
+      request.on('end', () => {
+        requestBody = JSON.parse(body) as unknown;
+        response.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        // `thinking` must never become visible text; the response carries a
+        // <think> block and a leaked turn after the stop marker.
+        response.write(
+          `${JSON.stringify({ thinking: 'secret reasoning ', response: '<think>hidden</think>Hel', done: false })}\n`,
+        );
+        response.write(
+          `${JSON.stringify({ response: 'lo world<|im_end|>leak', done: false })}\n`,
+        );
+        response.end(`${JSON.stringify({ response: '', done: true })}\n`);
+      });
+    });
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        }),
+    );
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+
+    const backend = new OllamaBackend({
+      host: `http://127.0.0.1:${String(port)}`,
+      model: 'lfm3:latest',
+    });
+    const tokens: Array<{ token: string; index: number }> = [];
+    await backend.generate(
+      'prompt',
+      {
+        maxTokens: 10,
+        signal: new AbortController().signal,
+        sampling: {
+          temperature: 0.1,
+          top_k: 50,
+          repetitionPenalty: 1.1,
+          top_p: 0.9,
+          stop: ['<|im_end|>', '<|im_start|>'],
+        },
+      },
+      (chunk) => tokens.push(chunk),
+    );
+
+    expect(tokens).toEqual([
+      { token: 'Hello', index: 0 },
+      { token: 'world', index: 1 },
+    ]);
+    expect(requestBody).toEqual({
+      model: 'lfm3:latest',
+      prompt: 'prompt',
+      stream: true,
+      options: {
+        num_predict: 10,
+        temperature: 0.1,
+        top_k: 50,
+        repeat_penalty: 1.1,
+        top_p: 0.9,
+        stop: ['<|im_end|>', '<|im_start|>'],
+      },
+    });
   });
 });
 

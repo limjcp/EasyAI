@@ -17,6 +17,7 @@
 pub mod backoff;
 pub mod bootstrap;
 pub mod chat;
+pub mod enroll_token;
 pub mod http;
 pub mod paths;
 pub mod platform;
@@ -36,6 +37,9 @@ pub use bootstrap::{SetupManager, SetupStatus};
 pub use chat::{
     validate_messages, ChatError, WorkerChatMessage, WorkerChatResult, CHAT_MAX_CONTENT_CHARS,
     CHAT_MAX_MESSAGES, CHAT_TIMEOUT_MS,
+};
+pub use enroll_token::{
+    request_enroll_token, EnrollTokenError, ENROLL_TOKEN_TIMEOUT, ENROLL_TOKEN_TIMEOUT_MS,
 };
 pub use policy::{
     gate, ActiveHours, ActiveHoursWindow, GateDecision, LocalMoment, Policy, PolicyError,

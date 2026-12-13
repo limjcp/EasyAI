@@ -82,7 +82,16 @@ user API key.
 | `max_tokens` | integer | No | Same as `maxTokens`; the OpenAI-style name is accepted. |
 | `stream` | boolean | No | `true` returns SSE; default is a single JSON response. |
 
-Unknown fields are accepted by validation but are not acted on.
+Sampling fields `temperature`, `top_p`, `top_k`, `repetition_penalty` (or
+`repetitionPenalty`), and `stop` are accepted. Values are resolved and
+clamped server-side — temperature 0–2, top_p above 0 up to 1, top_k 0–200,
+repetition penalty 1–2, and at most 8 stop strings of 64 characters each;
+out-of-range values are clamped, never rejected — persisted on the job, and
+forwarded to the executing worker when it accepts the assignment. Defaults
+are temperature 0.1, top_k 50, and repetition penalty 1.1, with generation
+stopping at the model's end-of-turn token and turn-start marker; `top_p` is
+only sent when supplied. Other unknown fields are accepted by validation but
+are not acted on.
 
 The estimated input size is checked before a job is created. The gateway sums
 `ceil(characters / 4)` over all messages; an estimate above 2,048 tokens is

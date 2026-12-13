@@ -6,6 +6,66 @@ import { connect, createServer } from 'node:net';
 import path from 'node:path';
 
 export { DEFAULT_RPC_LISTEN_PORT } from './config.js';
+import {
+  createVisibleTextFilter,
+  DEFAULT_STOP_SEQUENCES,
+} from './visibleTextFilter.js';
+
+export { createVisibleTextFilter };
+export type { VisibleTextFilter } from './visibleTextFilter.js';
+
+/**
+ * Resolved sampling (chat-template fix): server `ResolvedSampling` shape
+ * verbatim over the wire (`repetitionPenalty` included). `top_p` is omitted
+ * entirely when the caller did not supply it.
+ */
+export interface SamplingOptions {
+  temperature: number;
+  top_k: number;
+  repetitionPenalty: number;
+  top_p?: number;
+  stop: string[];
+}
+
+/**
+ * Official LFM3 sampling defaults, applied worker-side when an (older)
+ * server's accept response carries no `sampling` block.
+ */
+export const DEFAULT_SAMPLING: SamplingOptions = {
+  temperature: 0.1,
+  top_k: 50,
+  repetitionPenalty: 1.1,
+  stop: [...DEFAULT_STOP_SEQUENCES],
+};
+
+/**
+ * Wire fields shared by Ollama `options` and llama.cpp `/completion`: only
+ * defined sampling fields are present — never `undefined` values.
+ */
+function samplingWireFields(
+  sampling: SamplingOptions | undefined,
+): Record<string, number | string[]> {
+  if (sampling === undefined) {
+    return {};
+  }
+  const fields: Record<string, number | string[]> = {};
+  if (typeof sampling.temperature === 'number') {
+    fields.temperature = sampling.temperature;
+  }
+  if (typeof sampling.top_k === 'number') {
+    fields.top_k = sampling.top_k;
+  }
+  if (typeof sampling.repetitionPenalty === 'number') {
+    fields.repeat_penalty = sampling.repetitionPenalty;
+  }
+  if (typeof sampling.top_p === 'number') {
+    fields.top_p = sampling.top_p;
+  }
+  if (Array.isArray(sampling.stop)) {
+    fields.stop = [...sampling.stop];
+  }
+  return fields;
+}
 
 /**
  * Inference backends (worker-execution plan, Task 4; pipeline roles added by
@@ -28,6 +88,12 @@ export interface GenerateOptions {
   maxTokens: number;
   /** Aborted on shutdown; backends must stop as soon as practical. */
   signal: AbortSignal;
+  /**
+   * Resolved sampling from the accept response. Real backends (Ollama,
+   * llama.cpp) forward the defined fields and feed raw text through the
+   * visible-text filter; canned/subprocess backends ignore it.
+   */
+  sampling?: SamplingOptions;
 }
 
 export type TokenSink = (chunk: TokenChunk) => void;
@@ -322,16 +388,15 @@ function parseOllamaLine(line: string): { text: string; done: boolean } | null {
   if (parsed === null || typeof parsed !== 'object') {
     throw new Error('ollama emitted an invalid response chunk');
   }
-  const { response, thinking, done } = parsed as {
+  const { response, done } = parsed as {
     response?: unknown;
-    thinking?: unknown;
     done?: unknown;
   };
   // LFM3 (and other thinking models) stream reasoning in `thinking`
-  // separately from `response`; both arrive in chronological order.
-  const text =
-    (typeof thinking === 'string' ? thinking : '') +
-    (typeof response === 'string' ? response : '');
+  // separately from `response`. That reasoning is never visible text
+  // (chat-template fix): only `response` is returned, and it still passes
+  // through the visible-text filter downstream.
+  const text = typeof response === 'string' ? response : '';
   if (typeof done !== 'boolean') {
     throw new Error('ollama emitted an invalid response chunk');
   }
@@ -361,7 +426,7 @@ function parseOllamaLine(line: string): { text: string; done: boolean } | null {
 
   async generate(
     prompt: string,
-    { maxTokens, signal }: GenerateOptions,
+    { maxTokens, signal, sampling }: GenerateOptions,
     onToken: TokenSink,
   ): Promise<void> {
     if (signal.aborted) {
@@ -384,7 +449,10 @@ function parseOllamaLine(line: string): { text: string; done: boolean } | null {
             model: this.model,
             prompt,
             stream: true,
-            options: { num_predict: requested },
+            options: {
+              num_predict: requested,
+              ...samplingWireFields(sampling),
+            },
           }),
           signal: controller.signal,
         });
@@ -403,6 +471,22 @@ function parseOllamaLine(line: string): { text: string; done: boolean } | null {
       let emitted = 0;
       let pending = '';
       let finished = false;
+      // Raw response text goes through the visible-text filter BEFORE the
+      // whitespace word-splitter: <think> blocks and stop markers (also
+      // split across chunks) never become tokens.
+      const filter = createVisibleTextFilter({ stop: sampling?.stop });
+      const drainWords = (): void => {
+        let boundary = pending.search(/\s/);
+        while (boundary !== -1 && emitted < requested) {
+          const word = pending.slice(0, boundary);
+          pending = pending.slice(boundary + 1).replace(/^\s+/, '');
+          if (word.length > 0) {
+            onToken({ token: word, index: emitted });
+            emitted += 1;
+          }
+          boundary = pending.search(/\s/);
+        }
+      };
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let lineBuffer = '';
@@ -426,17 +510,8 @@ function parseOllamaLine(line: string): { text: string; done: boolean } | null {
             if (parsed === null) {
               continue;
             }
-            pending += parsed.text;
-            let boundary = pending.search(/\s/);
-            while (boundary !== -1 && emitted < requested) {
-              const word = pending.slice(0, boundary);
-              pending = pending.slice(boundary + 1).replace(/^\s+/, '');
-              if (word.length > 0) {
-                onToken({ token: word, index: emitted });
-                emitted += 1;
-              }
-              boundary = pending.search(/\s/);
-            }
+            pending += filter.push(parsed.text);
+            drainWords();
             if (emitted >= requested || parsed.done) {
               finished = true;
               break;
@@ -449,6 +524,8 @@ function parseOllamaLine(line: string): { text: string; done: boolean } | null {
       } finally {
         reader.releaseLock();
       }
+      pending += filter.flush();
+      drainWords();
       const tail = pending.trim();
       if (tail.length > 0 && emitted < requested) {
         onToken({ token: tail, index: emitted });
@@ -717,7 +794,7 @@ export class LlamacppBackend implements InferenceBackend {
 
   async generate(
     prompt: string,
-    { maxTokens, signal }: GenerateOptions,
+    { maxTokens, signal, sampling }: GenerateOptions,
     onToken: TokenSink,
   ): Promise<void> {
     if (signal.aborted) {
@@ -754,6 +831,7 @@ export class LlamacppBackend implements InferenceBackend {
               prompt,
               n_predict: requested,
               stream: true,
+              ...samplingWireFields(sampling),
             }),
             signal: controller.signal,
           },
@@ -777,6 +855,23 @@ export class LlamacppBackend implements InferenceBackend {
       let emitted = 0;
       let pending = '';
       let finished = false;
+      // Raw SSE content goes through the visible-text filter BEFORE the
+      // whitespace word-splitter, so <think> blocks and stop markers (also
+      // split across chunks) never become tokens. parseLlamaEvent just
+      // passes content through; the filter owns think-stripping now.
+      const filter = createVisibleTextFilter({ stop: sampling?.stop });
+      const drainWords = (): void => {
+        let boundary = pending.search(/\s/);
+        while (boundary !== -1 && emitted < requested) {
+          const word = pending.slice(0, boundary);
+          pending = pending.slice(boundary + 1).replace(/^\s+/, '');
+          if (word.length > 0) {
+            onToken({ token: word, index: emitted });
+            emitted += 1;
+          }
+          boundary = pending.search(/\s/);
+        }
+      };
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -804,17 +899,8 @@ export class LlamacppBackend implements InferenceBackend {
               break;
             }
             const event = parseLlamaEvent(data);
-            pending += event.text;
-            let boundary = pending.search(/\s/);
-            while (boundary !== -1 && emitted < requested) {
-              const word = pending.slice(0, boundary);
-              pending = pending.slice(boundary + 1).replace(/^\s+/, '');
-              if (word.length > 0) {
-                onToken({ token: word, index: emitted });
-                emitted += 1;
-              }
-              boundary = pending.search(/\s/);
-            }
+            pending += filter.push(event.text);
+            drainWords();
             if (emitted >= requested || event.done) {
               finished = true;
               break;
@@ -829,6 +915,10 @@ export class LlamacppBackend implements InferenceBackend {
         reader.releaseLock();
       }
 
+      if (emitted < requested) {
+        pending += filter.flush();
+        drainWords();
+      }
       if (emitted < requested) {
         const tail = pending.trim();
         if (tail.length > 0) {

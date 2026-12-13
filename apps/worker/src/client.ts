@@ -1,7 +1,11 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { TokenChunk } from './backend.js';
+import {
+  DEFAULT_SAMPLING,
+  type SamplingOptions,
+  type TokenChunk,
+} from './backend.js';
 import { advertisedBackend, type WorkerConfig } from './config.js';
 import type {
   WalletEvent,
@@ -139,6 +143,11 @@ export interface AcceptedSingleAssignment {
   jobId: string;
   prompt: string;
   maxTokens: number;
+  /**
+   * Resolved sampling from the accept response. Absent when an older server
+   * sends none; the loop substitutes `DEFAULT_SAMPLING` in that case.
+   */
+  sampling?: SamplingOptions;
   pipeline?: undefined;
 }
 
@@ -148,6 +157,8 @@ export interface AcceptedFrontAssignment {
   jobId: string;
   prompt: string;
   maxTokens: number;
+  /** Resolved sampling; absent from older servers (see single flow). */
+  sampling?: SamplingOptions;
   pipeline: PipelineFrontInfo;
 }
 
@@ -363,6 +374,69 @@ export function parsePipelineBlock(value: unknown): PipelineInfo | undefined {
   }
 
   throw protocolError('malformed accept pipeline role');
+}
+
+function samplingNumberField(
+  record: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const value = record[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw protocolError('malformed accept sampling block');
+  }
+  return value;
+}
+
+/**
+ * Parses the optional `sampling` block on the accept response (additive
+ * chat-template-fix field; older servers omit it entirely). Absent means the
+ * official defaults (`DEFAULT_SAMPLING`). Present-but-malformed is a protocol
+ * violation (fail closed, like the pipeline block); missing individual
+ * numeric fields fall back to the defaults, and the always-on ChatML stops
+ * are unioned ahead of any caller stops. Values are shape-checked, not
+ * clamped — clamping is the server's resolution step.
+ */
+export function parseSamplingBlock(value: unknown): SamplingOptions {
+  if (value === undefined) {
+    return { ...DEFAULT_SAMPLING, stop: [...DEFAULT_SAMPLING.stop] };
+  }
+  const record = asRecord(value);
+  if (record === null) {
+    throw protocolError('malformed accept sampling block');
+  }
+  const temperature =
+    samplingNumberField(record, 'temperature') ?? DEFAULT_SAMPLING.temperature;
+  const top_k = samplingNumberField(record, 'top_k') ?? DEFAULT_SAMPLING.top_k;
+  const repetitionPenalty =
+    samplingNumberField(record, 'repetitionPenalty') ??
+    DEFAULT_SAMPLING.repetitionPenalty;
+  const top_p = samplingNumberField(record, 'top_p');
+
+  let stop = [...DEFAULT_SAMPLING.stop];
+  if (record.stop !== undefined) {
+    if (!Array.isArray(record.stop)) {
+      throw protocolError('malformed accept sampling block');
+    }
+    for (const entry of record.stop) {
+      if (typeof entry !== 'string' || entry.length === 0) {
+        throw protocolError('malformed accept sampling block');
+      }
+      if (!stop.includes(entry)) {
+        stop.push(entry);
+      }
+    }
+  }
+
+  return {
+    temperature,
+    top_k,
+    repetitionPenalty,
+    ...(top_p === undefined ? {} : { top_p }),
+    stop,
+  };
 }
 
 /**
@@ -846,6 +920,7 @@ export class WorkerClient {
         prompt?: unknown;
         maxTokens?: unknown;
         pipeline?: unknown;
+        sampling?: unknown;
       }>(
         `/v1/worker/assignments/${encoded}/accept`,
         { method: 'POST', body: '{}' },
@@ -876,12 +951,20 @@ export class WorkerClient {
       ) {
         throw protocolError('malformed accept response');
       }
+      // Additive field: only set when the server sent it, so an older
+      // server's accept shape stays byte-identical for existing consumers.
+      // Absent => `parseSamplingBlock(undefined)` defaults at the loop.
+      const sampling =
+        result.sampling === undefined
+          ? undefined
+          : parseSamplingBlock(result.sampling);
       const base = {
         outcome: 'ACCEPTED' as const,
         assignmentId: result.assignmentId,
         jobId: result.jobId,
         prompt: result.prompt,
         maxTokens: result.maxTokens,
+        ...(sampling === undefined ? {} : { sampling }),
       };
       return pipeline === undefined ? base : { ...base, pipeline };
     } catch (error) {

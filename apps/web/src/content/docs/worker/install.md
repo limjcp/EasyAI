@@ -6,9 +6,8 @@ group: Worker
 ---
 
 The worker app lets a Windows or macOS PC contribute spare capacity to the network. During the public
-beta, download the installer and get a one-time enrollment token from the
-[download page](/download). Worker contribution is open during the beta; the inference API
-stays invite-only, and contributing does not create an API key.
+beta, download the installer and enroll from within the app. Worker contribution is open during
+the beta; the inference API stays invite-only, and contributing does not create an API key.
 
 This is a public beta. Workers can connect, and the download page can issue enrollment tokens.
 
@@ -48,8 +47,8 @@ The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not calla
 
 1. Open the [download page](/download).
 2. Windows: download `KONX-Worker-Setup.exe` and its `.sha256` file.
-   macOS: download `KONX-Worker-0.1.1-arm64.dmg` for Apple Silicon or
-   `KONX-Worker-0.1.1-x64.dmg` for Intel, plus its `.sha256` file.
+   macOS: download `KONX-Worker-macOS-arm64.dmg` for Apple Silicon or
+   `KONX-Worker-macOS-x64.dmg` for Intel, plus its `.sha256` file.
 3. Compare the file hash with the published value.
 
    Windows PowerShell:
@@ -62,9 +61,9 @@ The only live model is **LFM3-1.7B**. Qwen3 models are planned and are not calla
 
    ```bash
    # Apple Silicon
-   shasum -a 256 ~/Downloads/KONX-Worker-0.1.1-arm64.dmg
+   shasum -a 256 ~/Downloads/KONX-Worker-macOS-arm64.dmg
    # Intel
-   shasum -a 256 ~/Downloads/KONX-Worker-0.1.1-x64.dmg
+   shasum -a 256 ~/Downloads/KONX-Worker-macOS-x64.dmg
    ```
 
 The Windows installer is not code-signed. Windows SmartScreen may show "Windows protected your
@@ -107,16 +106,15 @@ again** and read the error shown in the app.
 
 ## Enroll
 
-1. Open the app.
-2. On the [download page](/download#token), choose **Get enrollment token** and copy the token.
-   It is shown once and expires 30 minutes after it is issued.
-3. Paste the token into the app.
-4. Keep or edit the server address. Use the origin you downloaded from, shown here as
-   `https://<your-domain>`.
-5. Choose **Enroll this computer**.
+1. Open the app’s **Enroll** tab.
+2. Leave the server address as shown and choose **Generate token & enroll**. The app requests a
+   one-time token from that server (shown once to the app, expires 30 minutes after issue) and
+   enrolls this computer.
+3. Wait for Status to show **Ready for work**, then keep the app open while contributing.
 
 The token is used once and discarded; it is never written to disk. The app stores a rotating
-device session instead, so later starts do not need the enrollment token.
+device session instead, so later starts do not need the enrollment token. You can also paste a
+token from an operator into the Enroll screen if you have one.
 
 ## Save your wallet recovery code
 

@@ -137,6 +137,199 @@ test('an operational lfm3 worker enables chat and renders streamed chunks', asyn
   expect(bodies[0].messages).toEqual([{ role: 'user', content: 'Hello there' }]);
 });
 
+test('outgoing history is truncated oldest-first to the token budget and excludes partial assistant turns', async ({
+  page,
+}) => {
+  await mockStatus(page, operationalStatus());
+
+  // Per-message estimate is ceil(chars/4): each 1200-char block is 300 tokens.
+  const sized = (marker: string, totalChars: number): string =>
+    marker + 'x'.repeat(totalChars - marker.length);
+
+  const oldestUser = sized('OLDEST_USER_MARKER ', 1200);
+  const oldestAssistant = sized('OLDEST_ASSISTANT_MARKER ', 1200);
+  const keptUser2 = sized('KEPT_USER_2_MARKER ', 1200);
+  const keptAssistant2 = sized('KEPT_ASSISTANT_2_MARKER ', 1200);
+  const keptUser3 = sized('KEPT_USER_3_MARKER ', 1200);
+  const keptAssistant3 = sized('KEPT_ASSISTANT_3_MARKER ', 1200);
+  const failedUser = 'FAILED_TURN_USER_MARKER';
+  const failedPartial = 'FAILED_PARTIAL_ASSISTANT_MARKER should not resend';
+  const stoppedUser = 'STOPPED_TURN_USER_MARKER';
+  const stoppedPartial = 'STOPPED_PARTIAL_ASSISTANT_MARKER should not resend';
+  const latestUser = 'LATEST_USER_TURN_MARKER';
+
+  // The stopped turn is served by a fetch override (like the Stop test below)
+  // that holds its stream open so Stop can abort it; every other network call
+  // is queued through the page.route mock-SSE harness.
+  const networkResponses = [
+    sse([chunk(oldestAssistant), '[DONE]']),
+    sse([chunk(keptAssistant2), '[DONE]']),
+    sse([chunk(keptAssistant3), '[DONE]']),
+    sse([
+      chunk(failedPartial),
+      JSON.stringify({
+        error: { code: 'DEADLINE_EXCEEDED', message: 'job deadline exceeded' },
+      }),
+    ]),
+    sse([chunk('Final answer.'), '[DONE]']),
+  ];
+  const bodies: Array<Record<string, unknown>> = [];
+  let networkCall = 0;
+  await page.route('**/v1/chat/completions', async (route) => {
+    bodies.push(route.request().postDataJSON() as Record<string, unknown>);
+    const body = networkResponses[networkCall] ?? sse([chunk('Final answer.'), '[DONE]']);
+    networkCall += 1;
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body });
+  });
+
+  await page.addInitScript(() => {
+    const realFetch = window.fetch.bind(window);
+
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+
+      if (!url.includes('/v1/chat/completions')) return realFetch(input, init);
+
+      let lastContent = '';
+      try {
+        const parsed: unknown = JSON.parse(
+          typeof init?.body === 'string' ? init.body : '',
+        );
+        if (
+          typeof parsed === 'object' &&
+          parsed !== null &&
+          'messages' in parsed &&
+          Array.isArray(parsed.messages) &&
+          parsed.messages.length > 0
+        ) {
+          const last: unknown = parsed.messages[parsed.messages.length - 1];
+          if (
+            typeof last === 'object' &&
+            last !== null &&
+            'content' in last &&
+            typeof last.content === 'string'
+          ) {
+            lastContent = last.content;
+          }
+        }
+      } catch {
+        lastContent = '';
+      }
+
+      if (lastContent !== 'STOPPED_TURN_USER_MARKER') return realFetch(input, init);
+
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          let closed = false;
+          const fail = (): void => {
+            if (closed) return;
+            closed = true;
+            try {
+              controller.error(new DOMException('Aborted', 'AbortError'));
+            } catch {
+              closed = true;
+            }
+          };
+          init?.signal?.addEventListener('abort', fail);
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      content:
+                        'STOPPED_PARTIAL_ASSISTANT_MARKER should not resend',
+                    },
+                  },
+                ],
+              })}\n\n`,
+            ),
+          );
+        },
+      });
+
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      );
+    };
+  });
+
+  await startChat(page);
+
+  const assistants = assistantMessages(page);
+
+  const sendAndWaitForState = async (
+    text: string,
+    assistantIndex: number,
+    state: string,
+  ): Promise<void> => {
+    await messageBox(page).fill(text);
+    await sendButton(page).click();
+    await expect(assistants.nth(assistantIndex)).toHaveAttribute(
+      'data-state',
+      state,
+    );
+  };
+
+  await sendAndWaitForState(oldestUser, 0, 'done');
+  await sendAndWaitForState(keptUser2, 1, 'done');
+  await sendAndWaitForState(keptUser3, 2, 'done');
+  await sendAndWaitForState(failedUser, 3, 'failed');
+
+  // Stopped turn (index 4): partial text arrives, then Stop aborts before [DONE].
+  await messageBox(page).fill(stoppedUser);
+  await sendButton(page).click();
+  await expect(assistants.nth(4)).toContainText(stoppedPartial);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(assistants.nth(4)).toHaveAttribute('data-state', 'stopped');
+
+  // Final send: the request body must be the newest suffix within budget.
+  await sendAndWaitForState(latestUser, 5, 'done');
+
+  // Displayed transcript is unchanged: partials are still visible.
+  await expect(assistants.nth(3)).toContainText(failedPartial);
+  await expect(assistants.nth(4)).toContainText(stoppedPartial);
+  await expect(userMessages(page)).toHaveCount(6);
+
+  // The stopped call bypassed the network mock, so it is absent from bodies.
+  expect(bodies).toHaveLength(5);
+  const finalMessages = bodies[4].messages as Array<{
+    role: string;
+    content: string;
+  }>;
+  expect(finalMessages).toEqual([
+    { role: 'user', content: keptUser2 },
+    { role: 'assistant', content: keptAssistant2 },
+    { role: 'user', content: keptUser3 },
+    { role: 'assistant', content: keptAssistant3 },
+    { role: 'user', content: failedUser },
+    { role: 'user', content: stoppedUser },
+    { role: 'user', content: latestUser },
+  ]);
+
+  const estimatedTokens = finalMessages.reduce(
+    (total, message) => total + Math.ceil(message.content.length / 4),
+    0,
+  );
+  expect(estimatedTokens).toBeLessThanOrEqual(1500);
+
+  const serialized = JSON.stringify(bodies[4].messages);
+  expect(serialized).not.toContain('OLDEST_USER_MARKER');
+  expect(serialized).not.toContain('OLDEST_ASSISTANT_MARKER');
+  expect(serialized).not.toContain('FAILED_PARTIAL_ASSISTANT_MARKER');
+  expect(serialized).not.toContain('STOPPED_PARTIAL_ASSISTANT_MARKER');
+});
+
 test('New chat restores the empty state and clears the transcript', async ({ page }) => {
   await mockStatus(page, operationalStatus());
   await mockChat(page, {

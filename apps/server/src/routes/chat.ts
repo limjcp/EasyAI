@@ -26,6 +26,7 @@ import {
   streamChatCompletion,
   submitJob,
   type ChatCompletionInput,
+  type ChatSampling,
   type JobDeps,
   type JobOutcome,
 } from '../jobs/service.js';
@@ -126,6 +127,15 @@ const chatCompletionSchema = z
     maxTokens: z.number().int().min(1).max(4_096).optional(),
     max_tokens: z.number().int().min(1).max(4_096).optional(),
     stream: z.boolean().optional(),
+    // Sampling is declared explicitly so it survives validation, but carries
+    // no zod ranges: out-of-range values are clamped silently downstream by
+    // `resolveSampling`, never rejected on this public API.
+    temperature: z.number().optional(),
+    top_p: z.number().optional(),
+    top_k: z.number().optional(),
+    repetition_penalty: z.number().optional(),
+    repetitionPenalty: z.number().optional(),
+    stop: z.union([z.string(), z.array(z.string())]).optional(),
   })
   .passthrough();
 
@@ -303,11 +313,27 @@ function toJobInput(
   if (!request.user) {
     throw new JobError(401, 'UNAUTHORIZED');
   }
+  const sampling: ChatSampling = {
+    temperature: body.temperature,
+    top_p: body.top_p,
+    top_k: body.top_k,
+    repetitionPenalty: body.repetitionPenalty ?? body.repetition_penalty,
+    stop:
+      body.stop === undefined
+        ? undefined
+        : Array.isArray(body.stop)
+          ? body.stop
+          : [body.stop],
+  };
+  const hasSampling = Object.values(sampling).some(
+    (value) => value !== undefined,
+  );
   return {
     userId: request.user.id,
     model: body.model,
     messages: body.messages,
     maxTokens: body.maxTokens ?? body.max_tokens,
+    ...(hasSampling ? { sampling } : {}),
   };
 }
 
