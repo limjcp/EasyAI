@@ -445,8 +445,8 @@ describe('shouldAutoResume', () => {
 });
 
 describe('app version', () => {
-  it('reports 0.1.4 so the updater offers the release over itself', () => {
-    expect(APP_VERSION).toBe('0.1.4');
+  it('reports 0.1.5 so the updater offers the release over itself', () => {
+    expect(APP_VERSION).toBe('0.1.5');
   });
 });
 

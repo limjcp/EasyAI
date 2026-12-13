@@ -34,7 +34,7 @@ Triggers:
   workflow run. This is useful for a dry run or a manual check; it does not
   publish a GitHub Release and does not update the website downloads, which link
   `releases/latest/download/<name>`.
-- Push a tag matching `worker-v*` (for example `worker-v0.1.4`) — build all
+- Push a tag matching `worker-v*` (for example `worker-v0.1.5`) — build all
   platforms, then attach the available artifacts, under the stable names above
   and with `.sha256` files, plus the signed updater artifacts and `.sig` files,
   to the GitHub Release. A tag is required to update the website downloads.
@@ -143,8 +143,8 @@ exported without the private key.
 3. For a tagged release:
 
    ```bash
-   git tag worker-v0.1.4
-   git push origin worker-v0.1.4
+   git tag worker-v0.1.5
+   git push origin worker-v0.1.5
    ```
 
    The tag runs publish Windows and macOS assets independently. A macOS
@@ -213,7 +213,7 @@ generate the pinned `/updates/` layout and manifest from those exact files:
 
 ```bash
 node scripts/generate-updates-manifest.mjs \
-  --version 0.1.4 --notes "<release summary>" \
+  --version 0.1.5 --notes "<release summary>" \
   --windows-exe <downloaded/KONX-Worker-Setup.exe> \
   --windows-sig <downloaded/KONX-Worker-Setup.exe.sig> \
   --arm64-tar <downloaded-arm64/<name>.app.tar.gz> \

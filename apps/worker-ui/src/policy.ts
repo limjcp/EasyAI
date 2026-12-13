@@ -169,6 +169,49 @@ export function normalizeControlPlaneUrl(controlPlaneUrl: string): string {
   return trimmed.length === 0 ? CONTROL_PLANE_DEFAULT : trimmed;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+
+/** Hostname from an absolute URL, or '' when the value does not parse. */
+function controlPlaneHostname(value: string): string {
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * True for addresses a production install should never keep from earlier
+ * state: loopback dev servers (left in WebView storage by local testing,
+ * which survives reinstalls and then blocks enrollment with connection
+ * failures) and the retired pre-konx.ai domain. A value typed into the
+ * Enroll field still works for that one attempt; only the stored value
+ * read at startup is sanitized.
+ */
+export function isStaleDevControlPlaneUrl(value: string): boolean {
+  const hostname = controlPlaneHostname(value);
+  return (
+    LOOPBACK_HOSTNAMES.has(hostname) ||
+    hostname === 'easyai.easyportal.live'
+  );
+}
+
+/**
+ * Resolves the persisted control-plane address at startup. Production
+ * builds discard stale loopback/legacy values in favor of the public
+ * default; dev builds keep whatever was stored so local servers work.
+ */
+export function resolveStoredControlPlaneUrl(
+  stored: string | null,
+  isDev: boolean,
+): string {
+  const normalized = normalizeControlPlaneUrl(stored ?? '');
+  if (!isDev && isStaleDevControlPlaneUrl(normalized)) {
+    return CONTROL_PLANE_DEFAULT;
+  }
+  return normalized;
+}
+
 /** The sidecar rejects anything that is not an absolute http(s) origin. */
 export function isValidControlPlaneUrl(value: string): boolean {
   try {

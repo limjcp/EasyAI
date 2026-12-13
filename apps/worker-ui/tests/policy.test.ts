@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CONTROL_PLANE_DEFAULT,
   DEFAULT_POLICY,
+  isStaleDevControlPlaneUrl,
   isValidControlPlaneUrl,
   normalizePolicy,
   policyToEnv,
+  resolveStoredControlPlaneUrl,
   validatePolicy,
   type Policy,
 } from '../src/policy';
@@ -157,6 +160,37 @@ describe('normalizePolicy', () => {
     expect(policy.backend).toBe('ollama');
     expect(policy.vramBudgetMiB).toBe(0);
     expect(policy.idleOnlyMinutes).toBe(0);
+  });
+});
+
+describe('resolveStoredControlPlaneUrl', () => {
+  it('discards stale loopback dev addresses in production builds', () => {
+    expect(resolveStoredControlPlaneUrl('http://127.0.0.1:3100', false)).toBe(
+      CONTROL_PLANE_DEFAULT,
+    );
+    expect(resolveStoredControlPlaneUrl('http://localhost:3000', false)).toBe(
+      CONTROL_PLANE_DEFAULT,
+    );
+    expect(isStaleDevControlPlaneUrl('http://127.0.0.1:3100')).toBe(true);
+  });
+
+  it('migrates the retired pre-konx.ai domain in production builds', () => {
+    expect(
+      resolveStoredControlPlaneUrl('https://easyai.easyportal.live', false),
+    ).toBe(CONTROL_PLANE_DEFAULT);
+  });
+
+  it('keeps stored addresses in dev builds and custom public servers', () => {
+    expect(resolveStoredControlPlaneUrl('http://127.0.0.1:3100', true)).toBe(
+      'http://127.0.0.1:3100',
+    );
+    expect(
+      resolveStoredControlPlaneUrl('https://my-server.example', false),
+    ).toBe('https://my-server.example');
+    expect(resolveStoredControlPlaneUrl(null, false)).toBe(
+      CONTROL_PLANE_DEFAULT,
+    );
+    expect(isStaleDevControlPlaneUrl('https://konx.ai')).toBe(false);
   });
 });
 

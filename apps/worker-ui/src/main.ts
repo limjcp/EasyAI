@@ -11,8 +11,8 @@ import { element, elements } from './dom';
 import { migrationNotice } from './migration';
 import {
   CONTROL_PLANE_DEFAULT,
-  normalizeControlPlaneUrl,
   normalizePolicy,
+  resolveStoredControlPlaneUrl,
   type Policy,
 } from './policy';
 import { mountChat } from './screens/chat';
@@ -72,9 +72,9 @@ function showPersistentNotice(kind: NoticeKind, message: string): void {
 
 function readControlPlaneUrl(): string {
   try {
-    return normalizeControlPlaneUrl(
-      window.localStorage.getItem(CONTROL_PLANE_STORAGE_KEY) ??
-        CONTROL_PLANE_DEFAULT,
+    return resolveStoredControlPlaneUrl(
+      window.localStorage.getItem(CONTROL_PLANE_STORAGE_KEY),
+      import.meta.env.DEV,
     );
   } catch {
     return CONTROL_PLANE_DEFAULT;
