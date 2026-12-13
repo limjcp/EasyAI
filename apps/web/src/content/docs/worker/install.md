@@ -6,9 +6,8 @@ group: Worker
 ---
 
 The worker app lets a Windows or macOS PC contribute spare capacity to the network. During the public
-beta, download the installer and get a one-time enrollment token from the
-[download page](/download). Worker contribution is open during the beta; the inference API
-stays invite-only, and contributing does not create an API key.
+beta, download the installer and enroll from within the app. Worker contribution is open during
+the beta; the inference API stays invite-only, and contributing does not create an API key.
 
 The public beta is temporary. The control plane is deleted on **30 November 2026, 11:59 PM ET
 (1 December 2026, 04:59 UTC)**. After that date, workers stop connecting and the download page can
@@ -111,16 +110,15 @@ LFM3, then choose **Check again**.
 
 ## Enroll
 
-1. Open the app.
-2. On the [download page](/download#token), choose **Get enrollment token** and copy the token.
-   It is shown once and expires 30 minutes after it is issued.
-3. Paste the token into the app.
-4. Keep or edit the server address. Use the origin you downloaded from, shown here as
-   `https://<your-domain>`.
-5. Choose **Enroll this computer**.
+1. Open the app’s **Enroll** tab.
+2. Leave the server address as shown and choose **Generate token & enroll**. The app requests a
+   one-time token from that server (shown once to the app, expires 30 minutes after issue) and
+   enrolls this computer.
+3. Wait for Status to show **Ready for work**, then keep the app open while contributing.
 
 The token is used once and discarded; it is never written to disk. The app stores a rotating
-device session instead, so later starts do not need the enrollment token.
+device session instead, so later starts do not need the enrollment token. You can also paste a
+token from an operator into the Enroll screen if you have one.
 
 ## Run real inference
 

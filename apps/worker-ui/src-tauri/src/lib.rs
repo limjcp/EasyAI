@@ -10,9 +10,10 @@
 //! policy/data-dir helpers the screens need.
 
 use easyai_worker_core::{
-    ensure_layout, read_log_tail, read_policy, resolve_data_dir, write_policy, ChatError,
-    ControlStatus, DataDirResolution, Policy, PolicyError, RevokeError, SetupManager, SetupStatus,
-    SpawnError, StatusView, Supervisor, SupervisorOptions, WorkerChatMessage, WorkerChatResult,
+    ensure_layout, read_log_tail, read_policy, request_enroll_token, resolve_data_dir,
+    write_policy, ChatError, ControlStatus, DataDirResolution, Policy, PolicyError, RevokeError,
+    SetupManager, SetupStatus, SpawnError, StatusView, Supervisor, SupervisorOptions,
+    WorkerChatMessage, WorkerChatResult,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -238,6 +239,24 @@ async fn workerChat(
         .await
         .map_err(|error| CoreError::new("CHAT_FAILED", format!("chat task failed: {error}")))?
         .map_err(CoreError::from)
+}
+
+/// `requestEnrollToken(controlPlaneUrl)` → a one-time enrollment token from
+/// the KONX server, fetched natively so the WebView never hits a CORS error.
+/// The blocking request runs on a worker thread; the token crosses back to
+/// the webview once for the single enroll spawn and is never persisted here.
+#[allow(non_snake_case)]
+#[tauri::command]
+async fn requestEnrollToken(control_plane_url: String) -> Result<String, CoreError> {
+    tauri::async_runtime::spawn_blocking(move || request_enroll_token(&control_plane_url))
+        .await
+        .map_err(|error| {
+            CoreError::new(
+                "ENROLL_TOKEN_FAILED",
+                format!("enrollment token task failed: {error}"),
+            )
+        })?
+        .map_err(|error| CoreError::new(error.code(), error.to_string()))
 }
 
 /// Diagnostics/detail view: restart counter, pid, log path.
@@ -489,6 +508,7 @@ pub fn run() {
             pauseSidecar,
             resumeSidecar,
             revokeWorker,
+            requestEnrollToken,
             workerChat,
             coreStatus,
             dataDir,

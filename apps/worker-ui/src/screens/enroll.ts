@@ -4,15 +4,22 @@ import { element } from '../dom';
 import { DEFAULT_POLICY, isValidControlPlaneUrl } from '../policy';
 
 /**
- * Enrollment: paste a one-time operator token, spawn the worker with
- * `ENROLL_TOKEN`, then discard it. The token is never written to policy.json,
- * never put in localStorage, and cleared from the form after the attempt.
+ * Enrollment: spawn the worker with `ENROLL_TOKEN`, then discard it.
+ *
+ * A token can be pasted by an operator, or generated here through
+ * `api.requestEnrollToken` from the native core. A generated token is held
+ * only in a local variable for the one enroll spawn: it is never put in the
+ * token input, written to the saved limits or browser storage, or logged,
+ * and each path clears it in `finally`. It is requested only after Setup
+ * reports ready and the saved limits allow contribution, so a one-time token is
+ * never minted for an enrollment that cannot start.
  */
 export function mountEnroll(controller: Controller): void {
   const form = element<HTMLFormElement>(document, '#enroll-form');
   const tokenInput = element<HTMLInputElement>(document, '#enroll-token');
   const urlInput = element<HTMLInputElement>(document, '#control-plane-url');
   const submit = element<HTMLButtonElement>(document, '#enroll-submit');
+  const generate = element<HTMLButtonElement>(document, '#enroll-generate');
   const result = element<HTMLParagraphElement>(document, '#enroll-result');
   const already = element<HTMLParagraphElement>(document, '#enroll-existing');
 
@@ -30,11 +37,88 @@ export function mountEnroll(controller: Controller): void {
     renderExisting();
   });
 
+  let busy = false;
+
+  const restoreButtons = (): void => {
+    busy = false;
+    submit.disabled = false;
+    submit.textContent = 'Enroll this computer';
+    generate.disabled = false;
+    generate.textContent = 'Generate token & enroll';
+  };
+
+  const setBusy = (active: 'submit' | 'generate'): void => {
+    busy = true;
+    submit.disabled = true;
+    generate.disabled = true;
+    submit.textContent = 'Enrolling…';
+    if (active === 'generate') {
+      generate.textContent = 'Generating…';
+    }
+  };
+
+  /**
+   * The checks that must pass before any token is used or minted: Setup is
+   * ready, and contribution is allowed. Returns false after showing the
+   * reason (and, for Setup, opening that tab); failures throw to the caller.
+   */
+  const prepareEnrollment = async (): Promise<boolean> => {
+    const setup = await api.checkWorkerSetup();
+    if (!setup.ready) {
+      result.textContent =
+        'Finish the Setup tab first so Ollama and the LFM3 model are ready, then generate a fresh token here.';
+      element<HTMLButtonElement>(document, '#tab-setup').click();
+      return false;
+    }
+    if (controller.policy === null) {
+      // First enrollment: save the one-click setup defaults so the sidecar
+      // advertises the Ollama model and contribution is enabled.
+      await controller.savePolicy({ ...DEFAULT_POLICY, enabled: true });
+    } else if (!controller.policy.enabled) {
+      result.textContent =
+        'Contribution is turned off in Limits. Turn it on there, then generate a fresh token here.';
+      return false;
+    }
+    return true;
+  };
+
+  /** Starts the worker with a token that has passed `prepareEnrollment`. */
+  const enrollWithToken = async (token: string): Promise<void> => {
+    result.textContent = 'Enrolling this computer…';
+    try {
+      const started = await controller.startWithEnv({ ENROLL_TOKEN: token });
+      if (started) {
+        result.textContent =
+          'The worker is starting. Status shows "Ready for work" when the token is accepted. If it shows Error, open Diagnostics to see why, then choose Generate token & enroll again.';
+        controller.notify('success', 'Enrollment started.');
+      } else {
+        result.textContent =
+          'The worker did not start, so the token was not used. Fix the message above, then choose Generate token & enroll again.';
+      }
+    } finally {
+      // Single-use credential: clear the local copy and the form field.
+      token = '';
+      tokenInput.value = '';
+    }
+  };
+
+  const showFailure = (error: unknown): void => {
+    result.textContent = `Enrollment failed: ${errorMessage(error)}`;
+    controller.notify(
+      'error',
+      'Enrollment failed. Read the message on the Enroll screen.',
+    );
+  };
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const token = tokenInput.value.trim();
+    if (busy) {
+      return;
+    }
+    let token = tokenInput.value.trim();
     if (token.length === 0) {
-      result.textContent = 'Paste the enrollment token from the KONX download page first.';
+      result.textContent =
+        'Paste a token, or choose Generate token & enroll to get one here.';
       tokenInput.focus();
       return;
     }
@@ -45,48 +129,58 @@ export function mountEnroll(controller: Controller): void {
       return;
     }
     controller.setControlPlaneUrl(urlInput.value);
-    submit.disabled = true;
-    submit.textContent = 'Enrolling…';
+    setBusy('submit');
     result.textContent = 'Enrolling this computer…';
 
     void (async () => {
       try {
-        const setup = await api.checkWorkerSetup();
-        if (!setup.ready) {
-          result.textContent =
-            'Finish the Setup tab first so Ollama and the LFM3 model are ready, then use a fresh token.';
-          element<HTMLButtonElement>(document, '#tab-setup').click();
+        if (!(await prepareEnrollment())) {
           return;
         }
-        if (controller.policy === null) {
-          // First enrollment: save the one-click setup defaults so the sidecar
-          // advertises the Ollama model and contribution is enabled.
-          await controller.savePolicy({ ...DEFAULT_POLICY, enabled: true });
-        } else if (!controller.policy.enabled) {
-          result.textContent =
-            'Contribution is turned off in Limits. Turn it on there, then enroll with a fresh token.';
-          return;
-        }
-        const started = await controller.startWithEnv({ ENROLL_TOKEN: token });
-        if (started) {
-          result.textContent =
-            'The worker is starting. Status shows "Ready for work" when the token is accepted. If it shows Error, open Diagnostics to see why, then paste a fresh token.';
-          controller.notify('success', 'Enrollment started.');
-        } else {
-          result.textContent =
-            'The worker did not start, so the token was not used. Fix the message above, then paste a fresh token.';
-        }
+        await enrollWithToken(token);
       } catch (error) {
-        result.textContent = `Enrollment failed: ${errorMessage(error)}`;
-        controller.notify(
-          'error',
-          'Enrollment failed. Read the message on the Enroll screen.',
-        );
+        showFailure(error);
       } finally {
         // Single-use credential: do not leave it in the DOM even on failure.
+        token = '';
         tokenInput.value = '';
-        submit.disabled = false;
-        submit.textContent = 'Enroll this computer';
+        restoreButtons();
+      }
+    })();
+  });
+
+  generate.addEventListener('click', () => {
+    if (busy) {
+      return;
+    }
+    if (!isValidControlPlaneUrl(urlInput.value)) {
+      result.textContent =
+        'Enter the full address of your KONX server, for example https://easyai.easyportal.live.';
+      urlInput.focus();
+      return;
+    }
+    controller.setControlPlaneUrl(urlInput.value);
+    setBusy('generate');
+    result.textContent = 'Generating a token and enrolling this computer…';
+
+    // Local variable only: never shown in the token input, saved, or logged.
+    let generatedToken = '';
+    void (async () => {
+      try {
+        // Mint only when ready to enroll: Setup and the saved limits are
+        // checked first, and a token is requested only after they pass.
+        if (!(await prepareEnrollment())) {
+          return;
+        }
+        generatedToken = await api.requestEnrollToken(
+          controller.controlPlaneUrl,
+        );
+        await enrollWithToken(generatedToken);
+      } catch (error) {
+        showFailure(error);
+      } finally {
+        generatedToken = '';
+        restoreButtons();
       }
     })();
   });

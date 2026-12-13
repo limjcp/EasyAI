@@ -184,6 +184,15 @@ export const api = {
     return invoke<void>('revokeWorker', { handle, graceMs });
   },
   /**
+   * Asks the KONX server (through the native core, so the WebView never
+   * shows a CORS error) for a one-time enrollment token. The returned token
+   * is held in memory only for the one enroll spawn and is never persisted,
+   * displayed, or logged by this layer.
+   */
+  requestEnrollToken(controlPlaneUrl: string): Promise<string> {
+    return invoke<string>('requestEnrollToken', { controlPlaneUrl });
+  },
+  /**
    * One free worker-chat completion through the active worker. The sidecar
    * holds the session; a rejection is `CoreError { code, message }` (for
    * example `NO_SESSION`, `WORKER_CHAT_LIMIT_REACHED`, `NO_CAPACITY`).

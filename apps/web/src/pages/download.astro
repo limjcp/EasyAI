@@ -48,7 +48,7 @@ const faqs = [
   {
     question: 'Do I need an account?',
     answer:
-      'No. There is no public account or signup. Download the app, get a one-time token on this page, and enroll the machine.',
+      'No. There is no public account or signup. Download the app, finish setup, and generate your token right in the app to enroll the machine.',
   },
   {
     question: 'Why does Windows warn about the installer?',
@@ -79,7 +79,7 @@ const faqs = [
         </p>
         <div class="hero__actions">
           <a class="button button--primary" href="#windows">Get the Windows build</a>
-          <a class="button button--secondary" href="#token">Get an enrollment token</a>
+          <a class="button button--secondary" href="#join">See how to enroll</a>
         </div>
         <p class="hero__note">Windows 10/11 x64 · macOS Apple Silicon and Intel · no account needed</p>
       </div>
@@ -275,74 +275,44 @@ const faqs = [
     <div class="container join__grid">
       <div class="join__copy">
         <SectionLabel label="How to join" />
-        <h2 id="join-title">Six steps, one token.</h2>
+        <h2 id="join-title">Three steps, one token.</h2>
         <p class="lede">
-          The app must stay open while you contribute. Closing it removes the machine from the
-          pool. The token is used once and cannot be shown again.
+          Download the app, finish setup, then generate your token and enroll right in the app —
+          no trip back to this website.
         </p>
 
         <ol class="join__steps">
           <li class="join__step">
             <span class="join__number" aria-hidden="true">01</span>
             <div>
-              <h3>Download the app</h3>
+              <h3>Download and install the app</h3>
               <p>
-                Windows: save <code>KONX-Worker-Setup.exe</code>. macOS: save the arm64 or x64
-                DMG. Each has a matching <code>.sha256</code> file if you want to verify it.
+                Download your Windows or macOS build above and install it. Windows: if SmartScreen
+                appears, choose More info → Run anyway. macOS: open the DMG and drag KONX Worker
+                to Applications.
               </p>
             </div>
           </li>
           <li class="join__step">
             <span class="join__number" aria-hidden="true">02</span>
             <div>
-              <h3>Install the app</h3>
+              <h3>Finish setup in the app</h3>
               <p>
-                Windows: run the installer; it installs under
-                <code>%LOCALAPPDATA%\KONX Worker</code>. If SmartScreen appears, verify the file
-                first, then choose More info → Run anyway. macOS: open the DMG and drag KONX
-                Worker to Applications.
+                Windows: open the Setup tab and choose <strong>Set up automatically</strong>.
+                macOS: install Ollama, run <code>ollama pull lfm3</code>, then choose
+                <strong>Check again</strong>.
               </p>
             </div>
           </li>
           <li class="join__step">
             <span class="join__number" aria-hidden="true">03</span>
             <div>
-              <h3>Set up Ollama and LFM3</h3>
+              <h3>Generate your token &amp; enroll in the app</h3>
               <p>
-                Windows: open the Setup tab and choose <strong>Set up automatically</strong>. The
-                app downloads the pinned Ollama installer, verifies its checksum, installs it, and
-                pulls LFM3. macOS: install Ollama, run <code>ollama pull lfm3</code>, then choose
-                <strong>Check again</strong> in the app.
-              </p>
-            </div>
-          </li>
-          <li class="join__step">
-            <span class="join__number" aria-hidden="true">04</span>
-            <div>
-              <h3>Get an enrollment token</h3>
-              <p>
-                Use the enrollment panel on this page. The token is shown once and expires 30
-                minutes after it is issued.
-              </p>
-            </div>
-          </li>
-          <li class="join__step">
-            <span class="join__number" aria-hidden="true">05</span>
-            <div>
-              <h3>Paste it into the app</h3>
-              <p>
-                Enter the token on the app’s enroll screen and confirm the server address the app
-                shows. Do not share the token.
-              </p>
-            </div>
-          </li>
-          <li class="join__step">
-            <span class="join__number" aria-hidden="true">06</span>
-            <div>
-              <h3>Keep the app open</h3>
-              <p>
-                The worker accepts jobs only while the app runs and the machine is inside its
-                limits. Pause any time from the app.
+                Open the app’s Enroll tab and choose <strong>Generate token &amp; enroll</strong>.
+                The app requests a one-time token from the KONX server and enrolls this computer —
+                the token is never saved to disk. Keep the app open while you contribute; pause
+                any time.
               </p>
             </div>
           </li>
